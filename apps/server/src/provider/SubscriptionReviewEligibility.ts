@@ -53,6 +53,7 @@ const claudeSubscriptionTypes = new Set([
   "max20",
   "team",
   "enterprise",
+  "claudepro",
   "claudeprosubscription",
   "claudemaxsubscription",
   "claudemax5xsubscription",

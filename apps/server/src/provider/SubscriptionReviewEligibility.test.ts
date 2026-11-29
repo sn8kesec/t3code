@@ -22,6 +22,7 @@ const provider = (driver: string, type: string): ServerProvider => ({
 
 describe("native subscription-review eligibility", () => {
   it.each([
+    ["claudeAgent", "Claude Pro"],
     ["claudeAgent", "claude-pro-subscription"],
     ["codex", "chatgpt"],
     ["antigravity", "oauth-personal"],
