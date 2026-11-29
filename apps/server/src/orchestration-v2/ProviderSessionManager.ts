@@ -3381,10 +3381,10 @@ export const layerWithOptions = (
               const managedSkillsRevision = checkingSkills
                 ? yield* readManagedSkillsRevision()
                 : null;
-              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               if (live !== undefined) {
                 if (
                   input.startingRunId !== undefined &&
+                  live.runtime.reloadsManagedSkillsOnReopen === true &&
                   live.runtime.providerSession.capabilities.turns.supportsNativeResume &&
                   managedSkillsRevision !== null &&
                   managedSkillsRevision !== live.managedSkillsRevision
@@ -3396,15 +3396,19 @@ export const layerWithOptions = (
                   );
                 } else if (
                   !live.supportsMultipleProviderThreads &&
-                  live.openedWithLinkedEnvironments !== undefined &&
-                  typeof openedWithLinkedEnvironments === "boolean" &&
-                  openedWithLinkedEnvironments !== live.openedWithLinkedEnvironments
+                  live.openedWithLinkedEnvironments !== undefined
                 ) {
-                  yield* releaseBeforeReopen(
-                    live,
-                    "Linked environments changed; reopening the provider session.",
-                    input.startingRunId,
-                  );
+                  const linkedEnvironments = yield* readLinkedEnvironments;
+                  if (
+                    typeof linkedEnvironments === "boolean" &&
+                    linkedEnvironments !== live.openedWithLinkedEnvironments
+                  ) {
+                    yield* releaseBeforeReopen(
+                      live,
+                      "Linked environments changed; reopening the provider session.",
+                      input.startingRunId,
+                    );
+                  }
                 }
               }
               const existing = (yield* Ref.get(sessions)).get(key);
@@ -3440,6 +3444,7 @@ export const layerWithOptions = (
               const openingSkillsRevision = checkingSkills
                 ? managedSkillsRevision
                 : yield* readManagedSkillsRevision();
+              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,

@@ -38,9 +38,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 - **Skills**: Loaded from `<CLAUDE_CONFIG_DIR>/skills`, the project's `.claude/skills` (config dir wins on name collisions), and enabled Claude plugins (e.g. `plugin:review`). Invoke via `$`. Send `disable-model-invocation` skills one per message.
 - **MCP OAuth**: When a Claude MCP server needs sign-in, click **Sign in** on the thread notice, approve in your browser, and paste the final redirect URL into T3 Code (**Finish sign-in**). Connectors added on `claude.ai` authenticate there instead.
 
-The fork detects commits to `main` in the managed `~/.claude-skills` clone on the T3 server. The next turn can reopen an idle provider session that supports native resume. Sessions with work still in progress keep running. Set `T3CODE_AUTO_REFRESH_MANAGED_SKILLS=0` in the server environment to turn this off.
-
-Claude Code downloads account plugins separately. If its account copy is stale, use the installed checkout for that Claude instance by adding `--plugin-dir /absolute/path/to/.claude-skills/plugins/my-skills` to **Launch arguments**.
+If the T3 server has a regular `~/.claude-skills` checkout on `main`, T3 Code checks its revision when you start a turn. A changed revision can reopen an idle Claude session so Claude Code checks for account plugin updates at startup. Active work defers the restart. Set `T3CODE_AUTO_REFRESH_MANAGED_SKILLS=0` in the server environment to turn off managed skills refresh.
 
 ## Claude in Chrome
 
