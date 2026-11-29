@@ -70,6 +70,7 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   sandboxPolicy: Schema.optional(Schema.Unknown),
   /** A validated canonical root for a delegated read-only review. */
   reviewSnapshotPath: Schema.optional(Schema.String),
+  subscriptionReview: Schema.optional(Schema.Literal(true)),
   /**
    * The administrator's ceiling, when a managed policy sets one. `runtimeMode` is already under
    * it; adapters use it to refuse native mode choices a user makes beside T3 Code's own.

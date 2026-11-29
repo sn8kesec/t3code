@@ -69,6 +69,8 @@ export const ServerProviderAuth = Schema.Struct({
   action: Schema.optional(AcpRegistryUrlAuthAction),
   canLogout: Schema.optional(Schema.Boolean),
   subscriptionSharing: Schema.optional(Schema.Boolean),
+  /** True only when the local login probe confirms a Grok subscription. */
+  grokSubscription: Schema.optional(Schema.Literal(true)),
   profileId: Schema.optional(TrimmedNonEmptyString),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** Origin of the custom endpoint the instance sends its requests to. */

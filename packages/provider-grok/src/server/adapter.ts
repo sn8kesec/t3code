@@ -430,6 +430,7 @@ export function makeGrokAcpAdapterFlavor(
           ...(runtimePolicy.reviewSnapshotPath === undefined
             ? {}
             : { reviewSnapshotPath: runtimePolicy.reviewSnapshotPath }),
+          ...(runtimePolicy.subscriptionReview ? { subscriptionReview: true as const } : {}),
         })),
     // Auto prompts represent classifier refusals and must reach the user.
     permissionDisposition: (policy, request) =>

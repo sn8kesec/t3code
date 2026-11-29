@@ -88,6 +88,7 @@ import {
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { hasSubscriptionReviewEnvironmentOverride } from "../SubscriptionReviewEligibility.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
 
@@ -411,8 +412,21 @@ export const AntigravityDriver: ProviderDriver<
         processEnvironment: threadEnvironment,
         reviewThreadId,
         sessionSystemPromptAppend,
+        subscriptionReview,
         ...runtimeInput
       } = input;
+      if (
+        subscriptionReview &&
+        (reviewThreadId === undefined ||
+          auth.authMethod !== "oauth-personal" ||
+          auth.apiKey !== "" ||
+          hasSubscriptionReviewEnvironmentOverride(DRIVER, processEnvironment))
+      ) {
+        return yield* new AcpErrors.AcpTransportError({
+          detail: "Native Antigravity subscription reviews require a personal Google login.",
+          cause: null,
+        });
+      }
       const { executable, spawn, reviewProfileDirectory } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined || reviewThreadId !== undefined

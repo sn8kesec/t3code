@@ -16,6 +16,7 @@ const broker = {
 
 const fixture = Effect.fnUntraced(function* (
   layers: ReadonlyArray<{ role: string; note?: string }>,
+  login = "You are logged in.",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -32,7 +33,7 @@ const fixture = Effect.fnUntraced(function* (
     permissions: { managedSettingsActive: false },
     loginPolicy: { apiKeyAuthDisabled: false },
   };
-  yield* fs.writeFileString(command, fakeInspectScript(report), { mode: 0o700 });
+  yield* fs.writeFileString(command, fakeInspectScript(report, login), { mode: 0o700 });
   return {
     command,
     mcpServers: [broker],
@@ -47,8 +48,14 @@ const fixture = Effect.fnUntraced(function* (
   };
 });
 
-function fakeInspectScript(report: object) {
-  return `#!/bin/sh\n[ "$*" = 'inspect --json' ] || exit 1\nprintf '%s\\n' '${JSON.stringify(report)}'\n`;
+function fakeInspectScript(report: object, login: string) {
+  return `#!/bin/sh
+case "$*" in
+  'inspect --json') printf '%s\\n' '${JSON.stringify(report)}';;
+  'models') printf '%s\\n' '${login}';;
+  *) exit 1;;
+esac
+`;
 }
 
 it.layer(NodeServices.layer)("Grok review profiles", (it) => {
@@ -88,6 +95,28 @@ it.layer(NodeServices.layer)("Grok review profiles", (it) => {
       expect(yield* fs.readFileString(path.join(input.environment.GROK_HOME, "auth.json"))).toBe(
         input.auth,
       );
+    }),
+  );
+
+  it.effect("confirms a grok.com login from the private subscription review profile", () =>
+    Effect.gen(function* () {
+      const firstParty = yield* fixture([{ role: "user" }], "You are logged in with grok.com.");
+      const spawn = yield* prepareGrokReviewSpawn({ ...firstParty, subscriptionReview: true });
+      expect(spawn.env.XAI_API_KEY).toBeUndefined();
+
+      const unknown = yield* fixture([{ role: "user" }]);
+      const failure = yield* prepareGrokReviewSpawn({
+        ...unknown,
+        subscriptionReview: true,
+      }).pipe(Effect.flip);
+      expect(failure.cause).toBe("The private Grok profile has no confirmed grok.com login.");
+
+      const override = yield* prepareGrokReviewSpawn({
+        ...firstParty,
+        subscriptionReview: true,
+        environment: { ...firstParty.environment, XAI_API_KEY: "sample-api-key" },
+      }).pipe(Effect.flip);
+      expect(override.cause).toBe("A Grok subscription review cannot use credential overrides.");
     }),
   );
 

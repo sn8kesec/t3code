@@ -87,7 +87,11 @@ const AntigravityProviderCapabilitiesV2 = {
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
-> & { readonly processEnvironment?: NodeJS.ProcessEnv; readonly reviewThreadId?: string };
+> & {
+  readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly reviewThreadId?: string;
+  readonly subscriptionReview?: true;
+};
 
 export type AntigravityAdapterV2Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"] & {
   readonly reviewProfileDirectory?: string;
@@ -172,6 +176,9 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            ...(input.runtimePolicy.subscriptionReview
+              ? { subscriptionReview: true as const }
+              : {}),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
           }),

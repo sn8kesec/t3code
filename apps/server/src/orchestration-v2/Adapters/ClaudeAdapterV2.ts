@@ -179,6 +179,10 @@ import {
 } from "../../provider/Drivers/ClaudeExecutable.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import {
+  hasSubscriptionReviewEnvironmentOverride,
+  isClaudeSubscriptionType,
+} from "../../provider/SubscriptionReviewEligibility.ts";
+import {
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -2795,6 +2799,17 @@ export function makeClaudeQueryOptions(input: {
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
 }
+
+const decodeClaudeSubscriptionAuth = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      loggedIn: Schema.Literal(true),
+      authMethod: Schema.Literal("claude.ai"),
+      apiProvider: Schema.Literal("firstParty"),
+      subscriptionType: Schema.String.check(Schema.makeFilter(isClaudeSubscriptionType)),
+    }),
+  ),
+);
 
 function makeClaudeReviewQueryOptions(
   input: Pick<
@@ -14162,6 +14177,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               method: "open",
               cause: new Error("Claude review must launch from the validated snapshot directory."),
             });
+          }
+          if (turnInput.runtimePolicy.subscriptionReview) {
+            const binaryPath = adapterOptions.settings.binaryPath || "claude";
+            const environment = adapterOptions.environment;
+            const subscriptionAuth = hasSubscriptionReviewEnvironmentOverride(
+              CLAUDE_PROVIDER,
+              environment,
+            )
+              ? undefined
+              : yield* spawnAndCollect(
+                  binaryPath,
+                  ChildProcess.make(binaryPath, ["auth", "status"], {
+                    cwd: reviewSnapshot ?? undefined,
+                    env: environment,
+                    extendEnv: false,
+                  }),
+                ).pipe(
+                  Effect.timeout("10 seconds"),
+                  Effect.orElseSucceed(() => undefined),
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                );
+            if (
+              subscriptionAuth?.code !== 0 ||
+              Option.isNone(decodeClaudeSubscriptionAuth(subscriptionAuth.stdout))
+            ) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: "Claude could not confirm an eligible claude.ai subscription.",
+              });
+            }
           }
           const mcpSession =
             reviewSnapshot === undefined ? yield* mcpSessions.read(turnInput.threadId) : undefined;

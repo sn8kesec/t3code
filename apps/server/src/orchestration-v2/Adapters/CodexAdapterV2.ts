@@ -146,6 +146,7 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../../provider/codexLaunchArgs.ts";
+import { hasSubscriptionReviewEnvironmentOverride } from "../../provider/SubscriptionReviewEligibility.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -2198,6 +2199,21 @@ export const layerAppServerClientFactory: Layer.Layer<
         };
         const binaryPath = input.settings.binaryPath || "codex";
         const reviewSnapshotPath = input.runtimePolicy.reviewSnapshotPath;
+        if (
+          input.runtimePolicy.subscriptionReview &&
+          (reviewSnapshotPath === undefined ||
+            input.settings.setupMode === "managed" ||
+            hasSubscriptionReviewEnvironmentOverride(CODEX_PROVIDER, input.environment))
+        ) {
+          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: CODEX_PROVIDER,
+            providerSessionId: input.providerSessionId,
+            cause: codexReviewSourceConfigError(
+              input.instanceId,
+              "Native Codex subscription reviews require a local ChatGPT login without credential overrides.",
+            ),
+          });
+        }
         if (reviewSnapshotPath !== undefined && input.settings.setupMode !== "managed") {
           const sourceLaunchArgs = resolveCodexLaunchArgs(
             input.settings.launchArgs,
@@ -2663,6 +2679,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.as<ReadonlyArray<string>>([]),
                 withAppServerDeadline("config/read"),
               );
+        if (input.runtimePolicy.subscriptionReview) {
+          yield* ensureInitialized.pipe(
+            Effect.andThen(client.request("account/read", {})),
+            withAppServerDeadline("account/read"),
+            Effect.flatMap((response) =>
+              response.requiresOpenaiAuth && response.account?.type === "chatgpt"
+                ? Effect.void
+                : Effect.fail(
+                    codexReviewSourceConfigError(
+                      input.modelSelection.instanceId,
+                      "The private Codex profile has no confirmed ChatGPT login.",
+                    ),
+                  ),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
+          );
+        }
         const reviewThreadParams =
           reviewSnapshotPath === undefined
             ? undefined

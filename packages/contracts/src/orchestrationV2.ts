@@ -511,6 +511,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(TrimmedNonEmptyString),
   reviewSnapshotPath: Schema.optional(TrimmedNonEmptyString),
+  subscriptionReview: Schema.optional(Schema.Literal(true)),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -3823,6 +3824,7 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     executionTimeoutMs: Schema.optional(DelegatedTaskExecutionTimeoutMs),
     reviewSnapshotPath: Schema.optional(TrimmedNonEmptyString),
+    subscriptionReview: Schema.optional(Schema.Literal(true)),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     createdAt: Schema.optional(Schema.DateTimeUtc),

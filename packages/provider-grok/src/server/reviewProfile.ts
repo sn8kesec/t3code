@@ -1,5 +1,6 @@
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -79,6 +80,7 @@ const withoutRefresh = ({ refresh_token: _refresh, ...record }: typeof AuthRecor
 
 interface GrokReviewInput {
   readonly command: string;
+  readonly subscriptionReview?: true;
   readonly environment?: NodeJS.ProcessEnv | undefined;
   readonly mcpServers?: ReadonlyArray<AcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<AcpSchema.McpServer>;
@@ -107,6 +109,15 @@ const isHttpBroker = (server: AcpSchema.McpServer) => {
     /^Bearer [a-f0-9]{64}$/.test(header.value)
   );
 };
+
+export function grokSupportsRestrictedReview(version: string | null | undefined): boolean {
+  const match = /^1\.(\d+)\.(\d+)$/.exec(version ?? "");
+  return match !== null && (Number(match[1]) > 0 || Number(match[2]) >= 92);
+}
+
+export function looksLikeGrokSubscriptionLogin(text: string): boolean {
+  return /^[\t ]*you are logged in with grok\.com\.?[\t \r]*$/im.test(text);
+}
 
 export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
   function* (input: GrokReviewInput) {
@@ -172,8 +183,7 @@ export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
       .pipe(Effect.timeout("10 seconds"));
     const inspect = yield* decodeInspectReport(inspectOutput);
     // The review relies on the CLI honoring the profile and the separate file input permission check.
-    const version = /^1\.(\d+)\.(\d+)$/.exec(inspect.grokVersion);
-    if (!version || !(Number(version[1]) > 0 || Number(version[2]) >= 92)) {
+    if (!grokSupportsRestrictedReview(inspect.grokVersion)) {
       return yield* reviewLaunchError(
         "Native Grok reviews require Grok Build 1.0.92 or newer (1.x).",
       );
@@ -198,6 +208,18 @@ export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
 
     const apiKey = environment.XAI_API_KEY?.trim();
     const inlineAuth = environment.GROK_AUTH?.trim();
+    if (
+      input.subscriptionReview &&
+      (apiKey ||
+        inlineAuth ||
+        environment.GROK_AUTH_PATH?.trim() ||
+        environment.GROK_API_KEY?.trim() ||
+        environment.GROK_BASE_URL?.trim())
+    ) {
+      return yield* reviewLaunchError(
+        "A Grok subscription review cannot use credential overrides.",
+      );
+    }
     let auth: string | undefined;
     // A second cache must never spend the live login's single-use refresh token.
     if (!apiKey && inlineAuth) {
@@ -215,6 +237,30 @@ export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
       const privateCredentials = yield* encodeAuthStore(accessTokens);
       yield* fs.writeFileString(authPath, privateCredentials, { mode: 0o600 });
     }
+    const env = {
+      ...baseEnv,
+      HOME: home,
+      GROK_HOME: grokHome,
+      GROK_AUTH_PATH: authPath,
+      GROK_AUTH: auth,
+      XAI_API_KEY: apiKey,
+      GROK_AGENT: PROFILE_NAME,
+      GROK_MANAGED_CONFIG: "0",
+      GROK_MANAGED_MCPS_ENABLED: "0",
+      GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED: "0",
+      GROK_OAUTH2_REFERRER: "t3code",
+    };
+    if (input.subscriptionReview) {
+      const login = yield* spawnAndCollect(
+        command,
+        ChildProcess.make(command, ["models"], { cwd, env, extendEnv: false, stdin: "ignore" }),
+      ).pipe(Effect.timeout("10 seconds"));
+      if (login.code !== 0 || !looksLikeGrokSubscriptionLogin(login.stdout + "\n" + login.stderr)) {
+        return yield* reviewLaunchError(
+          "The private Grok profile has no confirmed grok.com login.",
+        );
+      }
+    }
     return {
       command,
       args: [
@@ -229,19 +275,7 @@ export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
       ],
       cwd,
       extendEnv: false,
-      env: {
-        ...baseEnv,
-        HOME: home,
-        GROK_HOME: grokHome,
-        GROK_AUTH_PATH: authPath,
-        GROK_AUTH: auth,
-        XAI_API_KEY: apiKey,
-        GROK_AGENT: PROFILE_NAME,
-        GROK_MANAGED_CONFIG: "0",
-        GROK_MANAGED_MCPS_ENABLED: "0",
-        GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED: "0",
-        GROK_OAUTH2_REFERRER: "t3code",
-      },
+      env,
     } satisfies AcpSessionRuntime.AcpSpawnInput;
   },
   Effect.mapError((cause) =>

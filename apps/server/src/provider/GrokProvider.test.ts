@@ -51,6 +51,7 @@ describe("parseGrokModelsCliOutput", () => {
   it("reads login state and model slugs, marking the default", () => {
     const parsed = parseGrokModelsCliOutput(LOGGED_IN_MODELS_OUTPUT);
     expect(parsed.authenticated).toBe(true);
+    expect(parsed.subscription).toBe(true);
     expect(parsed.models.map((model) => [model.slug, model.isDefault ?? false])).toEqual([
       ["grok-4.6", true],
       ["grok-4.5", false],
@@ -59,6 +60,14 @@ describe("parseGrokModelsCliOutput", () => {
 
   it("detects a logged-out CLI even though it exits 0", () => {
     expect(parseGrokModelsCliOutput(LOGGED_OUT_MODELS_OUTPUT).authenticated).toBe(false);
+  });
+
+  it("does not treat another authenticated route as a Grok subscription", () => {
+    const parsed = parseGrokModelsCliOutput(
+      LOGGED_IN_MODELS_OUTPUT.replace("grok.com", "an API key"),
+    );
+    expect(parsed.authenticated).toBe(true);
+    expect(parsed.subscription).toBeUndefined();
   });
 });
 
@@ -365,6 +374,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
         status: "authenticated",
         type: "cached_token",
         label: "Grok account",
+        grokSubscription: true,
       });
       expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-mock-alt"]);
       expect(snapshot.models[0]?.isDefault).toBe(true);

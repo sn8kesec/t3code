@@ -10250,8 +10250,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       if (
-        command.reviewSnapshotPath !== undefined &&
-        (!supportsReviewSnapshot(targetAdapter.driver) || command.workspaceStrategy !== undefined)
+        (command.reviewSnapshotPath !== undefined &&
+          (!supportsReviewSnapshot(targetAdapter.driver) ||
+            command.workspaceStrategy !== undefined)) ||
+        (command.subscriptionReview === true &&
+          (command.reviewSnapshotPath === undefined || command.executionTimeoutMs === undefined))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -10298,6 +10301,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.reviewSnapshotPath === undefined
           ? {}
           : { reviewSnapshotPath: command.reviewSnapshotPath }),
+        ...(command.subscriptionReview === undefined
+          ? {}
+          : { subscriptionReview: command.subscriptionReview }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {

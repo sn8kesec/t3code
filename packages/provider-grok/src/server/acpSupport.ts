@@ -37,6 +37,7 @@ interface GrokAcpRuntimeInput extends Omit<
   readonly runtimeMode?: RuntimeMode;
   readonly reviewThreadId?: string;
   readonly reviewSnapshotPath?: string;
+  readonly subscriptionReview?: true;
 }
 
 // grok agent treats settings-only acceptEdits as ask; it has no Auto-accept edits launch mode.

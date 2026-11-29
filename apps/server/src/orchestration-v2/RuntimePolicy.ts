@@ -18,6 +18,11 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { hasClaudeManagedMcpConfig } from "../provider/Drivers/ClaudeHome.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  eligibleSubscriptionReview,
+  supportsLocalSubscriptionReviews,
+} from "../provider/SubscriptionReviewEligibility.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { supportsReviewSnapshot, validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
@@ -146,25 +151,44 @@ export const layerFromProjectStore: Layer.Layer<
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy, getSettings } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     const fileSystem = yield* FileSystem.FileSystem;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
-        const supportedRuntimeModes =
-          instance === undefined
-            ? undefined
-            : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const provider = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        const supportedRuntimeModes = provider?.supportedRuntimeModes;
         const reviewSnapshotPath = input.thread.reviewSnapshotPath;
+        const snapshotPolicyError = (cause: unknown) =>
+          new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause,
+          });
+        if (input.thread.subscriptionReview) {
+          const settings = yield* getSettings.pipe(Effect.mapError(snapshotPolicyError));
+          const environment = yield* HostProcess.Environment;
+          if (
+            reviewSnapshotPath === undefined ||
+            input.modelSelection.instanceId !== input.thread.providerInstanceId ||
+            !supportsLocalSubscriptionReviews(yield* HostProcess.Platform) ||
+            provider === undefined ||
+            !eligibleSubscriptionReview(
+              provider,
+              settings.providerInstances[provider.instanceId],
+              environment,
+            )
+          ) {
+            return yield* snapshotPolicyError(
+              new Error(
+                "The selected provider has no eligible local subscription for native reviews.",
+              ),
+            );
+          }
+        }
         if (reviewSnapshotPath !== undefined) {
-          const snapshotPolicyError = (cause: unknown) =>
-            new RuntimePolicyResolveError({
-              projectId: input.thread.projectId,
-              providerInstanceId: input.modelSelection.instanceId,
-              cause,
-            });
           if (!supportsReviewSnapshot(instance?.driverKind)) {
             return yield* snapshotPolicyError(
               new Error("The selected provider does not support read-only review snapshots."),
@@ -190,6 +214,7 @@ export const layerFromProjectStore: Layer.Layer<
             interactionMode: "default",
             cwd,
             reviewSnapshotPath: cwd,
+            ...(input.thread.subscriptionReview ? { subscriptionReview: true as const } : {}),
             approvalPolicy: "never",
             sandboxPolicy: {
               type: "readOnly",
