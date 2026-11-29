@@ -4,6 +4,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -72,6 +75,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
+const layerTestEffectOutbox = EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase));
 const layerTestStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provide(layerTestDatabase),
 );
@@ -772,7 +776,7 @@ function layerTest(input: {
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
-    EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
+    layerTestEffectOutbox,
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
     McpProviderSessions.layer,
@@ -788,6 +792,7 @@ function layerTest(input: {
             Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
           ),
           layerConfiguredEventSink,
+          layerTestEffectOutbox,
           IdAllocator.layer,
           layerProviderEventIngestorTest,
           layerConfiguredMcpRegistry,
@@ -2167,15 +2172,35 @@ it.effect("reopens an idle shared session after the managed skills revision chan
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const threadId = ThreadId.make("thread-managed-skills-refresh");
+      const rollbackThreadId = ThreadId.make("thread-managed-skills-rollback");
+      const now = yield* DateTime.now;
+      const rollbackCommandId = CommandId.make("rollback-during-skills-refresh");
       const providerSessionId = yield* idAllocator.allocate.providerSession({
         providerInstanceId: modelSelection.instanceId,
         threadId,
       });
-      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const startingRunId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const open = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+        startingRunId,
+      });
+      const rollbackThread = yield* makeThreadCreatedEvent({
+        idAllocator,
+        threadId: rollbackThreadId,
+        now,
+      });
       yield* eventSink.write({
         events: [
-          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          {
+            ...rollbackThread,
+            payload: { ...rollbackThread.payload, rollbackRequestId: rollbackCommandId },
+          },
         ],
       });
       const initial = yield* open;
@@ -2187,6 +2212,37 @@ it.effect("reopens an idle shared session after the managed skills revision chan
       assert.strictEqual((yield* Ref.get(state)).closeCount, 0);
 
       yield* Ref.set(backgroundWork, false);
+      const rollbackEffectId = "effect:managed-skills-active-rollback";
+      yield* manager.open({
+        threadId: rollbackThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* outbox.enqueue([
+        {
+          id: rollbackEffectId,
+          commandId: rollbackCommandId,
+          threadId: rollbackThreadId,
+          request: {
+            type: "provider-thread.rollback",
+            providerThreadId: makeProviderThread({
+              idAllocator,
+              threadId: rollbackThreadId,
+              providerSessionId,
+              now,
+              nativeThreadId: "native-rollback",
+            }).id,
+            checkpointId: CheckpointId.make("checkpoint:managed-skills"),
+            scopeId: CheckpointScopeId.make("checkpoint-scope:managed-skills"),
+          },
+        },
+      ]);
+      const workerId = "managed-skills-test-worker";
+      assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId })));
+      assert.strictEqual(yield* open, initial);
+      assert.isTrue(yield* outbox.succeed({ effectId: rollbackEffectId, workerId }));
+
       const reopened = yield* open;
       assert.notStrictEqual(reopened, initial);
       assert.strictEqual(reopened.providerSessionId, providerSessionId);

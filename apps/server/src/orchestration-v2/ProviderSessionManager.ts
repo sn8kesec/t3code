@@ -464,6 +464,7 @@ export const layerWithOptions = (
   ProviderSessionManagerV2,
   never,
   | CommandOutputHub.CommandOutputHub
+  | EffectOutbox.EffectOutboxV2
   | EventSink.EventSinkV2
   | FileSystem.FileSystem
   | IdAllocator.IdAllocatorV2
@@ -512,6 +513,7 @@ export const layerWithOptions = (
       });
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
@@ -2504,18 +2506,33 @@ export const layerWithOptions = (
           if (hasPendingWork) return;
           // Checked under the request permit so a runless request mid-persist is not cancelled.
           const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-            projectionStore.getThreadRecords(
-              threadId,
-              ["runtimeRequests", "providerThreads", "runs"],
-              {
+            projectionStore
+              .getThreadRecords(threadId, ["runtimeRequests", "providerThreads", "runs"], {
                 runtimeRequestStatuses: ["pending"],
                 runStatuses: ["starting", "running", "waiting"],
-              },
-            ),
+              })
+              .pipe(
+                Effect.flatMap((records) => {
+                  const rollback = records.thread.rollbackRequestId;
+                  if (rollback === undefined)
+                    return Effect.succeed({ ...records, rollbackPending: false });
+                  return effectOutbox.listByCommandId(rollback).pipe(
+                    Effect.map((effects) => ({
+                      ...records,
+                      rollbackPending: effects.some(
+                        (effect) =>
+                          effect.request.type === "provider-thread.rollback" &&
+                          (effect.status === "pending" || effect.status === "running"),
+                      ),
+                    })),
+                  );
+                }),
+              ),
           ).pipe(
             Effect.map((projections) =>
               projections.some(
                 (projection) =>
+                  projection.rollbackPending ||
                   projection.runtimeRequests.some(
                     (request) =>
                       request.responseCapability.type === "live" &&
@@ -2534,6 +2551,17 @@ export const layerWithOptions = (
             ),
             Effect.orElseSucceed(() => true),
           );
+          // Let the normal idle path deliver and archive delegated children.
+          if (
+            Option.isSome(
+              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+                delegatedChildArchive(threadId).pipe(
+                  Effect.map((archive) => archive !== undefined),
+                ),
+              ),
+            )
+          )
+            return;
           yield* releaseEntry({
             providerSessionId,
             reason: "idle_timeout",
@@ -3350,6 +3378,8 @@ export const layerWithOptions = (
               const live = (yield* Ref.get(sessions)).get(key);
               if (live !== undefined) {
                 if (
+                  input.startingRunId !== undefined &&
+                  live.runtime.providerSession.capabilities.turns.supportsNativeResume &&
                   managedSkillsRevision !== null &&
                   managedSkillsRevision !== live.managedSkillsRevision
                 ) {

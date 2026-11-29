@@ -449,6 +449,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerCommandOutputHubProvided,
+        layerEffectOutboxProvided,
         layerProvidedRegistry,
         layerEventSinkProvided,
         IdAllocator.layer,
