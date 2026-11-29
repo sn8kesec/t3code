@@ -118,6 +118,7 @@ import {
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
+  acpReviewPathIsMissing,
   resolveAcpReviewReadPath,
   unknownRecord,
 } from "./clientPolicy.ts";
@@ -8538,13 +8539,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     return clientFileSystem.readTextFile(request, policy.cwd);
                   }
                   const path = resolveAcpReviewReadPath(reviewSnapshotPath, request.path);
-                  return path === undefined
-                    ? Effect.fail(
-                        EffectAcpErrors.AcpRequestError.invalidParams(
-                          "Read-only reviews can only read files inside the snapshot.",
-                        ),
-                      )
-                    : clientFileSystem.readTextFile({ ...request, path }, reviewSnapshotPath);
+                  if (path === undefined) {
+                    return Effect.fail(
+                      acpReviewPathIsMissing(reviewSnapshotPath, request.path)
+                        ? EffectAcpErrors.AcpRequestError.resourceNotFound(
+                            `File '${request.path}' not found.`,
+                          )
+                        : EffectAcpErrors.AcpRequestError.invalidParams(
+                            "Read-only reviews can only read files inside the snapshot.",
+                          ),
+                    );
+                  }
+                  return clientFileSystem.readTextFile({ ...request, path }, reviewSnapshotPath);
                 }),
               ),
             );

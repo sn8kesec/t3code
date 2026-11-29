@@ -107,8 +107,8 @@ export function resolveAcpReviewReadPath(root: string, candidate: unknown): stri
   const path = acpCheckablePath(candidate);
   const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
   if (resolved === undefined) return undefined;
+  if (!acpReviewRootIsCanonical(root)) return undefined;
   try {
-    if (NodeFS.realpathSync.native(root) !== root) return undefined;
     const canonical = NodeFS.realpathSync.native(resolved);
     return acpPathIsWithinRoot(canonical, root) ? canonical : undefined;
   } catch {
@@ -117,15 +117,37 @@ export function resolveAcpReviewReadPath(root: string, candidate: unknown): stri
 }
 
 /**
- * Whether a review may try to read the path. A missing path inside the snapshot passes: the read
- * fails as not found, while a denial makes Antigravity end its turn without a report.
+ * Whether the path names nothing inside the snapshot. A review may then try the read and get
+ * "not found"; a denial makes Antigravity end its turn without a report. `.` and `..` segments and
+ * a trailing separator are refused, because after a missing segment they resolve lexically and
+ * could step through a symlink that leads outside.
  */
-function acpReviewReadAllowed(root: string, candidate: unknown): boolean {
+export function acpReviewPathIsMissing(root: string, candidate: unknown): boolean {
   const path = acpCheckablePath(candidate);
   const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
-  if (resolved === undefined || !acpReviewRootIsCanonical(root)) return false;
+  if (
+    resolved === undefined ||
+    resolved.endsWith(NodePath.sep) ||
+    resolved.split(NodePath.sep).some((segment) => segment === "." || segment === "..") ||
+    !acpReviewRootIsCanonical(root)
+  ) {
+    return false;
+  }
+  try {
+    NodeFS.lstatSync(resolved);
+    return false;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") return false;
+  }
   const canonical = acpCanonicalPathForContainment(resolved);
   return canonical !== undefined && acpPathIsWithinRoot(canonical, root);
+}
+
+function acpReviewReadAllowed(root: string, candidate: unknown): boolean {
+  return (
+    resolveAcpReviewReadPath(root, candidate) !== undefined ||
+    acpReviewPathIsMissing(root, candidate)
+  );
 }
 
 /** Both sets together; unknown stays unknown. */

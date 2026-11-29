@@ -12,6 +12,7 @@ import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
+  acpReviewPathIsMissing,
   makeAcpClientPolicyGrants,
   mergeAcpChangedPaths,
   type AcpRuntimePolicy,
@@ -153,12 +154,22 @@ describe("acpPermissionDisposition", () => {
       for (const path of [
         "../missing.md",
         "missing/../../missing.md",
+        "missing/../escape/missing.md",
+        "missing/../escape",
+        "./missing.md",
         "escape/missing.md",
         "dangling",
+        "dangling/",
         NodePath.join(parent, "missing.md"),
       ]) {
         assert.equal(disposition(path), "deny", path);
+        assert.isFalse(acpReviewPathIsMissing(snapshot, path), path);
       }
+      // A missing file is reported as not found; a file that exists is read normally.
+      assert.isTrue(acpReviewPathIsMissing(snapshot, "missing/config"));
+      yield* fileSystem.writeFileString(NodePath.join(snapshot, "present.md"), "present");
+      assert.isFalse(acpReviewPathIsMissing(snapshot, "present.md"));
+      assert.equal(disposition("present.md"), "allow");
       assert.equal(disposition("missing.md", "edit"), "deny");
       const gone = NodePath.join(parent, "gone");
       assert.equal(disposition("missing.md", "read", gone), "deny");
