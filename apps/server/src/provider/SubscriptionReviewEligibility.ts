@@ -50,20 +50,19 @@ const claudeSubscriptionTypes = new Set([
   "max",
   "maxplan",
   "max5",
+  "max5x",
   "max20",
+  "max20x",
   "team",
   "enterprise",
-  "claudepro",
-  "claudeprosubscription",
-  "claudemaxsubscription",
-  "claudemax5xsubscription",
-  "claudemax20xsubscription",
-  "claudeteamsubscription",
-  "claudeenterprisesubscription",
 ]);
 
 export function isClaudeSubscriptionType(type: string | undefined): boolean {
-  return claudeSubscriptionTypes.has(type?.toLowerCase().replace(/[\s_-]+/g, "") ?? "");
+  const plan = type
+    ?.toLowerCase()
+    .replace(/[\s_-]+/g, "")
+    .replace(/^claude|subscription$/g, "");
+  return plan !== undefined && claudeSubscriptionTypes.has(plan);
 }
 
 // Business and enterprise accounts with unverified billing are ineligible.

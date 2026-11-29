@@ -24,6 +24,11 @@ describe("native subscription-review eligibility", () => {
   it.each([
     ["claudeAgent", "Claude Pro"],
     ["claudeAgent", "claude-pro-subscription"],
+    ["claudeAgent", "Claude Max"],
+    ["claudeAgent", "Claude Max 5x"],
+    ["claudeAgent", "Claude Max 20x"],
+    ["claudeAgent", "Claude Team"],
+    ["claudeAgent", "Claude Enterprise"],
     ["codex", "chatgpt"],
     ["antigravity", "oauth-personal"],
   ])("accepts a known local %s login", (driver, auth) => {
@@ -34,6 +39,8 @@ describe("native subscription-review eligibility", () => {
     ["claudeAgent", "bedrock"],
     ["claudeAgent", "apiKey"],
     ["claudeAgent", "free"],
+    ["claudeAgent", "Claude API"],
+    ["claudeAgent", "Claude Free"],
     ["codex", "apiKey"],
     ["antigravity", "gemini-api-key"],
     ["antigravity", "agent-platform"],
