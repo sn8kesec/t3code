@@ -14857,14 +14857,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? latestRun
         : undefined);
     if (command.onlyForDelegatedRun !== undefined) {
-      if (target === undefined) return undefined;
-      let candidate = target;
+      const candidateRun = target ?? latestExecutedRun(projection.runs);
+      if (candidateRun === null) return undefined;
+      let candidate = candidateRun;
       while (candidate.id !== command.onlyForDelegatedRun) {
-        const previousId =
+        let previousId =
           candidate.restartContinuationOfRunId ?? candidate.usageLimitContinuationOfRunId;
+        if (previousId === undefined && candidate.delegatedTaskId === undefined) {
+          const { messages } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["messages"], {
+              messageIds: [candidate.userMessageId],
+            })
+            .pipe(mapDispatchError(command));
+          const message = messages[0];
+          previousId = message?.delegatedCompletion?.parentRunId;
+          if (previousId === undefined && message && isBufferedProviderNotification(message)) {
+            const ordinal = candidate.ordinal;
+            previousId = latestExecutedRun(
+              projection.runs.filter((run) => run.ordinal < ordinal),
+            )?.id;
+          }
+        }
         const previous = projection.runs.find((run) => run.id === previousId);
         if (previous === undefined || previous.ordinal >= candidate.ordinal) return undefined;
         candidate = previous;
+      }
+      if (target === undefined) {
+        const recovery = projection.thread.limitRecovery;
+        const canResumeOnReset = recovery?.runId === candidateRun.id && recovery.autoResume;
+        if (
+          !canResumeOnReset &&
+          !(yield* awaitsRestartContinuation(candidateRun).pipe(mapDispatchError(command)))
+        ) {
+          return undefined;
+        }
       }
     }
     if (target !== undefined) {
@@ -16330,7 +16356,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           effects: plans.flatMap((plan) => plan.effects),
           // A continuation would hold off the purge, and a late title would bring text back.
           cancelUnsettledEffects: {
-            effectTypes: ["provider-runtime.continue", "thread-title.generate"],
+            effectTypes: [
+              "provider-runtime.continue",
+              "thread-title.generate",
+              "delegated-task.expire",
+            ],
             reason: "Thread deleted.",
           },
         };

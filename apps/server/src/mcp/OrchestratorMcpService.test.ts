@@ -1917,7 +1917,12 @@ describe("OrchestratorMcpService provider resolution", () => {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const budget = scenario.timeoutMs === undefined ? {} : { timeoutMs: scenario.timeoutMs };
         const waiting = yield* service
-          .delegateTask(scope, { task: "Review the change.", mode: "wait", ...budget })
+          .delegateTask(scope, {
+            task: "Review the change.",
+            mode: "wait",
+            ...budget,
+            executionTimeoutMs: 420_000,
+          })
           .pipe(
             Effect.tap(() => Deferred.succeed(returned, undefined)),
             Effect.forkChild,
@@ -1928,6 +1933,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* TestClock.adjust(Duration.millis(1));
         const result = yield* Fiber.join(waiting);
         assert.include(result, { taskId, childThreadId, status: "running", waitTimedOut: true });
+        assert.include((yield* Ref.get(dispatched))[0], {
+          type: "delegated_task.request",
+          executionTimeoutMs: 420_000,
+        });
         assert.include((yield* Ref.get(dispatched)).at(-1), {
           type: "delegated_task.wake-policy",
           completionWake: "always",
@@ -3889,6 +3898,16 @@ describe("OrchestratorMcpService provider resolution", () => {
             attachments: [],
             dispatchMode: { type: "start_immediately" },
           });
+          if (placement === "remote") {
+            const rejected = yield* service
+              .delegateTask(scope, {
+                task: "Review the change.",
+                target: { environmentId: remoteChild.environmentId },
+                executionTimeoutMs: 420_000,
+              })
+              .pipe(Effect.flip);
+            assert.equal(rejected.code, "invalid_request");
+          }
           const call = yield* service
             .delegateTask(scope, {
               task: "Review the change.",

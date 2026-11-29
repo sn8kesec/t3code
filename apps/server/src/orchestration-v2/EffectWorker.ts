@@ -795,7 +795,8 @@ const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
   (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
+    effect.request.type === "delegated-tasks.stop" ||
+    effect.request.type === "delegated-task.expire"
       ? execution.pipe(
           Effect.timeoutOrElse({
             duration: DELEGATED_TASKS_STOP_TIMEOUT,
