@@ -445,6 +445,7 @@ export function layerWithRegistry<Error>(
   );
   const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
     configureMcp: false,
+    managedSkillsCheckout: null,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(

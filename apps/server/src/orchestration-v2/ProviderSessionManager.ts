@@ -1739,6 +1739,7 @@ export const layerWithOptions = (
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
                 delegatedChildArchive(threadId).pipe(
                   Effect.map((child) => child === "awaiting_delivery"),
+                  Effect.orElseSucceed(() => false),
                 ),
               ),
             );
@@ -2261,7 +2262,6 @@ export const layerWithOptions = (
           if (delivery === "pending" || delivery === "claimed") return "awaiting_delivery";
           return delivery === "delivered" || delivery === "acknowledged" ? "ready" : undefined;
         },
-        (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
       );
 
       const unloadIdleThread = Effect.fn("ProviderSessionManager.unloadIdleThread")(
@@ -2298,7 +2298,9 @@ export const layerWithOptions = (
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
               if (hasPendingWork) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
-              const child = yield* delegatedChildArchive(input.threadId);
+              const child = yield* delegatedChildArchive(input.threadId).pipe(
+                Effect.orElseSucceed(() => undefined),
+              );
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
                 return { retryAfterMs: idleTimeoutFor(entry.runtime) };
@@ -2557,6 +2559,7 @@ export const layerWithOptions = (
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
                 delegatedChildArchive(threadId).pipe(
                   Effect.map((archive) => archive !== undefined),
+                  Effect.orElseSucceed(() => true),
                 ),
               ),
             )
@@ -3373,9 +3376,12 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const managedSkillsRevision = yield* readManagedSkillsRevision();
-              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const live = (yield* Ref.get(sessions)).get(key);
+              const checkingSkills = live === undefined || input.startingRunId !== undefined;
+              const managedSkillsRevision = checkingSkills
+                ? yield* readManagedSkillsRevision()
+                : null;
+              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               if (live !== undefined) {
                 if (
                   input.startingRunId !== undefined &&
@@ -3431,6 +3437,9 @@ export const layerWithOptions = (
                     }),
                 ),
               );
+              const openingSkillsRevision = checkingSkills
+                ? managedSkillsRevision
+                : yield* readManagedSkillsRevision();
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3508,7 +3517,7 @@ export const layerWithOptions = (
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
-                managedSkillsRevision,
+                managedSkillsRevision: openingSkillsRevision,
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
                 linkedEnvironmentsByThread: new Map(),
@@ -3564,11 +3573,11 @@ export const layerWithOptions = (
               );
               yield* startEventPump(entry, sessionClosed);
               yield* scheduleIdleRelease(input.providerSessionId);
-              if (managedSkillsRevision !== null) {
+              if (entry.managedSkillsRevision !== null) {
                 yield* Effect.logDebug("orchestration-v2.driver-session.managed-skills-revision", {
                   providerInstanceId: input.modelSelection.instanceId,
                   providerSessionId: input.providerSessionId,
-                  managedSkillsRevision,
+                  managedSkillsRevision: entry.managedSkillsRevision,
                 });
               }
               return exposedRuntime;
@@ -3858,7 +3867,10 @@ export const layerWithOptions = (
                       return;
                     }
                     // Detaching cancels the idle unload, so archive a delivered child here instead.
-                    const archive = (yield* delegatedChildArchive(ownerThreadId)) === "ready";
+                    const archive =
+                      (yield* delegatedChildArchive(ownerThreadId).pipe(
+                        Effect.orElseSucceed(() => undefined),
+                      )) === "ready";
                     const unload = (archiveThread: boolean) =>
                       unloadThread({ providerThread, archive: archiveThread }).pipe(
                         Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
