@@ -1332,6 +1332,95 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("checks a delegated deadline even while the child provider is starting", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:deadline-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-deadline-parent"),
+      threadId,
+      projectId: ProjectId.make("project:deadline"),
+      title: "Delegate with a deadline",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-deadline-parent"),
+      threadId,
+      messageId: MessageId.make("message:deadline-parent"),
+      text: "Delegate a review",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parent = yield* projections.getThreadProjection(threadId);
+    const parentRun = parent.runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-deadline-child"),
+      parentThreadId: threadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Review the changes",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      executionTimeoutMs: 1000,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const delegated = yield* projections.getThreadProjection(threadId);
+    const childThreadId = delegated.subagents[0]!.childThreadId!;
+    const child = yield* projections.getThreadProjection(childThreadId);
+    const childRun = child.runs[0]!;
+    const claim = outbox.claimNext({ workerId: "deadline-test" });
+    const starts = [yield* claim, yield* claim].flatMap(Option.toArray);
+    assert.isTrue(
+      starts.some(
+        (effect) =>
+          effect.threadId === childThreadId && effect.request.type === "provider-turn.start",
+      ),
+    );
+    yield* TestClock.adjust("999 millis");
+    assert.isTrue(Option.isNone(yield* claim));
+    yield* TestClock.adjust("1 millis");
+    const expiry = Option.getOrThrow(yield* claim);
+    assert.deepEqual(expiry.request, { type: "delegated-task.expire", runId: childRun.id });
+    const staleStop = yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("expire-unrelated-run"),
+      threadId: childThreadId,
+      onlyForDelegatedRun: parentRun.id,
+    });
+    assert.lengthOf(staleStop.storedEvents, 0);
+    const stop = yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("expire-deadline-child"),
+      threadId: childThreadId,
+      onlyForDelegatedRun: childRun.id,
+      reason: "Delegated task execution deadline expired.",
+    });
+    assert.isTrue(
+      stop.storedEvents.some(
+        ({ event }) =>
+          event.type === "turn-item.updated" &&
+          event.payload.type === "run_interrupt_request" &&
+          event.payload.message === "Delegated task execution deadline expired.",
+      ),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("wakes the parent once when its delegated task asks a question", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

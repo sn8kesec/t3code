@@ -191,6 +191,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   timeoutMs: Schema.optional(Schema.Finite).annotate({
     description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
   }),
+  executionTimeoutMs: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(2_147_483_647)).annotate({
+      description:
+        "Stop a local child after this many milliseconds, including checkout preparation. Applies in both async and wait modes.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({

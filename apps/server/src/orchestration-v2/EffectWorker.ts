@@ -745,6 +745,26 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "delegated-task.expire":
+            return threads
+              .dispatch({
+                type: "thread.stop",
+                threadId: effect.threadId,
+                commandId: CommandId.make(`${effect.commandId}:expire-child`),
+                onlyForDelegatedRun: effect.request.runId,
+                reason: "Delegated task execution deadline expired.",
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({

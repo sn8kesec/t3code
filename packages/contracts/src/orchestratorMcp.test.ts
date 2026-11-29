@@ -12,6 +12,17 @@ const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegat
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 describe("orchestrator MCP contracts", () => {
+  it("keeps a delegated execution deadline separate from the MCP wait", () => {
+    const request = { task: "Review the changes.", mode: "async" };
+    expect(decodeDelegateTaskInput({ ...request, executionTimeoutMs: 420_000 })).toMatchObject({
+      mode: "async",
+      executionTimeoutMs: 420_000,
+    });
+    for (const executionTimeoutMs of [0, -1, 1.5, 2_147_483_648]) {
+      expect(() => decodeDelegateTaskInput({ ...request, executionTimeoutMs })).toThrow();
+    }
+  });
+
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",

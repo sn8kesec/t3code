@@ -10413,6 +10413,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Delegated child thread ${childThreadId} did not create a run.`,
         });
       }
+      if (command.executionTimeoutMs !== undefined) {
+        const availableAt = DateTime.add(now, { milliseconds: command.executionTimeoutMs });
+        yield* Ref.update(effects, (existing) => [
+          ...existing,
+          {
+            id: `effect:${command.commandId}:delegated-task.expire`,
+            commandId: command.commandId,
+            threadId: childThreadId,
+            request: { type: "delegated-task.expire" as const, runId: childRun.id },
+            availableAt,
+          },
+        ]);
+      }
       const spawnTransferId = yield* mapDispatchError(command)(
         idAllocator.allocate.contextTransfer({
           sourceThreadId: command.parentThreadId,
@@ -14843,6 +14856,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }).length > 0
         ? latestRun
         : undefined);
+    if (command.onlyForDelegatedRun !== undefined) {
+      if (target === undefined) return undefined;
+      let candidate = target;
+      while (candidate.id !== command.onlyForDelegatedRun) {
+        const previousId =
+          candidate.restartContinuationOfRunId ?? candidate.usageLimitContinuationOfRunId;
+        const previous = projection.runs.find((run) => run.id === previousId);
+        if (previous === undefined || previous.ordinal >= candidate.ordinal) return undefined;
+        candidate = previous;
+      }
+    }
     if (target !== undefined) {
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
