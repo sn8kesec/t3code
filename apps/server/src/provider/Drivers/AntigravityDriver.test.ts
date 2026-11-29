@@ -71,6 +71,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
+    readonly injectCredentialOverrides?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   } = {},
@@ -239,10 +240,14 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "PATH", value: instancePath },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
-      { name: "GEMINI_API_KEY", value: "must-not-be-used" },
-      { name: "google_api_key", value: "must-not-be-used" },
-      { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
-      { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
+      ...(options.injectCredentialOverrides === false
+        ? []
+        : [
+            { name: "GEMINI_API_KEY", value: "must-not-be-used" },
+            { name: "google_api_key", value: "must-not-be-used" },
+            { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
+            { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
+          ]),
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
       { name: "BROWSER", value: "must-not-run" },
       ...(options.environment ?? []),
@@ -645,7 +650,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "checks the current personal login during subscription review startup",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ injectCredentialOverrides: false });
         const openReview = Effect.fnUntraced(function* (name: string) {
           const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-review-" });
           const threadId = ThreadId.make(`review-${name}`);
