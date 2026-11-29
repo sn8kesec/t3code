@@ -118,17 +118,20 @@ export function resolveAcpReviewReadPath(root: string, candidate: unknown): stri
 
 /**
  * Whether the path names nothing inside the snapshot. A review may then try the read and get
- * "not found"; a denial makes Antigravity end its turn without a report. `.` and `..` segments and
- * a trailing separator are refused, because after a missing segment they resolve lexically and
- * could step through a symlink that leads outside.
+ * "not found"; a denial makes Antigravity end its turn without a report. `..` segments and a
+ * trailing separator are refused, because after a missing segment they resolve lexically and could
+ * step through a symlink that leads outside. Windows accepts `/` as well as its own separator.
  */
 export function acpReviewPathIsMissing(root: string, candidate: unknown): boolean {
   const path = acpCheckablePath(candidate);
   const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
+  const separators = NodePath.sep === "\\" ? /[\\/]/ : NodePath.sep;
+  const segments = resolved?.split(separators);
   if (
     resolved === undefined ||
-    resolved.endsWith(NodePath.sep) ||
-    resolved.split(NodePath.sep).some((segment) => segment === "." || segment === "..") ||
+    segments === undefined ||
+    segments.at(-1) === "" ||
+    segments.includes("..") ||
     !acpReviewRootIsCanonical(root)
   ) {
     return false;

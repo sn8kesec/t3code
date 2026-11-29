@@ -156,7 +156,6 @@ describe("acpPermissionDisposition", () => {
         "missing/../../missing.md",
         "missing/../escape/missing.md",
         "missing/../escape",
-        "./missing.md",
         "escape/missing.md",
         "dangling",
         "dangling/",
@@ -167,6 +166,9 @@ describe("acpPermissionDisposition", () => {
       }
       // A missing file is reported as not found; a file that exists is read normally.
       assert.isTrue(acpReviewPathIsMissing(snapshot, "missing/config"));
+      // A "." segment cannot leave the snapshot.
+      assert.isTrue(acpReviewPathIsMissing(snapshot, "./missing.md"));
+      assert.equal(disposition("./missing.md"), "allow");
       yield* fileSystem.writeFileString(NodePath.join(snapshot, "present.md"), "present");
       assert.isFalse(acpReviewPathIsMissing(snapshot, "present.md"));
       assert.equal(disposition("present.md"), "allow");
