@@ -95,6 +95,14 @@ function acpCheckablePath(value: unknown): string | undefined {
   return value;
 }
 
+function acpReviewRootIsCanonical(root: string): boolean {
+  try {
+    return NodeFS.realpathSync.native(root) === root;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveAcpReviewReadPath(root: string, candidate: unknown): string | undefined {
   const path = acpCheckablePath(candidate);
   const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
@@ -106,6 +114,18 @@ export function resolveAcpReviewReadPath(root: string, candidate: unknown): stri
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a review may try to read the path. A missing path inside the snapshot passes: the read
+ * fails as not found, while a denial makes Antigravity end its turn without a report.
+ */
+function acpReviewReadAllowed(root: string, candidate: unknown): boolean {
+  const path = acpCheckablePath(candidate);
+  const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
+  if (resolved === undefined || !acpReviewRootIsCanonical(root)) return false;
+  const canonical = acpCanonicalPathForContainment(resolved);
+  return canonical !== undefined && acpPathIsWithinRoot(canonical, root);
 }
 
 /** Both sets together; unknown stays unknown. */
@@ -347,7 +367,7 @@ export function acpPermissionDisposition(
     }
     return paths.length > 0 &&
       paths.length <= MAX_ACP_CHANGED_PATHS &&
-      paths.every((path) => resolveAcpReviewReadPath(root, path) !== undefined)
+      paths.every((path) => acpReviewReadAllowed(root, path))
       ? "allow"
       : "deny";
   }

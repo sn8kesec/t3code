@@ -130,6 +130,41 @@ describe("acpPermissionDisposition", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("lets a review find out that a snapshot path is missing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-review-" });
+      const parent = yield* fileSystem.realPath(directory);
+      const snapshot = NodePath.join(parent, "snapshot");
+      yield* fileSystem.makeDirectory(snapshot);
+      yield* fileSystem.symlink(parent, NodePath.join(snapshot, "escape"));
+      yield* fileSystem.symlink(
+        NodePath.join(parent, "absent.txt"),
+        NodePath.join(snapshot, "dangling"),
+      );
+      const disposition = (path: string, kind: "read" | "edit" = "read", root = snapshot) =>
+        acpPermissionDisposition(
+          { ...policy, cwd: root, reviewSnapshotPath: root },
+          permissionRequest(kind, [{ path }]),
+        );
+      for (const path of ["missing.md", "missing/config", NodePath.join(snapshot, "missing.md")]) {
+        assert.equal(disposition(path), "allow", path);
+      }
+      for (const path of [
+        "../missing.md",
+        "missing/../../missing.md",
+        "escape/missing.md",
+        "dangling",
+        NodePath.join(parent, "missing.md"),
+      ]) {
+        assert.equal(disposition(path), "deny", path);
+      }
+      assert.equal(disposition("missing.md", "edit"), "deny");
+      const gone = NodePath.join(parent, "gone");
+      assert.equal(disposition("missing.md", "read", gone), "deny");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("auto-accept-edits approves file changes inside the thread's folders and asks for the rest", () => {
     const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
     const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
