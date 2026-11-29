@@ -133,9 +133,15 @@ export const makeGrokAcpRuntime = Effect.fn("GrokAcpSupport.makeGrokAcpRuntime")
 > {
   const processGroupPlatform = yield* HostProcess.Platform.pipe(Effect.provide(NodeServices.layer));
   const isReview = input.reviewThreadId !== undefined || input.reviewSnapshotPath !== undefined;
-  if (isReview && (!input.reviewThreadId || !input.reviewSnapshotPath || input.resumeSessionId)) {
-    return yield* new EffectAcpErrors.AcpSpawnError({
-      cause: "Native Grok reviews need a new private session and a review snapshot.",
+  if (isReview && input.resumeSessionId) {
+    return yield* new EffectAcpErrors.AcpTransportError({
+      detail:
+        "A native Grok review cannot resume after its private session closes. Start a new review.",
+    });
+  }
+  if (isReview && (!input.reviewThreadId || !input.reviewSnapshotPath)) {
+    return yield* new EffectAcpErrors.AcpTransportError({
+      detail: "A native Grok review needs a review thread and a snapshot.",
     });
   }
   const reviewSpawn = isReview

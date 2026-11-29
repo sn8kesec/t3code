@@ -264,6 +264,58 @@ describe("CodexAdapterV2 runtime policy", () => {
       }),
   );
 
+  it.effect("requires a source configuration the private review home can preserve", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("codex");
+      const config = {
+        model_provider: null,
+        openai_base_url: null,
+        chatgpt_base_url: "https://chatgpt.com/backend-api/",
+        cli_auth_credentials_store: "file",
+      };
+      yield* CodexAdapterV2.verifyCodexReviewSourceConfig({ config }, instanceId);
+      yield* CodexAdapterV2.verifyCodexReviewSourceConfig(
+        {
+          config: {
+            ...config,
+            model_provider: "openai",
+            openai_base_url: "https://api.openai.com/v1",
+          },
+        },
+        instanceId,
+      );
+      for (const override of [
+        { model_provider: "gateway" },
+        { openai_base_url: "https://gateway.example/v1" },
+        { chatgpt_base_url: "https://gateway.example/backend-api/" },
+      ]) {
+        const error = yield* Effect.flip(
+          CodexAdapterV2.verifyCodexReviewSourceConfig(
+            { config: { ...config, ...override } },
+            instanceId,
+          ),
+        );
+        assert.include(error.message, "default OpenAI model provider and endpoints");
+      }
+      for (const override of [
+        { cli_auth_credentials_store: "keyring" },
+        { cli_auth_credentials_store: "auto" },
+        { cli_auth_credentials_store: "ephemeral" },
+        { forced_login_method: "api" },
+        { forced_chatgpt_workspace_id: "workspace" },
+      ]) {
+        const error = yield* Effect.flip(
+          CodexAdapterV2.verifyCodexReviewSourceConfig(
+            { config: { ...config, ...override } },
+            instanceId,
+          ),
+        );
+        assert.include(error.message, "file-based sign-in");
+      }
+      yield* Effect.flip(CodexAdapterV2.verifyCodexReviewSourceConfig({}, instanceId));
+    }),
+  );
+
   it.effect("routes subscription-sharing subagents through T3 delegation", () =>
     Effect.gen(function* () {
       const build = (subscriptionSharing: boolean) =>

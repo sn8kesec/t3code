@@ -110,13 +110,23 @@ describe("acpPermissionDisposition", () => {
       const reviewPolicy = { ...policy, cwd: snapshot, reviewSnapshotPath: snapshot };
       const request = permissionRequest("read", [{ path: "inside.txt" }]);
       assert.equal(acpPermissionDisposition(reviewPolicy, request), "allow");
-      assert.equal(
-        acpPermissionDisposition(reviewPolicy, {
-          ...request,
-          toolCall: { ...request.toolCall, rawInput: { Path: "../outside.txt" } },
-        }),
-        "deny",
-      );
+      for (const key of ["Path", "File", "absolute_path", "AbsolutePath"]) {
+        assert.equal(
+          acpPermissionDisposition(reviewPolicy, {
+            ...request,
+            toolCall: { ...request.toolCall, rawInput: { [key]: "../outside.txt" } },
+          }),
+          "deny",
+        );
+        const rawOnly = permissionRequest("read");
+        assert.equal(
+          acpPermissionDisposition(reviewPolicy, {
+            ...rawOnly,
+            toolCall: { ...rawOnly.toolCall, rawInput: { [key]: "inside.txt" } },
+          }),
+          "allow",
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

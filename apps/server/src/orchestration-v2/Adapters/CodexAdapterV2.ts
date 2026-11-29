@@ -27,6 +27,7 @@ import {
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
+  withCodexAppServerClient,
 } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
@@ -140,7 +141,7 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import { codexMcpListLaunchArgs, resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1729,6 +1730,7 @@ export interface CodexAppServerClientFactoryShape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly settings: CodexSettings;
     readonly environment: NodeJS.ProcessEnv;
+    readonly reviewAuthHome?: string | undefined;
   }) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"],
     ProviderAdapter.ProviderAdapterOpenSessionError,
@@ -1907,6 +1909,62 @@ const codexReviewConfigurationError = () =>
     detail:
       "Codex did not confirm the read-only review configuration. A supported Codex app-server is required",
   });
+
+const codexReviewSourceConfigError = (instanceId: ProviderInstanceId, detail: string) =>
+  new ProviderSetupError({ instanceId, operation: "runtime", detail });
+
+export function verifyCodexReviewSourceConfig(response: unknown, instanceId: ProviderInstanceId) {
+  const config = readCodexProtocolPath(response, "config");
+  const provider = readCodexProtocolPath(config, "model_provider");
+  const openaiEndpoint = readCodexProtocolPath(config, "openai_base_url");
+  const chatgptEndpoint = readCodexProtocolPath(config, "chatgpt_base_url");
+  if (
+    (provider !== null && provider !== "openai") ||
+    (openaiEndpoint !== null &&
+      openaiEndpoint !== "https://api.openai.com/v1" &&
+      openaiEndpoint !== "https://api.openai.com/v1/") ||
+    (chatgptEndpoint !== "https://chatgpt.com/backend-api" &&
+      chatgptEndpoint !== "https://chatgpt.com/backend-api/")
+  ) {
+    return Effect.fail(
+      codexReviewSourceConfigError(
+        instanceId,
+        "Native Codex reviews require the default OpenAI model provider and endpoints.",
+      ),
+    );
+  }
+  if (
+    readCodexProtocolPath(config, "cli_auth_credentials_store") !== "file" ||
+    readCodexProtocolPath(config, "forced_login_method") != null ||
+    readCodexProtocolPath(config, "forced_chatgpt_workspace_id") != null
+  ) {
+    return Effect.fail(
+      codexReviewSourceConfigError(
+        instanceId,
+        "Native Codex reviews require file-based sign-in without a forced login method or workspace.",
+      ),
+    );
+  }
+  return Effect.void;
+}
+
+function codexReviewSourceLaunchArgs(launchArgs: string): string {
+  // Keep config and profile overrides. This probe must not run server-management flags.
+  const isFeatureFlag = (arg: string | undefined) => arg === "--enable" || arg === "--disable";
+  const args = codexMcpListLaunchArgs(launchArgs).filter(
+    (arg, index, all) =>
+      !isFeatureFlag(arg) &&
+      !isFeatureFlag(all[index - 1]) &&
+      !arg.startsWith("--enable=") &&
+      !arg.startsWith("--disable="),
+  );
+  return [
+    ...args,
+    ...CODEX_REVIEW_DISABLED_FEATURES.flatMap((name) => ["-c", `features.${name}=false`]),
+  ]
+    .map((arg) => `"${arg.replace(/["\\]/g, "\\$&")}"`)
+    .join(" ");
+}
 
 export function verifyCodexReviewThread(response: unknown, snapshotPath: string) {
   const sources = readCodexProtocolPath(response, "instructionSources");
@@ -2126,6 +2184,39 @@ export const layerAppServerClientFactory: Layer.Layer<
         };
         const binaryPath = input.settings.binaryPath || "codex";
         const reviewSnapshotPath = input.runtimePolicy.reviewSnapshotPath;
+        if (reviewSnapshotPath !== undefined && input.settings.setupMode !== "managed") {
+          yield* Effect.gen(function* () {
+            const { client } = yield* withCodexAppServerClient({
+              binaryPath,
+              homePath: input.reviewAuthHome,
+              launchArgs: codexReviewSourceLaunchArgs(
+                resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+              ),
+              cwd: yield* HostProcess.WorkingDirectory,
+              environment: input.environment,
+            });
+            return yield* client.raw.request("config/read", { includeLayers: false });
+          }).pipe(
+            Effect.scoped,
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.timeout(CODEX_INITIALIZE_TIMEOUT),
+            Effect.mapError(() =>
+              codexReviewSourceConfigError(
+                input.instanceId,
+                "Codex did not report its model provider and sign-in configuration.",
+              ),
+            ),
+            Effect.flatMap((response) => verifyCodexReviewSourceConfig(response, input.instanceId)),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
+          );
+        }
         const args = yield* resolveCodexAppServerArgs({
           binaryPath,
           launchArgs:
@@ -2314,6 +2405,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const settings = resolvedRuntime?.config ?? adapterOptions.settings;
         const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
         let effectiveSettings = settings;
+        let reviewAuthHome: string | undefined;
         if (reviewSnapshotPath !== undefined) {
           const key = yield* digest.digestHex(
             Digest.sha256,
@@ -2329,6 +2421,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               homeDirectory,
             ),
           );
+          reviewAuthHome = authHome;
           yield* prepareCodexReviewHome({
             fileSystem,
             path,
@@ -2357,6 +2450,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           runtimePolicy: input.runtimePolicy,
           settings: effectiveSettings,
           environment,
+          reviewAuthHome,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(

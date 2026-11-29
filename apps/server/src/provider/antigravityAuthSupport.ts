@@ -436,7 +436,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly tempDirectory?: string;
-  readonly review?: { readonly sourceProfileDirectory: string };
+  readonly review?: true;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -579,23 +579,11 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  const review = input.review;
-  if (review !== undefined) {
+  if (profile.review === true) {
     const reviewAgent = path.join(geminiHome, "config", "agents", REVIEW_AGENT);
     yield* Effect.gen(function* () {
       yield* fs.makeDirectory(reviewAgent, { recursive: true, mode: 0o700 });
       yield* fs.writeFileString(path.join(reviewAgent, "agent.md"), REVIEW_AGENT_MARKDOWN);
-      const sourceToken = path.join(
-        review.sourceProfileDirectory,
-        "antigravity-acp",
-        "acp_token.json",
-      );
-      if (antigravityAuthUsesBrowser(auth.authMethod) && !(yield* fs.exists(profile.tokenPath))) {
-        if (yield* fs.exists(sourceToken)) {
-          yield* fs.copyFile(sourceToken, profile.tokenPath);
-          if (platform !== "win32") yield* fs.chmod(profile.tokenPath, 0o600);
-        }
-      }
     }).pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity review profile could not be prepared."),
@@ -609,6 +597,24 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   }
   return profile;
 });
+
+export const prepareAntigravityReviewProfile = Effect.fn("prepareAntigravityReviewProfile")(
+  function* (input: Omit<Parameters<typeof prepareAntigravityProfile>[0], "review">) {
+    const fs = yield* FileSystem.FileSystem;
+    const profile = yield* prepareAntigravityProfile({ ...input, review: true });
+    // Agy resolves the active login itself. Discard copies left by earlier review builds.
+    const clearToken = fs.remove(profile.tokenPath, { force: true });
+    yield* Effect.addFinalizer(() =>
+      clearToken.pipe(
+        Effect.catch(() => Effect.logWarning("Could not remove the Antigravity review token.")),
+      ),
+    );
+    yield* clearToken.pipe(
+      Effect.mapError(() => authSupportError("The Antigravity review token could not be cleared.")),
+    );
+    return profile;
+  },
+);
 
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };

@@ -233,13 +233,14 @@ export function makeAntigravityAcpAdapterFlavor(
                 ),
               );
             }),
-            Effect.tap(
-              (started) =>
-                options.onSessionStarted?.(started, input.cwd, {
-                  resumed:
-                    input.resumeSessionId !== undefined &&
-                    started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
+            Effect.tap((started) =>
+              input.reviewThreadId === undefined
+                ? (options.onSessionStarted?.(started, input.cwd, {
+                    resumed:
+                      input.resumeSessionId !== undefined &&
+                      started.sessionId === input.resumeSessionId,
+                  }) ?? Effect.void)
+                : Effect.void,
             ),
           ),
       } satisfies typeof runtime;

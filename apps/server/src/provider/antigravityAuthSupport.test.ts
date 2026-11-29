@@ -33,6 +33,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  prepareAntigravityReviewProfile,
   resolveAntigravityInstanceDirectories,
 } from "./antigravityAuthSupport.ts";
 
@@ -544,22 +545,17 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped();
       const userHome = path.join(directory, "home");
-      const sourceProfileDirectory = path.join(directory, "source");
-      const sourceAcp = path.join(sourceProfileDirectory, "antigravity-acp");
       yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
-      yield* fs.makeDirectory(sourceAcp, { recursive: true });
       yield* fs.writeFileString(path.join(userHome, ".gemini", "AGENTS.md"), "User instructions");
       yield* fs.writeFileString(path.join(userHome, ".gemini", "config", "hooks.json"), "{}");
-      yield* fs.writeFileString(path.join(sourceAcp, "acp_token.json"), "fixture credential");
-      const profile = yield* prepareAntigravityProfile({
+      const profile = yield* prepareAntigravityReviewProfile({
         profileDirectory: path.join(directory, "profile"),
         userHome,
         runtimeExecutablePath: process.execPath,
-        review: { sourceProfileDirectory },
       });
       expect(yield* fs.exists(path.join(profile.geminiHome, "AGENTS.md"))).toBe(false);
       expect(yield* fs.exists(path.join(profile.geminiHome, "config", "hooks.json"))).toBe(false);
-      expect(yield* fs.readFileString(profile.tokenPath)).toBe("fixture credential");
+      expect(yield* fs.exists(profile.tokenPath)).toBe(false);
       expect(
         decodeJson(yield* fs.readFileString(path.join(profile.acpDirectory, "settings.json"))),
       ).toEqual({
@@ -598,6 +594,32 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         "--disable-telemetry",
         "--sandbox",
       ]);
+    }),
+  );
+
+  caTest("discards stale review tokens and clears the token path on scope close", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const profileDirectory = path.join(directory, "review");
+      const acpDirectory = path.join(profileDirectory, "antigravity-acp");
+      const tokenPath = path.join(acpDirectory, "acp_token.json");
+      yield* fs.makeDirectory(acpDirectory, { recursive: true });
+      yield* fs.writeFileString(tokenPath, "stale review credentials");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const profile = yield* prepareAntigravityReviewProfile({
+            profileDirectory,
+            userHome: path.join(directory, "home"),
+            runtimeExecutablePath: process.execPath,
+          });
+          expect(profile.tokenPath).toBe(tokenPath);
+          expect(yield* fs.exists(tokenPath)).toBe(false);
+          yield* fs.writeFileString(tokenPath, "new credentials from the native process");
+        }),
+      );
+      expect(yield* fs.exists(tokenPath)).toBe(false);
     }),
   );
 

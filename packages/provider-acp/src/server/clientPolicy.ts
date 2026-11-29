@@ -126,6 +126,9 @@ export const ACP_RAW_INPUT_PATH_KEYS = ["path", "filePath", "file_path"] as cons
 const ACP_REVIEW_INPUT_PATH_KEYS = [
   ...ACP_RAW_INPUT_PATH_KEYS,
   "Path",
+  "File",
+  "absolute_path",
+  "AbsolutePath",
   "DirectoryPath",
   "SearchPath",
 ] as const;

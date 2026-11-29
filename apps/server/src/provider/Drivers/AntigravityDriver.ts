@@ -47,6 +47,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  prepareAntigravityReviewProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -271,15 +272,14 @@ export const AntigravityDriver: ProviderDriver<
                 yield* digest.digest(Digest.sha256, new TextEncoder().encode(reviewThreadId)),
               ),
             );
-      const profile = yield* prepareAntigravityProfile({
+      const prepareProfile =
+        reviewThreadId === undefined ? prepareAntigravityProfile : prepareAntigravityReviewProfile;
+      const profile = yield* prepareProfile({
         profileDirectory: profileDirectoryForRun,
         baseEnv: processEnvironment,
         auth,
         userHome,
         tempDirectory: directories.runtimeTemp,
-        ...(reviewThreadId === undefined
-          ? {}
-          : { review: { sourceProfileDirectory: profileDirectory } }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -422,6 +422,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        ...(reviewThreadId === undefined ? {} : { review: true }),
         ...(reviewThreadId === undefined && sessionSystemPromptAppend !== undefined
           ? { sessionSystemPromptAppend }
           : {}),
@@ -431,7 +432,10 @@ export const AntigravityDriver: ProviderDriver<
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
-        const observeVersion = executable.version === null && threadEnvironment === undefined;
+        const observeVersion =
+          reviewThreadId === undefined &&
+          executable.version === null &&
+          threadEnvironment === undefined;
         const attempt = observeVersion ? ++nextExternalAttempt : 0;
         const identity = observeVersion
           ? yield* externalExecutableIdentity(executable.executablePath)
@@ -466,6 +470,7 @@ export const AntigravityDriver: ProviderDriver<
         start: () =>
           startCompatible().pipe(
             Effect.tapError((cause): Effect.Effect<void> =>
+              reviewThreadId === undefined &&
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
                 ? provider.onAuthRequired
