@@ -1176,10 +1176,17 @@ describe("makeManagedServerProvider", () => {
           const probeResults = yield* Ref.make<
             ReadonlyArray<{
               readonly usageLimits: ServerProvider["usageLimits"];
-              readonly auth: { readonly email: string; readonly label?: string };
+              readonly auth: {
+                readonly email: string;
+                readonly label?: string;
+                readonly codexPlanType?: string;
+              };
             }>
           >([
-            { usageLimits: updatedLimits, auth: { email: "a@example.com", label: "Pro" } },
+            {
+              usageLimits: updatedLimits,
+              auth: { email: "a@example.com", label: "Pro", codexPlanType: "pro" },
+            },
             { usageLimits: switchedFailure, auth: { email: "b@example.com" } },
           ]);
           const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
@@ -1192,7 +1199,12 @@ describe("makeManagedServerProvider", () => {
             checkProvider: Ref.update(providerChecks, (count) => count + 1).pipe(
               Effect.as({
                 ...refreshedSnapshot,
-                auth: { status: "authenticated", email: "a@example.com", label: "Plus" },
+                auth: {
+                  status: "authenticated",
+                  email: "a@example.com",
+                  label: "Plus",
+                  codexPlanType: "plus",
+                },
                 usageLimits: {
                   checkedAt: "2026-04-10T00:00:01.000Z",
                   windows: [],
@@ -1214,9 +1226,11 @@ describe("makeManagedServerProvider", () => {
           const sameAccount = yield* provider.getSnapshot;
           assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
           assert.strictEqual(sameAccount.auth.label, "Pro");
+          assert.strictEqual(sameAccount.auth.codexPlanType, "pro");
           yield* provider.refreshUsage!;
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
+          assert.isUndefined(switched.auth.codexPlanType);
           assert.deepStrictEqual(switched.usageLimits, switchedFailure);
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");

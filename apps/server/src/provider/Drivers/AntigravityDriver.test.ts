@@ -642,7 +642,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "keeps review startup separate from provider sign-in and catalog",
+    "checks the current personal login during subscription review startup",
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness();
@@ -655,6 +655,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             interactionMode: "default",
             cwd: workspace,
             reviewSnapshotPath: workspace,
+            subscriptionReview: true,
           });
           const session = yield* h.instance.orchestrationAdapter.openSession({
             threadId,
@@ -687,9 +688,12 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const afterFailure = yield* h.instance.snapshot.getSnapshot;
         expect(afterFailure.auth).toEqual(signedIn.auth);
         expect(afterFailure.models).toEqual(signedIn.models);
-        expect(
-          (yield* h.readRequests).slice(previousRequests).map((request) => request.method),
-        ).not.toContain("authenticate");
+        const failedMethods = (yield* h.readRequests)
+          .slice(previousRequests)
+          .map((request) => request.method);
+        expect(failedMethods).toContain("session/new");
+        expect(failedMethods).not.toContain("authenticate");
+        expect(failedMethods).not.toContain("session/prompt");
         yield* h.assertClosed;
       }),
   );

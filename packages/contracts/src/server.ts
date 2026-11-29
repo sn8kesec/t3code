@@ -69,6 +69,7 @@ export const ServerProviderAuth = Schema.Struct({
   action: Schema.optional(AcpRegistryUrlAuthAction),
   canLogout: Schema.optional(Schema.Boolean),
   subscriptionSharing: Schema.optional(Schema.Boolean),
+  /** The Codex plan ID reported by the usage endpoint. */
   codexPlanType: Schema.optional(TrimmedNonEmptyString),
   /** The first-party Grok login lists a model that requires a paid plan. */
   grokPaidModelAccess: Schema.optional(Schema.Literal(true)),

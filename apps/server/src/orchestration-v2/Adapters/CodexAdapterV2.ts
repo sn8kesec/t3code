@@ -2684,12 +2684,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
         if (input.runtimePolicy.subscriptionReview) {
           yield* ensureInitialized.pipe(
-            Effect.andThen(client.request("account/read", {})),
-            withAppServerDeadline("account/read"),
-            Effect.flatMap((response) =>
-              response.requiresOpenaiAuth &&
-              response.account?.type === "chatgpt" &&
-              isCodexSubscriptionType(response.account.planType)
+            Effect.andThen(
+              Effect.all(
+                [
+                  client.request("account/read", {}).pipe(withAppServerDeadline("account/read")),
+                  client
+                    .request("account/rateLimits/read", null)
+                    .pipe(withAppServerDeadline("account/rateLimits/read")),
+                ],
+                { concurrency: 2 },
+              ),
+            ),
+            Effect.flatMap(([account, usage]) =>
+              account.requiresOpenaiAuth &&
+              account.account?.type === "chatgpt" &&
+              isCodexSubscriptionType(usage.rateLimits.planType ?? undefined)
                 ? Effect.void
                 : Effect.fail(
                     codexReviewSourceConfigError(

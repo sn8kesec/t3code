@@ -1037,7 +1037,8 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
           };
         }
         const workspaceId = rateLimits.accountId?.trim() || undefined;
-        const label = codexAccountAuthLabel(accountResponse.account, rateLimits.snapshot.planType);
+        const plan = rateLimits.snapshot.planType;
+        const label = codexAccountAuthLabel(accountResponse.account, plan);
         return {
           usageLimits: codexRateLimitsToLimits({
             snapshot: rateLimits.snapshot,
@@ -1049,6 +1050,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
             ...(email ? { email } : {}),
             ...(workspaceId ? { workspaceId } : {}),
             ...(label ? { label } : {}),
+            ...(plan ? { codexPlanType: plan } : {}),
           },
         };
       }),
@@ -1128,10 +1130,9 @@ function accountProbeStatus(
   readonly auth: ServerProvider["auth"];
   readonly message?: string;
 } {
-  const reportedPlan = rateLimits && "snapshot" in rateLimits ? rateLimits.snapshot.planType : null;
   const plan =
-    account.account?.type === "chatgpt"
-      ? ((reportedPlan !== "unknown" ? reportedPlan : null) ?? account.account.planType)
+    account.account?.type === "chatgpt" && rateLimits && "snapshot" in rateLimits
+      ? rateLimits.snapshot.planType
       : undefined;
   const authLabel = codexAccountAuthLabel(
     account.account,

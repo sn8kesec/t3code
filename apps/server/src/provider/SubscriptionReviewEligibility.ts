@@ -65,6 +65,7 @@ export function isClaudeSubscriptionType(type: string | undefined): boolean {
   return claudeSubscriptionTypes.has(type?.toLowerCase().replace(/[\s_-]+/g, "") ?? "");
 }
 
+// Business and enterprise accounts with unverified billing are ineligible.
 const codexSubscriptionTypes = new Set([
   "go",
   "plus",

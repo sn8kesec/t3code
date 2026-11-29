@@ -75,6 +75,7 @@ type UsageLimitsProbeResult =
         readonly email?: string | undefined;
         readonly workspaceId?: string | undefined;
         readonly label?: string | undefined;
+        readonly codexPlanType?: string | undefined;
       };
     };
 
@@ -393,27 +394,31 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
       if (probedSwitched && probedAuth) {
-        const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
+        const { email: _e, workspaceId: _w, label: _l, codexPlanType: _p, ...restAuth } = baseAuth;
         nextAuth = {
           ...restAuth,
           ...(probedAuth.email ? { email: probedAuth.email } : {}),
           ...(probedAuth.workspaceId ? { workspaceId: probedAuth.workspaceId } : {}),
           ...(probedAuth.label ? { label: probedAuth.label } : {}),
+          ...(probedAuth.codexPlanType ? { codexPlanType: probedAuth.codexPlanType } : {}),
         };
       } else if (probedAuth) {
         const email = baseAuth.email ?? probedAuth.email;
         const workspaceId = baseAuth.workspaceId ?? probedAuth.workspaceId;
         const label = probedAuth.label ?? baseAuth.label;
+        const codexPlanType = probedAuth.codexPlanType ?? baseAuth.codexPlanType;
         if (
           email !== baseAuth.email ||
           workspaceId !== baseAuth.workspaceId ||
-          label !== baseAuth.label
+          label !== baseAuth.label ||
+          codexPlanType !== baseAuth.codexPlanType
         ) {
           nextAuth = {
             ...baseAuth,
             ...(email ? { email } : {}),
             ...(workspaceId ? { workspaceId } : {}),
             ...(label ? { label } : {}),
+            ...(codexPlanType ? { codexPlanType } : {}),
           };
         }
       }

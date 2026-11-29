@@ -115,11 +115,13 @@ export function grokSupportsRestrictedReview(version: string | null | undefined)
   return match !== null && (Number(match[1]) > 0 || Number(match[2]) >= 92);
 }
 
+// Grok Build's free tier excludes 4.7 Fast. https://docs.x.ai/developers/grok-4-7#fast-variant
+const PAID_MODEL_ENTRY = /^[\t ]*[*-][\t ]+grok-4\.7-build-fast(?:[\t \r]|$)/im;
+
 export function grokModelsConfirmPaidAccess(text: string): boolean {
-  // Grok Build's free tier does not list Grok 4.7 Fast.
   return (
     /^[\t ]*you are logged in with grok\.com\.?[\t \r]*$/im.test(text) &&
-    /^[\t ]*[*-][\t ]+grok-4\.7-build-fast(?:[\t \r]|$)/im.test(text)
+    PAID_MODEL_ENTRY.test(text)
   );
 }
 
