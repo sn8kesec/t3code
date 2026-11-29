@@ -2812,7 +2812,6 @@ function makeClaudeReviewQueryOptions(
   const options = makeClaudeQueryOptions({
     ...review,
     tools: CLAUDE_READ_ONLY_ALLOWED_TOOLS,
-    allowedTools: CLAUDE_READ_ONLY_ALLOWED_TOOLS,
     permissionMode: "dontAsk",
   });
   return {

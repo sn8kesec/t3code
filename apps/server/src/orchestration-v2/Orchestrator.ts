@@ -14921,8 +14921,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const runsById = new Map(projection.runs.map((run) => [run.id, run]));
         let source = candidateRun;
         while (true) {
-          const previousId =
+          let previousId =
             source.usageLimitContinuationOfRunId ?? source.restartContinuationOfRunId;
+          if (previousId === undefined && source.delegatedTaskId !== undefined) {
+            const taskId = source.delegatedTaskId;
+            const ordinal = source.ordinal;
+            previousId = projection.runs.find(
+              (run) => run.delegatedTaskId === taskId && run.ordinal < ordinal,
+            )?.id;
+          } else if (previousId === undefined && source.id !== command.onlyForDelegatedRun) {
+            const message = yield* projectionStore
+              .getRunMessage(command.threadId, source.id)
+              .pipe(mapDispatchError(command));
+            previousId = message?.delegatedCompletion?.parentRunId;
+            const notification = message?.notification?.source.kind;
+            if (
+              previousId === undefined &&
+              message?.createdBy === "agent" &&
+              (notification === "command" ||
+                notification === "subagent" ||
+                notification === "background_task")
+            ) {
+              const ordinal = source.ordinal;
+              previousId = latestExecutedRun(
+                projection.runs.filter((run) => run.ordinal < ordinal),
+              )?.id;
+            }
+          }
           if (previousId === undefined) break;
           const previous = runsById.get(previousId);
           if (previous === undefined || previous.ordinal >= source.ordinal) return undefined;
@@ -14939,6 +14964,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return undefined;
       }
       if (target === undefined) {
+        const ownedRuns = originalTaskActive
+          ? projection.runs.filter(
+              (run) => run.delegatedTaskId === undefined || run.delegatedTaskId === task.id,
+            )
+          : [candidateRun];
         const recovery = projection.thread.limitRecovery;
         const canResumeOnReset = recovery?.runId === candidateRun.id && recovery.autoResume;
         const resetAt = canResumeOnReset
@@ -14950,16 +14980,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           !canResumeOnReset &&
           !recoveryNotArmed &&
-          !delegatedTaskAwaitsWork([candidateRun], projection) &&
+          !delegatedTaskAwaitsWork(ownedRuns, projection) &&
           Option.isNone(
             yield* Effect.findFirst(
-              originalTaskActive
-                ? projection.runs.filter(
-                    (run) =>
-                      (run.delegatedTaskId === undefined || run.delegatedTaskId === task.id) &&
-                      (run.status === "cancelled" || run.status === "failed"),
-                  )
-                : [candidateRun],
+              ownedRuns.filter((run) => run.status === "cancelled" || run.status === "failed"),
               awaitsRestartContinuation,
             ).pipe(mapDispatchError(command)),
           )

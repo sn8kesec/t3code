@@ -1339,6 +1339,7 @@ it.effect.each([
   "usage-limited",
   "usage-not-armed",
   "usage-resumed",
+  "usage-resumed-with-wake",
   "follow-up-message",
   "follow-up-with-pending-restart",
   "finished",
@@ -1420,6 +1421,7 @@ it.effect.each([
       scenario === "follow-up-message" || scenario === "follow-up-with-pending-restart";
     const awaitsRestart =
       scenario === "recovering" || scenario === "follow-up-with-pending-restart";
+    const resumesFromQuota = scenario === "usage-resumed" || scenario === "usage-resumed-with-wake";
     if (scenario === "usage-not-armed") {
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -1486,9 +1488,9 @@ it.effect.each([
         ]);
       }
       const resetAt = DateTime.formatIso(
-        DateTime.add(now, { milliseconds: scenario === "usage-resumed" ? 500 : 60_000 }),
+        DateTime.add(now, { milliseconds: resumesFromQuota ? 500 : 60_000 }),
       );
-      if (scenario === "usage-limited" || scenario === "usage-resumed") {
+      if (scenario === "usage-limited" || resumesFromQuota) {
         yield* projections.apply({
           id: EventId.make("deadline-limit-recovery"),
           type: "thread.metadata-updated",
@@ -1559,7 +1561,7 @@ it.effect.each([
       } else if (!sendsFollowUp) {
         yield* eventSink.write({ events: [result] });
       }
-      if (scenario === "usage-resumed") {
+      if (resumesFromQuota) {
         yield* TestClock.adjust("500 millis");
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -1576,9 +1578,59 @@ it.effect.each([
         const resumed = (yield* projections.getThreadProjection(childThreadId)).runs[1];
         assert.equal(resumed?.usageLimitContinuationOfRunId, childRun.id);
         assert.equal(resumed?.status, "starting");
+        if (scenario === "usage-resumed-with-wake" && resumed !== undefined) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("wake-deadline-child"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:wake-deadline-child"),
+            text: "A background command finished.",
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Command finished",
+            },
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          const wake = (yield* projections.getThreadProjection(childThreadId)).runs[2];
+          assert.equal(wake?.status, "queued");
+          assert.isDefined(resumed.delegatedTaskId);
+          assert.equal(wake?.delegatedTaskId, resumed.delegatedTaskId);
+          const settledAt = yield* DateTime.now;
+          const afterSequence = yield* eventSink.latestSequence();
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("deadline-quota-retry-ended"),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: resumed.id,
+                occurredAt: settledAt,
+                payload: {
+                  ...resumed,
+                  status: "completed",
+                  startedAt: settledAt,
+                  completedAt: settledAt,
+                },
+              },
+            ],
+          });
+          yield* eventSink.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.runId === wake?.id &&
+                event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
+        }
       }
     }
-    yield* TestClock.adjust(scenario === "usage-resumed" ? "499 millis" : "999 millis");
+    yield* TestClock.adjust(resumesFromQuota ? "499 millis" : "999 millis");
     assert.isTrue(Option.isNone(yield* claim));
     yield* TestClock.adjust("1 millis");
     const staleStop = yield* orchestrator.dispatch({
@@ -1596,7 +1648,7 @@ it.effect.each([
     assert.equal(expiry.status, "succeeded");
     const stopped = yield* projections.getThreadProjection(childThreadId);
     const interruptedRunId =
-      scenario === "usage-resumed" || sendsFollowUp ? stopped.runs[1]?.id : childRun.id;
+      resumesFromQuota || sendsFollowUp ? stopped.runs.at(-1)?.id : childRun.id;
     assert.equal(
       stopped.turnItems.some(
         (item) =>

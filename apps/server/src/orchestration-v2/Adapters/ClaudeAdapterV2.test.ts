@@ -4219,7 +4219,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         resume: WAKE_NATIVE_SESSION,
         additionalDirectories: [cwd],
         tools: ["Read", "Glob", "Grep"],
-        allowedTools: ["Read", "Glob", "Grep"],
         settingSources: [],
         permissionMode: "dontAsk",
       });
@@ -4230,6 +4229,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       });
       assert.isUndefined(options?.mcpServers);
       assert.isUndefined(options?.plugins);
+      assert.isUndefined(options?.allowedTools);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
