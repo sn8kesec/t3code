@@ -2215,7 +2215,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               driver: ProviderDriverKind.make("codex"),
               model: "gpt-5.4",
             }),
-            auth: { status: "authenticated", type: "chatgpt" },
+            auth: { status: "authenticated", type: "chatgpt", codexPlanType: "plus" },
           },
           providerSnapshot({
             instanceId: ProviderInstanceId.make("claudeAgent"),

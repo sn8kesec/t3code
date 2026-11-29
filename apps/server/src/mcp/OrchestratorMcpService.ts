@@ -178,6 +178,7 @@ const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
+  readonly provider: ServerProvider;
 }
 
 type TerminalTaskStatus = Extract<
@@ -1882,6 +1883,7 @@ const make = Effect.gen(function* () {
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
+      provider,
     };
   });
 
@@ -3084,12 +3086,9 @@ const make = Effect.gen(function* () {
             ),
           );
           const environment = yield* HostProcess.Environment;
-          const provider = providers.find(
-            ({ instanceId }) => instanceId === target.modelSelection.instanceId,
-          );
+          const provider = target.provider;
           if (
             !supportsLocalSubscriptionReviews(yield* HostProcess.Platform) ||
-            provider === undefined ||
             provider.instanceId !== input.target?.providerInstanceId ||
             !eligibleSubscriptionReview(
               provider,
@@ -3103,10 +3102,9 @@ const make = Effect.gen(function* () {
             );
           }
         }
-        reviewSnapshotPath = yield* validateReviewSnapshot(
-          input.reviewSnapshotPath,
-          input.subscriptionReview,
-        ).pipe(Effect.mapError((cause) => failure("invalid_request", errorMessage(cause))));
+        reviewSnapshotPath = yield* validateReviewSnapshot(input.reviewSnapshotPath).pipe(
+          Effect.mapError((cause) => failure("invalid_request", errorMessage(cause))),
+        );
       }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,

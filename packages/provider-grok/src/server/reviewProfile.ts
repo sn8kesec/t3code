@@ -115,8 +115,12 @@ export function grokSupportsRestrictedReview(version: string | null | undefined)
   return match !== null && (Number(match[1]) > 0 || Number(match[2]) >= 92);
 }
 
-export function looksLikeGrokSubscriptionLogin(text: string): boolean {
-  return /^[\t ]*you are logged in with grok\.com\.?[\t \r]*$/im.test(text);
+export function grokModelsConfirmPaidAccess(text: string): boolean {
+  // Grok Build's free tier does not list Grok 4.7 Fast.
+  return (
+    /^[\t ]*you are logged in with grok\.com\.?[\t \r]*$/im.test(text) &&
+    /^[\t ]*[*-][\t ]+grok-4\.7-build-fast(?:[\t \r]|$)/im.test(text)
+  );
 }
 
 export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
@@ -255,9 +259,9 @@ export const prepareGrokReviewSpawn = Effect.fn("GrokReview.prepareSpawn")(
         command,
         ChildProcess.make(command, ["models"], { cwd, env, extendEnv: false, stdin: "ignore" }),
       ).pipe(Effect.timeout("10 seconds"));
-      if (login.code !== 0 || !looksLikeGrokSubscriptionLogin(login.stdout + "\n" + login.stderr)) {
+      if (login.code !== 0 || !grokModelsConfirmPaidAccess(login.stdout + "\n" + login.stderr)) {
         return yield* reviewLaunchError(
-          "The private Grok profile has no confirmed grok.com login.",
+          "The private Grok profile could not confirm paid model access through grok.com.",
         );
       }
     }

@@ -65,6 +65,19 @@ export function isClaudeSubscriptionType(type: string | undefined): boolean {
   return claudeSubscriptionTypes.has(type?.toLowerCase().replace(/[\s_-]+/g, "") ?? "");
 }
 
+const codexSubscriptionTypes = new Set([
+  "go",
+  "plus",
+  "prolite",
+  "pro",
+  "promax",
+  "self_serve_business_prolite",
+]);
+
+export function isCodexSubscriptionType(type: string | undefined): boolean {
+  return type !== undefined && codexSubscriptionTypes.has(type);
+}
+
 export function supportsLocalSubscriptionReviews(platform: NodeJS.Platform): boolean {
   return platform === "darwin" || platform === "linux";
 }
@@ -123,18 +136,22 @@ export function eligibleSubscriptionReview(
     case "claudeAgent":
       return isClaudeSubscriptionType(provider.auth.type);
     case "codex":
-      return provider.auth.type === "chatgpt";
+      return (
+        provider.auth.type === "chatgpt" && isCodexSubscriptionType(provider.auth.codexPlanType)
+      );
     case "antigravity":
       return (
         provider.auth.type === "oauth-personal" &&
         antigravitySupportsRestrictedReview(provider.version) &&
         (fields.authMethod === undefined || fields.authMethod === "oauth-personal") &&
-        (fields.apiKey === undefined || fields.apiKey === "")
+        (fields.apiKey === undefined || fields.apiKey === "") &&
+        (fields.gcpProject === undefined || fields.gcpProject === "") &&
+        (fields.gcpLocation === undefined || fields.gcpLocation === "")
       );
     case "grok":
       return (
         provider.auth.type === "cached_token" &&
-        provider.auth.grokSubscription === true &&
+        provider.auth.grokPaidModelAccess === true &&
         grokSupportsRestrictedReview(provider.version)
       );
     default:

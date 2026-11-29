@@ -14178,7 +14178,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               cause: new Error("Claude review must launch from the validated snapshot directory."),
             });
           }
-          if (turnInput.runtimePolicy.subscriptionReview) {
+          const confirmSubscription = Effect.gen(function* () {
+            if (!turnInput.runtimePolicy.subscriptionReview) return;
             const binaryPath = adapterOptions.settings.binaryPath || "claude";
             const environment = adapterOptions.environment;
             const subscriptionAuth = hasSubscriptionReviewEnvironmentOverride(
@@ -14192,6 +14193,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     cwd: reviewSnapshot ?? undefined,
                     env: environment,
                     extendEnv: false,
+                    stdin: "ignore",
                   }),
                 ).pipe(
                   Effect.timeout("10 seconds"),
@@ -14207,7 +14209,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 detail: "Claude could not confirm an eligible claude.ai subscription.",
               });
             }
-          }
+          });
           const mcpSession =
             reviewSnapshot === undefined ? yield* mcpSessions.read(turnInput.threadId) : undefined;
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
@@ -14488,6 +14490,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Read right before opening so an update during startup counts too.
           const openQueryRuntime = reportStartupPhase("launch").pipe(
             Effect.andThen(readProgram),
+            Effect.tap(() => confirmSubscription),
             Effect.flatMap((program) =>
               queryRunner
                 .open({
@@ -14497,11 +14500,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: reportStartupPhase,
                 })
-                .pipe(
-                  Effect.map((querySession) => ({ program, querySession })),
-                  Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
-                ),
+                .pipe(Effect.map((querySession) => ({ program, querySession }))),
             ),
+            Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
           );
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
           const { program, querySession } = yield* (

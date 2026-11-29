@@ -203,7 +203,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
       description: "Local review only. Absolute path to a prepared, sanitized read-only snapshot.",
     }),
   ),
-  subscriptionReview: Schema.optional(Schema.Literal(true)),
+  subscriptionReview: Schema.optional(
+    Schema.Literal(true).annotate({
+      description:
+        "Local subscription review. Requires role review, a snapshot, a timeout, and an explicit provider instance and model.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({

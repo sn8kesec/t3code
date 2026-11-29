@@ -94,6 +94,16 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
     ),
     snapshot: {
       getSnapshot: Effect.succeed({
+        ...(instanceId === providerInstanceId
+          ? {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated", type: "chatgpt", codexPlanType: "plus" },
+            }
+          : {}),
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
       } as ServerProvider),
     },
@@ -184,6 +194,33 @@ const layerTaskFolderPolicy = layerWithPolicy(
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
+  it.effect("blocks a subscription review if routing changes after delegation", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const fs = yield* FileSystem.FileSystem;
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const now = yield* DateTime.now;
+      const snapshot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-policy-" });
+      const reviewSnapshotPath = yield* fs.realPath(snapshot);
+      yield* fs.chmod(reviewSnapshotPath, 0o555);
+      const thread = {
+        ...makeThread({ now, worktreePath: null }),
+        reviewSnapshotPath,
+        subscriptionReview: true as const,
+      };
+      const resolve = policy.resolve({ thread, modelSelection });
+      const ready = yield* resolve.pipe(Effect.provideService(HostProcess.Environment, {}));
+      assert.isTrue(ready.subscriptionReview);
+      const rejected = yield* resolve.pipe(
+        Effect.provideService(HostProcess.Environment, {
+          OPENAI_BASE_URL: "https://gateway.example",
+        }),
+        Effect.flip,
+      );
+      assert.match(String(rejected.cause), /no eligible local subscription/);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("revalidates a review snapshot before starting and rejects unsupported providers", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

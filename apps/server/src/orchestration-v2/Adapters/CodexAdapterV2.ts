@@ -146,7 +146,10 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../../provider/codexLaunchArgs.ts";
-import { hasSubscriptionReviewEnvironmentOverride } from "../../provider/SubscriptionReviewEligibility.ts";
+import {
+  hasSubscriptionReviewEnvironmentOverride,
+  isCodexSubscriptionType,
+} from "../../provider/SubscriptionReviewEligibility.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -2684,12 +2687,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.andThen(client.request("account/read", {})),
             withAppServerDeadline("account/read"),
             Effect.flatMap((response) =>
-              response.requiresOpenaiAuth && response.account?.type === "chatgpt"
+              response.requiresOpenaiAuth &&
+              response.account?.type === "chatgpt" &&
+              isCodexSubscriptionType(response.account.planType)
                 ? Effect.void
                 : Effect.fail(
                     codexReviewSourceConfigError(
                       input.modelSelection.instanceId,
-                      "The private Codex profile has no confirmed ChatGPT login.",
+                      "The private Codex profile has no confirmed eligible ChatGPT subscription.",
                     ),
                   ),
             ),

@@ -98,18 +98,23 @@ it.layer(NodeServices.layer)("Grok review profiles", (it) => {
     }),
   );
 
-  it.effect("confirms a grok.com login from the private subscription review profile", () =>
+  it.effect("confirms paid model access from the private grok.com review profile", () =>
     Effect.gen(function* () {
-      const firstParty = yield* fixture([{ role: "user" }], "You are logged in with grok.com.");
+      const firstParty = yield* fixture(
+        [{ role: "user" }],
+        "You are logged in with grok.com.\nAvailable models:\n  - grok-4.7-build-fast",
+      );
       const spawn = yield* prepareGrokReviewSpawn({ ...firstParty, subscriptionReview: true });
       expect(spawn.env.XAI_API_KEY).toBeUndefined();
 
-      const unknown = yield* fixture([{ role: "user" }]);
+      const unknown = yield* fixture([{ role: "user" }], "You are logged in with grok.com.");
       const failure = yield* prepareGrokReviewSpawn({
         ...unknown,
         subscriptionReview: true,
       }).pipe(Effect.flip);
-      expect(failure.cause).toBe("The private Grok profile has no confirmed grok.com login.");
+      expect(failure.cause).toBe(
+        "The private Grok profile could not confirm paid model access through grok.com.",
+      );
 
       const override = yield* prepareGrokReviewSpawn({
         ...firstParty,

@@ -38,7 +38,7 @@ const LOGGED_IN_MODELS_OUTPUT = [
   "",
   "Available models:",
   "  * grok-4.6 (default)",
-  "  - grok-4.5",
+  "  - grok-4.7-build-fast",
   "",
 ].join("\n");
 
@@ -51,10 +51,10 @@ describe("parseGrokModelsCliOutput", () => {
   it("reads login state and model slugs, marking the default", () => {
     const parsed = parseGrokModelsCliOutput(LOGGED_IN_MODELS_OUTPUT);
     expect(parsed.authenticated).toBe(true);
-    expect(parsed.subscription).toBe(true);
+    expect(parsed.paidModelAccess).toBe(true);
     expect(parsed.models.map((model) => [model.slug, model.isDefault ?? false])).toEqual([
       ["grok-4.6", true],
-      ["grok-4.5", false],
+      ["grok-4.7-build-fast", false],
     ]);
   });
 
@@ -67,7 +67,11 @@ describe("parseGrokModelsCliOutput", () => {
       LOGGED_IN_MODELS_OUTPUT.replace("grok.com", "an API key"),
     );
     expect(parsed.authenticated).toBe(true);
-    expect(parsed.subscription).toBeUndefined();
+    expect(parsed.paidModelAccess).toBeUndefined();
+    expect(
+      parseGrokModelsCliOutput(LOGGED_IN_MODELS_OUTPUT.replace("grok-4.7-build-fast", "grok-4.5"))
+        .paidModelAccess,
+    ).toBeUndefined();
   });
 });
 
@@ -374,7 +378,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
         status: "authenticated",
         type: "cached_token",
         label: "Grok account",
-        grokSubscription: true,
+        grokPaidModelAccess: true,
       });
       expect(snapshot.models.map((model) => model.slug)).toEqual(["grok-4.6", "grok-mock-alt"]);
       expect(snapshot.models[0]?.isDefault).toBe(true);
@@ -426,7 +430,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkGrokProvide
       expect(snapshot.auth.status).toBe("authenticated");
       expect(snapshot.models.map((model) => [model.slug, model.isDefault ?? false])).toEqual([
         ["grok-4.6", true],
-        ["grok-4.5", false],
+        ["grok-4.7-build-fast", false],
       ]);
       expect(snapshot.message).toContain("ACP initialize failed");
       expect(snapshot.slashCommands.map((command) => command.name)).toEqual(["compact"]);

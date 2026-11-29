@@ -10250,11 +10250,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       if (
-        (command.reviewSnapshotPath !== undefined &&
-          (!supportsReviewSnapshot(targetAdapter.driver) ||
-            command.workspaceStrategy !== undefined)) ||
-        (command.subscriptionReview === true &&
-          (command.reviewSnapshotPath === undefined || command.executionTimeoutMs === undefined))
+        command.subscriptionReview === true &&
+        (command.reviewSnapshotPath === undefined || command.executionTimeoutMs === undefined)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Subscription reviews require a read-only snapshot and an execution deadline.",
+        });
+      }
+      if (
+        command.reviewSnapshotPath !== undefined &&
+        (!supportsReviewSnapshot(targetAdapter.driver) || command.workspaceStrategy !== undefined)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

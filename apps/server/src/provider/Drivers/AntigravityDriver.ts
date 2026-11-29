@@ -420,6 +420,8 @@ export const AntigravityDriver: ProviderDriver<
         (reviewThreadId === undefined ||
           auth.authMethod !== "oauth-personal" ||
           auth.apiKey !== "" ||
+          auth.gcpProject !== "" ||
+          auth.gcpLocation !== "" ||
           hasSubscriptionReviewEnvironmentOverride(DRIVER, processEnvironment))
       ) {
         return yield* new AcpErrors.AcpTransportError({

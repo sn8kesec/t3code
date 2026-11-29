@@ -48,7 +48,7 @@ import {
 import { sessionModelStateFromInitialize } from "@t3tools/provider-acp/server/runtimeModel";
 import { discoverGrokSkills } from "./skills.ts";
 import { grokProbeEnvironment } from "./probeEnvironment.ts";
-import { looksLikeGrokSubscriptionLogin } from "./reviewProfile.ts";
+import { grokModelsConfirmPaidAccess } from "./reviewProfile.ts";
 
 const GROK_PRESENTATION = {
   displayName: "Grok",
@@ -253,7 +253,7 @@ function buildGrokModelsFromSessionModelState(
 
 export interface GrokModelsCliOutput {
   readonly authenticated: boolean | null;
-  readonly subscription?: true;
+  readonly paidModelAccess?: true;
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
@@ -288,7 +288,7 @@ export function parseGrokModelsCliOutput(output: string): GrokModelsCliOutput {
   return {
     authenticated,
     models,
-    ...(looksLikeGrokSubscriptionLogin(output) ? { subscription: true as const } : {}),
+    ...(grokModelsConfirmPaidAccess(output) ? { paidModelAccess: true as const } : {}),
   };
 }
 
@@ -522,7 +522,7 @@ export const checkGrokProviderStatus = Effect.fn("checkGrokProviderStatus")(func
           status: "authenticated",
           type: "cached_token",
           label: "Grok account",
-          ...(cliModels.subscription ? { grokSubscription: true as const } : {}),
+          ...(cliModels.paidModelAccess ? { grokPaidModelAccess: true as const } : {}),
         }
       : cliModels.authenticated === false
         ? { status: "unauthenticated" }
