@@ -13735,6 +13735,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const failedUsageLimitResetAt = Effect.fnUntraced(function* (
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "run.interrupt" | "thread.stop" }
+    >,
+    run: OrchestrationV2Run,
+  ) {
+    if (run.status !== "failed") return undefined;
+    const { turnItems } = yield* projectionStore
+      .getThreadRecords(run.threadId, ["turnItems"], {
+        turnItemTypes: ["error"],
+        turnItemRunIds: [run.id],
+      })
+      .pipe(mapDispatchError(command));
+    const failure = latestRootProviderFailure(run, turnItems);
+    return failure?.class === "usage_limit" &&
+      failure.resetAt != null &&
+      Number.isFinite(Date.parse(failure.resetAt))
+      ? failure.resetAt
+      : undefined;
+  });
+
   const holdStoppedThread = Effect.fn("Orchestrator.holdStoppedThread")(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
@@ -13750,23 +13772,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let { thread } = input.projection;
     let recovery = thread.limitRecovery;
     const latest = latestExecutedRun(runs);
-    if (latest?.status === "failed") {
-      const { turnItems } = yield* projectionStore
-        .getThreadRecords(thread.id, ["turnItems"], {
-          turnItemTypes: ["error"],
-          turnItemRunIds: [latest.id],
-        })
-        .pipe(mapDispatchError(input.command));
-      const failure = latestRootProviderFailure(latest, turnItems);
+    if (latest !== null) {
+      const resetAt = yield* failedUsageLimitResetAt(input.command, latest);
       if (
-        failure?.class === "usage_limit" &&
-        failure.resetAt != null &&
-        Number.isFinite(Date.parse(failure.resetAt)) &&
-        (recovery?.runId !== latest.id || recovery.resetAt !== failure.resetAt)
+        resetAt !== undefined &&
+        (recovery?.runId !== latest.id || recovery.resetAt !== resetAt)
       ) {
         recovery = {
           runId: latest.id,
-          resetAt: failure.resetAt,
+          resetAt,
           autoResume: false,
           snooze: false,
         };
@@ -14857,8 +14871,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? latestRun
         : undefined);
     if (command.onlyForDelegatedRun !== undefined) {
-      const candidateRun = target ?? latestExecutedRun(projection.runs);
-      if (candidateRun === null) return undefined;
+      const { forkedFrom, lineage } = projection.thread;
+      const candidateRun = target ?? latestRun;
+      if (
+        candidateRun === undefined ||
+        forkedFrom?.type !== "node" ||
+        lineage.parentThreadId === null
+      )
+        return undefined;
+      const { subagents } = yield* projectionStore
+        .getThreadRecords(lineage.parentThreadId, ["subagents"], {
+          subagentIds: [forkedFrom.nodeId],
+        })
+        .pipe(mapDispatchError(command));
+      const task = subagents.find((subagent) => subagent.id === forkedFrom.nodeId);
+      if (task?.origin !== "app_owned" || !isOrchestrationV2WorkActive(task.status))
+        return undefined;
       let candidate = candidateRun;
       while (candidate.id !== command.onlyForDelegatedRun) {
         let previousId =
@@ -14871,7 +14899,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .pipe(mapDispatchError(command));
           const message = messages[0];
           previousId = message?.delegatedCompletion?.parentRunId;
-          if (previousId === undefined && message && isBufferedProviderNotification(message)) {
+          const notification = message?.notification?.source.kind;
+          if (
+            previousId === undefined &&
+            message?.createdBy === "agent" &&
+            (notification === "command" ||
+              notification === "subagent" ||
+              notification === "background_task")
+          ) {
             const ordinal = candidate.ordinal;
             previousId = latestExecutedRun(
               projection.runs.filter((run) => run.ordinal < ordinal),
@@ -14885,8 +14920,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (target === undefined) {
         const recovery = projection.thread.limitRecovery;
         const canResumeOnReset = recovery?.runId === candidateRun.id && recovery.autoResume;
+        const resetAt = canResumeOnReset
+          ? undefined
+          : yield* failedUsageLimitResetAt(command, candidateRun);
+        const recoveryNotArmed =
+          resetAt !== undefined &&
+          (recovery?.runId !== candidateRun.id || recovery.resetAt !== resetAt);
         if (
           !canResumeOnReset &&
+          !recoveryNotArmed &&
+          !delegatedTaskAwaitsWork([candidateRun], projection) &&
           !(yield* awaitsRestartContinuation(candidateRun).pipe(mapDispatchError(command)))
         ) {
           return undefined;
@@ -14969,7 +15012,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
-    return undefined;
+    return command.onlyForDelegatedRun === undefined
+      ? undefined
+      : {
+          effectTypes: ["provider-runtime.continue"] as const,
+          reason: "Delegated task execution deadline expired.",
+        };
   });
 
   const dispatchCheckpointRollback = Effect.fn("Orchestrator.dispatchCheckpointRollback")(
