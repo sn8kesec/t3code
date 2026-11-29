@@ -91,6 +91,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -2970,6 +2971,12 @@ const make = Effect.gen(function* () {
         if (input.executionTimeoutMs !== undefined) {
           return yield* failure("invalid_request", "Execution deadlines require a local child.");
         }
+        if (input.reviewSnapshotPath !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "Read-only review snapshots require a local child.",
+          );
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3019,6 +3026,27 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      let reviewSnapshotPath: string | undefined;
+      if (input.reviewSnapshotPath !== undefined && !isRetryOfAcceptedDelegation) {
+        if (input.role !== "review" || input.isolation === "worktree") {
+          return yield* failure(
+            "invalid_request",
+            "A prepared review snapshot requires role 'review' and cannot use worktree isolation.",
+          );
+        }
+        const adapter = yield* providerAdapters
+          .get(target.modelSelection.instanceId)
+          .pipe(Effect.option);
+        if (Option.getOrUndefined(adapter)?.driver !== "claudeAgent") {
+          return yield* failure(
+            "invalid_request",
+            "Only the Claude provider supports read-only review snapshots.",
+          );
+        }
+        reviewSnapshotPath = yield* validateReviewSnapshot(input.reviewSnapshotPath).pipe(
+          Effect.mapError((cause) => failure("invalid_request", errorMessage(cause))),
+        );
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3103,6 +3131,7 @@ const make = Effect.gen(function* () {
               runtimeMode,
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+              ...(reviewSnapshotPath === undefined ? {} : { reviewSnapshotPath }),
               ...(input.executionTimeoutMs === undefined
                 ? {}
                 : { executionTimeoutMs: input.executionTimeoutMs }),

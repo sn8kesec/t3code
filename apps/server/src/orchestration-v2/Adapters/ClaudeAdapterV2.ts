@@ -2796,6 +2796,38 @@ export function makeClaudeQueryOptions(input: {
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
 }
 
+export function makeClaudeReviewQueryOptions(
+  input: Pick<
+    Parameters<typeof makeClaudeQueryOptions>[0],
+    | "modelSelection"
+    | "modelCatalog"
+    | "nativeThreadId"
+    | "title"
+    | "resume"
+    | "resumeSessionAt"
+    | "environment"
+  > & { readonly cwd: string; readonly binaryPath?: string },
+): ClaudeAgentSdkQueryOptions {
+  const { binaryPath, ...review } = input;
+  const options = makeClaudeQueryOptions({
+    ...review,
+    tools: CLAUDE_READ_ONLY_ALLOWED_TOOLS,
+    allowedTools: CLAUDE_READ_ONLY_ALLOWED_TOOLS,
+    permissionMode: "dontAsk",
+  });
+  return {
+    ...options,
+    ...(binaryPath ? { pathToClaudeCodeExecutable: binaryPath } : {}),
+    settingSources: [],
+    extraArgs: {
+      ...options.extraArgs,
+      restricted: null,
+      "safe-mode": null,
+      "strict-mcp-config": null,
+    },
+  };
+}
+
 /**
  * Checks the append launch arguments the way the Claude CLI would and reads the
  * file (leading ~ expanded) relative to the thread's cwd. makeClaudeQueryOptions
@@ -14123,7 +14155,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          const reviewSnapshot = turnInput.appThread.reviewSnapshotPath;
+          const mcpSession =
+            reviewSnapshot === undefined ? yield* mcpSessions.read(turnInput.threadId) : undefined;
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = () =>
@@ -14142,11 +14176,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          const queryPolicyKey = claudeEffectiveQueryPolicyKey(
+          const effectiveQueryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
           );
+          const queryPolicyKey =
+            reviewSnapshot === undefined
+              ? effectiveQueryPolicyKey
+              : `review:${reviewSnapshot.length}:${reviewSnapshot}:${effectiveQueryPolicyKey}`;
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
           // Continuations drain existing output without prompting; retain the live process regardless of selection.
@@ -14193,7 +14231,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping;
           const readLaunchSettings = readClaudeLaunchArgSettings({
-            settings: adapterOptions.settings,
+            settings: reviewSnapshot === undefined ? adapterOptions.settings : undefined,
             cwd: turnInput.runtimePolicy.cwd,
             fileSystem,
             path,
@@ -14285,18 +14323,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, toolSearchOverride] = yield* Effect.all(
-            [
-              readClaudeAppendSystemPromptFile({
-                settings: adapterOptions.settings,
-                cwd: turnInput.runtimePolicy.cwd,
-                fileSystem,
-                path,
-              }),
-              resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
-            ],
-            { concurrency: "unbounded" },
-          );
+          const [appendSystemPromptFileText, toolSearchOverride] =
+            reviewSnapshot !== undefined
+              ? ([undefined, undefined] as const)
+              : yield* Effect.all(
+                  [
+                    readClaudeAppendSystemPromptFile({
+                      settings: adapterOptions.settings,
+                      cwd: turnInput.runtimePolicy.cwd,
+                      fileSystem,
+                      path,
+                    }),
+                    resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+                  ],
+                  { concurrency: "unbounded" },
+                );
           const closedExistingNativeThreadId = existing !== null ? existing.nativeThreadId : null;
           clearedNativeSessions.delete(nativeThreadId);
           if (existing !== null) {
@@ -14316,56 +14357,79 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const queryOptions = makeClaudeQueryOptions({
-            agentFeedback: turnInput.agentFeedback ?? "off",
-            modelSelection: turnInput.modelSelection,
-            modelCatalog: catalog,
-            nativeThreadId,
-            title: turnInput.appThread.title,
-            resume: shouldResume,
-            ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
-            cwd: turnInput.runtimePolicy.cwd,
-            ...(turnInput.runtimePolicy.workspace === undefined
-              ? {}
-              : { workspace: turnInput.runtimePolicy.workspace }),
-            attachmentsDir,
-            settings: adapterOptions.settings,
-            // Delegated threads have no one typing, so they never ask for suggestions.
-            promptSuggestions:
-              !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
-            ...(launchArgSettings === undefined
-              ? {}
-              : { sdkSettings: claudeSdkLaunchArgSettings(launchArgSettings) }),
-            environment: claudeQueryEnvironment(
-              adapterOptions.environment,
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
-            ),
-            tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
-            ...(mcpOverrides.allowedTools === undefined
-              ? {}
-              : { allowedTools: mcpOverrides.allowedTools }),
-            ...(mcpOverrides.mcpServers === undefined
-              ? {}
-              : { mcpServers: mcpOverrides.mcpServers }),
-            deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            permissionMode: queryPolicy.permissionMode,
-            ...(queryPolicy.allowDangerouslySkipPermissions === undefined
-              ? {}
-              : {
-                  allowDangerouslySkipPermissions: queryPolicy.allowDangerouslySkipPermissions,
-                }),
-            canUseTool,
-            onUserDialog,
-            onElicitation,
-            onStop,
-            supportedDialogKinds: ["resume_return"],
-            ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
-            ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
-          });
+          const queryOptions =
+            reviewSnapshot !== undefined
+              ? makeClaudeReviewQueryOptions({
+                  modelSelection: turnInput.modelSelection,
+                  modelCatalog: catalog,
+                  nativeThreadId,
+                  title: turnInput.appThread.title,
+                  resume: shouldResume,
+                  ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
+                  cwd: reviewSnapshot,
+                  ...(adapterOptions.settings?.binaryPath === undefined
+                    ? {}
+                    : { binaryPath: adapterOptions.settings.binaryPath }),
+                  environment: claudeQueryEnvironment(
+                    adapterOptions.environment,
+                    turnInput.appThread,
+                    undefined,
+                    shouldResume,
+                  ),
+                })
+              : makeClaudeQueryOptions({
+                  agentFeedback: turnInput.agentFeedback ?? "off",
+                  modelSelection: turnInput.modelSelection,
+                  modelCatalog: catalog,
+                  nativeThreadId,
+                  title: turnInput.appThread.title,
+                  resume: shouldResume,
+                  ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
+                  cwd: turnInput.runtimePolicy.cwd,
+                  ...(turnInput.runtimePolicy.workspace === undefined
+                    ? {}
+                    : { workspace: turnInput.runtimePolicy.workspace }),
+                  attachmentsDir,
+                  settings: adapterOptions.settings,
+                  // Delegated threads have no one typing, so they never ask for suggestions.
+                  promptSuggestions:
+                    !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+                  ...(launchArgSettings === undefined
+                    ? {}
+                    : { sdkSettings: claudeSdkLaunchArgSettings(launchArgSettings) }),
+                  environment: claudeQueryEnvironment(
+                    adapterOptions.environment,
+                    turnInput.appThread,
+                    turnInput.appThread.lineage.relationshipToParent === "subagent"
+                      ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+                      : undefined,
+                    shouldResume,
+                  ),
+                  tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+                  ...(mcpOverrides.allowedTools === undefined
+                    ? {}
+                    : { allowedTools: mcpOverrides.allowedTools }),
+                  ...(mcpOverrides.mcpServers === undefined
+                    ? {}
+                    : { mcpServers: mcpOverrides.mcpServers }),
+                  deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+                  permissionMode: queryPolicy.permissionMode,
+                  ...(queryPolicy.allowDangerouslySkipPermissions === undefined
+                    ? {}
+                    : {
+                        allowDangerouslySkipPermissions:
+                          queryPolicy.allowDangerouslySkipPermissions,
+                      }),
+                  canUseTool,
+                  onUserDialog,
+                  onElicitation,
+                  onStop,
+                  supportedDialogKinds: ["resume_return"],
+                  ...(appendSystemPromptFileText === undefined
+                    ? {}
+                    : { appendSystemPromptFileText }),
+                  ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+                });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")
             .pipe(Effect.orElseSucceed(() => turnInput.runtimePolicy.cwd));

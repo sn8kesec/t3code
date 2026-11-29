@@ -1916,6 +1916,17 @@ describe("OrchestratorMcpService provider resolution", () => {
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const budget = scenario.timeoutMs === undefined ? {} : { timeoutMs: scenario.timeoutMs };
+        const unsupported = yield* service
+          .delegateTask(scope, {
+            task: "Review the change.",
+            role: "review",
+            reviewSnapshotPath: "/sanitized/snapshot",
+          })
+          .pipe(Effect.flip);
+        assert.include(unsupported, {
+          code: "invalid_request",
+          message: "Only the Claude provider supports read-only review snapshots.",
+        });
         const waiting = yield* service
           .delegateTask(scope, {
             task: "Review the change.",

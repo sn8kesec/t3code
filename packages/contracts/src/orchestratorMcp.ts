@@ -198,6 +198,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
         "Stop a local child after this many milliseconds, including checkout preparation. Applies in both async and wait modes.",
     }),
   ),
+  reviewSnapshotPath: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Local Claude review only. Absolute path to a prepared, sanitized read-only snapshot.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({

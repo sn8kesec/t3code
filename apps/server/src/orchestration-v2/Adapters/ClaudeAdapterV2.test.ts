@@ -375,6 +375,28 @@ describe("ClaudeAdapterV2 native resume history", () => {
 });
 
 describe("ClaudeAdapterV2 runtime query policy", () => {
+  it("opens a review with only native read tools and the prepared working directory", () => {
+    const options = ClaudeAdapterV2.makeClaudeReviewQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "snapshot-review",
+      resume: false,
+      cwd: "/sanitized/snapshot",
+    });
+    assert.deepEqual(options.tools, ["Read", "Glob", "Grep"]);
+    assert.deepEqual(options.allowedTools, ["Read", "Glob", "Grep"]);
+    assert.deepEqual(options.settingSources, []);
+    assert.deepEqual(options.additionalDirectories, ["/sanitized/snapshot"]);
+    assert.equal(options.cwd, "/sanitized/snapshot");
+    assert.equal(options.permissionMode, "dontAsk");
+    assert.include(options.extraArgs, {
+      restricted: null,
+      "safe-mode": null,
+      "strict-mcp-config": null,
+    });
+    assert.isUndefined(options.mcpServers);
+    assert.isUndefined(options.plugins);
+  });
+
   it.each([
     "-- --thinking-display omitted",
     "--thinking-display summarized -- --thinking-display omitted",
