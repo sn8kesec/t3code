@@ -1,4 +1,5 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -35,6 +36,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -249,6 +251,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly startingRunId?: RunId;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
@@ -327,6 +330,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
+  readonly managedSkillsRevision: string | null;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
   readonly openedWithLinkedEnvironments: boolean | null | undefined;
@@ -367,6 +371,7 @@ export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly configureMcp?: boolean;
+  readonly managedSkillsCheckout?: string | null;
 }
 
 function releaseStatusFor(
@@ -464,6 +469,7 @@ export const layerWithOptions = (
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | McpSessionRegistry.McpSessionRegistry
+  | Path.Path
   | ProjectionStore.ProjectionStoreV2
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ProviderAdapterRegistry.ProviderAdapterRegistryV2
@@ -474,6 +480,36 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* HostProcess.Environment;
+      const homeDirectory = yield* HostProcess.HomeDirectory;
+      const managedSkillsCheckout =
+        options.managedSkillsCheckout === undefined
+          ? environment.T3CODE_AUTO_REFRESH_MANAGED_SKILLS === "0"
+            ? null
+            : path.join(homeDirectory, ".claude-skills")
+          : options.managedSkillsCheckout;
+      const readManagedSkillsRevision = Effect.fn(
+        "ProviderSessionManager.readManagedSkillsRevision",
+      )(function* () {
+        if (managedSkillsCheckout === null) return null;
+        const git = path.join(managedSkillsCheckout, ".git");
+        const head = yield* fileSystem
+          .readFileString(path.join(git, "HEAD"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (head.trim() !== "ref: refs/heads/main") return null;
+        const loose = yield* fileSystem
+          .readFileString(path.join(git, "refs", "heads", "main"))
+          .pipe(
+            Effect.map((contents) => contents.trim()),
+            Effect.orElseSucceed(() => null),
+          );
+        if (loose !== null) return /^[0-9a-f]{40}$/.test(loose) ? loose : null;
+        const packed = yield* fileSystem
+          .readFileString(path.join(git, "packed-refs"))
+          .pipe(Effect.orElseSucceed(() => ""));
+        return /^([0-9a-f]{40}) refs\/heads\/main\r?$/m.exec(packed)?.[1] ?? null;
+      });
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
@@ -2453,66 +2489,60 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      const releaseForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.releaseForLinkedEnvironments",
-      )(function* (entry: LiveSessionEntry) {
-        if (
-          entry.supportsMultipleProviderThreads ||
-          entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
-          entry.busyTurns.size > 0
-        ) {
-          return;
-        }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
-        ) {
-          return;
-        }
-        const providerSessionId = entry.runtime.providerSessionId;
-        // Any activity during these reads bumps the generation and keeps the runtime.
-        const generation = entry.idleGeneration;
-        const hasPendingWork =
-          entry.runtime.hasPendingBackgroundWork === undefined
-            ? false
-            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
-                Effect.catchCause(() => Effect.succeed(true)),
-              );
-        if (hasPendingWork) return;
-        // Checked under the request permit so a runless request mid-persist is not cancelled.
-        const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
-          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
-            runtimeRequestStatuses: ["pending"],
-          }),
-        ).pipe(
-          Effect.map((projections) =>
-            projections.some(
-              (projection) =>
-                projection.runtimeRequests.some(
-                  (request) =>
-                    request.responseCapability.type === "live" &&
-                    request.responseCapability.providerSessionId === providerSessionId,
-                ) ||
-                projection.providerThreads.some(
-                  (providerThread) =>
-                    providerThread.providerSessionId === providerSessionId &&
-                    (providerThread.pendingBackgroundTasks ?? []).length > 0,
-                ),
+      const releaseBeforeReopen = Effect.fn("ProviderSessionManager.releaseBeforeReopen")(
+        function* (entry: LiveSessionEntry, detail: string, startingRunId?: RunId) {
+          if (entry.runtime.canResumeAfterRestart === false || entry.busyTurns.size > 0) return;
+          const providerSessionId = entry.runtime.providerSessionId;
+          // Any activity during these reads bumps the generation and keeps the runtime.
+          const generation = entry.idleGeneration;
+          const hasPendingWork =
+            entry.runtime.hasPendingBackgroundWork === undefined
+              ? false
+              : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                  Effect.catchCause(() => Effect.succeed(true)),
+                );
+          if (hasPendingWork) return;
+          // Checked under the request permit so a runless request mid-persist is not cancelled.
+          const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
+            projectionStore.getThreadRecords(
+              threadId,
+              ["runtimeRequests", "providerThreads", "runs"],
+              {
+                runtimeRequestStatuses: ["pending"],
+                runStatuses: ["starting", "running", "waiting"],
+              },
             ),
-          ),
-          Effect.orElseSucceed(() => true),
-        );
-        yield* releaseEntry({
-          providerSessionId,
-          reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
-          onlyIfIdleGeneration: generation,
-          keepIf: hasUnfinishedRecords,
-        }).pipe(logReleaseFailure(providerSessionId));
-      });
+          ).pipe(
+            Effect.map((projections) =>
+              projections.some(
+                (projection) =>
+                  projection.runtimeRequests.some(
+                    (request) =>
+                      request.responseCapability.type === "live" &&
+                      request.responseCapability.providerSessionId === providerSessionId,
+                  ) ||
+                  projection.providerThreads.some(
+                    (providerThread) =>
+                      providerThread.providerSessionId === providerSessionId &&
+                      ((providerThread.pendingBackgroundTasks ?? []).length > 0 ||
+                        projection.runs.some(
+                          (run) =>
+                            run.id !== startingRunId && run.providerThreadId === providerThread.id,
+                        )),
+                  ),
+              ),
+            ),
+            Effect.orElseSucceed(() => true),
+          );
+          yield* releaseEntry({
+            providerSessionId,
+            reason: "idle_timeout",
+            detail,
+            onlyIfIdleGeneration: generation,
+            keepIf: hasUnfinishedRecords,
+          }).pipe(logReleaseFailure(providerSessionId));
+        },
+      );
 
       const observeActivity = (
         providerSessionId: ProviderSessionId,
@@ -3315,8 +3345,32 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
+              const managedSkillsRevision = yield* readManagedSkillsRevision();
+              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              if (live !== undefined) {
+                if (
+                  managedSkillsRevision !== null &&
+                  managedSkillsRevision !== live.managedSkillsRevision
+                ) {
+                  yield* releaseBeforeReopen(
+                    live,
+                    "Managed skills changed; reopening the provider session.",
+                    input.startingRunId,
+                  );
+                } else if (
+                  !live.supportsMultipleProviderThreads &&
+                  live.openedWithLinkedEnvironments !== undefined &&
+                  typeof openedWithLinkedEnvironments === "boolean" &&
+                  openedWithLinkedEnvironments !== live.openedWithLinkedEnvironments
+                ) {
+                  yield* releaseBeforeReopen(
+                    live,
+                    "Linked environments changed; reopening the provider session.",
+                    input.startingRunId,
+                  );
+                }
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);
@@ -3347,7 +3401,6 @@ export const layerWithOptions = (
                     }),
                 ),
               );
-              const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
@@ -3425,6 +3478,7 @@ export const layerWithOptions = (
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
+                managedSkillsRevision,
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
                 linkedEnvironmentsByThread: new Map(),
@@ -3480,6 +3534,13 @@ export const layerWithOptions = (
               );
               yield* startEventPump(entry, sessionClosed);
               yield* scheduleIdleRelease(input.providerSessionId);
+              if (managedSkillsRevision !== null) {
+                yield* Effect.logDebug("orchestration-v2.driver-session.managed-skills-revision", {
+                  providerInstanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  managedSkillsRevision,
+                });
+              }
               return exposedRuntime;
             }),
           ),

@@ -33,6 +33,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -692,6 +693,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly managedSkillsCheckout?: string;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -775,6 +777,7 @@ function layerTest(input: {
     layerConfiguredMcpRegistry,
     McpProviderSessions.layer,
     ProviderSessionManager.layerWithOptions({
+      managedSkillsCheckout: input.managedSkillsCheckout ?? null,
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
@@ -2141,6 +2144,64 @@ it.effect.each([
         assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(Effect.provide(layerTest({ state, capabilities })));
     }),
+);
+
+it.effect("reopens an idle shared session after the managed skills revision changes", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const backgroundWork = yield* Ref.make(false);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const checkout = yield* fileSystem.makeTempDirectoryScoped();
+    const git = path.join(checkout, ".git");
+    const refs = path.join(git, "refs", "heads");
+    const main = path.join(refs, "main");
+    yield* fileSystem.makeDirectory(refs, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(git, "HEAD"), "ref: refs/heads/main\n");
+    yield* fileSystem.writeFileString(
+      path.join(git, "packed-refs"),
+      `${"a".repeat(40)} refs/heads/main\n`,
+    );
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("thread-managed-skills-refresh");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const initial = yield* open;
+      assert.strictEqual(yield* open, initial);
+
+      yield* Ref.set(backgroundWork, true);
+      yield* fileSystem.writeFileString(main, `${"b".repeat(40)}\n`);
+      assert.strictEqual(yield* open, initial);
+      assert.strictEqual((yield* Ref.get(state)).closeCount, 0);
+
+      yield* Ref.set(backgroundWork, false);
+      const reopened = yield* open;
+      assert.notStrictEqual(reopened, initial);
+      assert.strictEqual(reopened.providerSessionId, providerSessionId);
+      assert.strictEqual(yield* open, reopened);
+      assert.include(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          managedSkillsCheckout: checkout,
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const idleReleaseAroundRun = (start: "compactThread" | "resumeTurn") =>
