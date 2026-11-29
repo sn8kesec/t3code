@@ -19,6 +19,7 @@ import {
   antigravityServesT3Code,
   antigravitySessionMeta,
   antigravitySessionMode,
+  antigravitySupportsRestrictedReview,
   buildAntigravityPrompt,
 } from "./AntigravityAcpSupport.ts";
 
@@ -32,6 +33,15 @@ const modelConfig = {
     { value: "gemini-saved", name: "Gemini saved" },
   ],
 } satisfies EffectAcpSchema.SessionConfigOption;
+
+it.each([
+  [undefined, false],
+  ["1.5.19", false],
+  ["1.5.20", true],
+  ["v1.6.0", true],
+] as const)("checks the Antigravity review profile version from %s", (version, supported) =>
+  expect(antigravitySupportsRestrictedReview(version)).toBe(supported),
+);
 
 function makeModelRuntime(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [modelConfig],

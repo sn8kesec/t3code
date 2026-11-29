@@ -17,6 +17,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -53,6 +54,7 @@ import {
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
+  antigravitySupportsRestrictedReview,
   antigravityThinkingConfig,
   makeAntigravityAcpRuntime,
   OPEN_MODEL_ACCESS_RELEASE,
@@ -68,6 +70,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeAntigravityAdapterV2,
+  type AntigravityAdapterV2Runtime,
   type AntigravityAdapterV2RuntimeInput,
 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
@@ -229,10 +232,12 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
+      reviewThreadId?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+        readonly reviewProfileDirectory?: string;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -256,12 +261,25 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const profileDirectoryForRun =
+        reviewThreadId === undefined
+          ? profileDirectory
+          : path.join(
+              profileDirectory,
+              "reviews",
+              Hex.encode(
+                yield* digest.digest(Digest.sha256, new TextEncoder().encode(reviewThreadId)),
+              ),
+            );
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        profileDirectory: profileDirectoryForRun,
         baseEnv: processEnvironment,
         auth,
         userHome,
         tempDirectory: directories.runtimeTemp,
+        ...(reviewThreadId === undefined
+          ? {}
+          : { review: { sourceProfileDirectory: profileDirectory } }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -277,6 +295,20 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      if (
+        profile.review === true &&
+        !(yield* isAntigravityTextGenerationAvailable(profile.geminiHome).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.orElseSucceed(() => false),
+        ))
+      ) {
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation: "start",
+          detail: "Read-only Antigravity reviews require a profile without hooks or MCP servers.",
+        });
+      }
       // Use one directory per process; shared cleanup could delete files another session still reads.
       // Remove after the child dies, best-effort on Windows where handles may outlive the kill;
       // the next driver start sweeps leftovers.
@@ -303,6 +335,7 @@ export const AntigravityDriver: ProviderDriver<
       );
       return {
         executable,
+        ...(profile.review === true ? { reviewProfileDirectory: profile.geminiHome } : {}),
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
@@ -368,21 +401,30 @@ export const AntigravityDriver: ProviderDriver<
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
     ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      AntigravityAdapterV2Runtime,
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(
+      const {
+        processEnvironment: threadEnvironment,
+        reviewThreadId,
+        sessionSystemPromptAppend,
+        ...runtimeInput
+      } = input;
+      const { executable, spawn, reviewProfileDirectory } = yield* prepareSpawn(
         runtimeInput.cwd,
-        threadEnvironment === undefined
+        threadEnvironment === undefined || reviewThreadId !== undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
+        reviewThreadId,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        ...(reviewThreadId === undefined && sessionSystemPromptAppend !== undefined
+          ? { sessionSystemPromptAppend }
+          : {}),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn,
@@ -395,6 +437,12 @@ export const AntigravityDriver: ProviderDriver<
           ? yield* externalExecutableIdentity(executable.executablePath)
           : undefined;
         const version = (yield* runtime.initialize()).agentInfo?.version;
+        if (reviewThreadId !== undefined && !antigravitySupportsRestrictedReview(version)) {
+          return yield* new AcpErrors.AcpTransportError({
+            detail: "Read-only Antigravity reviews require ACP 1.5.20 or newer.",
+            cause: undefined,
+          });
+        }
         const refused = yield* runtimeIncompatibility(executable, version);
         // An unversioned or late handshake cannot supersede a known version.
         if (version && identity && attempt > completedExternalAttempt) {
@@ -408,6 +456,7 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        ...(reviewProfileDirectory === undefined ? {} : { reviewProfileDirectory }),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>

@@ -20,7 +20,7 @@ import { hasClaudeManagedMcpConfig } from "../provider/Drivers/ClaudeHome.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import { validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
+import { supportsReviewSnapshot, validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
@@ -165,15 +165,16 @@ export const layerFromProjectStore: Layer.Layer<
               providerInstanceId: input.modelSelection.instanceId,
               cause,
             });
-          if (instance?.driverKind !== "claudeAgent") {
+          if (!supportsReviewSnapshot(instance?.driverKind)) {
             return yield* snapshotPolicyError(
-              new Error("Only the Claude provider supports read-only review snapshots."),
+              new Error("The selected provider does not support read-only review snapshots."),
             );
           }
           if (
-            yield* hasClaudeManagedMcpConfig().pipe(
+            instance?.driverKind === "claudeAgent" &&
+            (yield* hasClaudeManagedMcpConfig().pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
-            )
+            ))
           ) {
             return yield* snapshotPolicyError(
               new Error(
@@ -188,6 +189,7 @@ export const layerFromProjectStore: Layer.Layer<
             runtimeMode: "approval-required",
             interactionMode: "default",
             cwd,
+            reviewSnapshotPath: cwd,
             approvalPolicy: "never",
             sandboxPolicy: {
               type: "readOnly",

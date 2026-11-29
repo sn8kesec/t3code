@@ -157,6 +157,113 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 });
 
 describe("CodexAdapterV2 runtime policy", () => {
+  it.effect("preserves the named review profile on turn start and omits app tools", () =>
+    Effect.gen(function* () {
+      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        nativeThreadId: "native-snapshot-review",
+        codexInput: [{ type: "text", text: "Review the change." }],
+        runtimePolicy: {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: "/fixture/snapshot",
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+          reviewSnapshotPath: "/fixture/snapshot",
+        },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+        hasT3Mcp: true,
+        appContext: [{ key: "ambient", text: "Outside the snapshot." }],
+      });
+      assert.equal(params.cwd, "/fixture/snapshot");
+      assert.equal(params.approvalPolicy, "never");
+      assert.isUndefined(params.sandboxPolicy);
+      assert.isUndefined(params.additionalContext);
+    }),
+  );
+
+  it.effect("refuses a review launch without explicit native profile and clean instructions", () =>
+    Effect.gen(function* () {
+      const snapshot = "/fixture/snapshot";
+      const response = {
+        cwd: snapshot,
+        activePermissionProfile: { id: "t3_review", extends: null },
+        approvalPolicy: "never",
+        sandbox: { type: "readOnly", networkAccess: false },
+        instructionSources: [],
+      };
+      yield* CodexAdapterV2.verifyCodexReviewThread(response, snapshot);
+      for (const override of [
+        { activePermissionProfile: undefined },
+        { activePermissionProfile: { id: "t3_review", extends: ":read-only" } },
+        { cwd: "/fixture/elsewhere" },
+        { approvalPolicy: "on-request" },
+        { sandbox: { type: "readOnly", networkAccess: true } },
+        { instructionSources: ["/host/.codex/AGENTS.md"] },
+      ]) {
+        yield* Effect.flip(
+          CodexAdapterV2.verifyCodexReviewThread({ ...response, ...override }, snapshot),
+        );
+      }
+    }),
+  );
+
+  it.effect(
+    "refuses ambient MCP servers and extra filesystem roots before launching the reviewer",
+    () =>
+      Effect.gen(function* () {
+        const snapshot = "/fixture/snapshot";
+        const profile = {
+          extends: null,
+          workspace_roots: null,
+          network: { enabled: false },
+          filesystem: { ":minimal": "read", [snapshot]: "read", glob_scan_max_depth: null },
+        };
+        const config = {
+          default_permissions: "t3_review",
+          approval_policy: "never",
+          project_doc_max_bytes: 0,
+          web_search: "disabled",
+          agents: { enabled: false },
+          mcp_servers: {},
+          plugins: {},
+          shell_environment_policy: { inherit: "none", set: null, filters: null },
+          features: {
+            multi_agent_v2: false,
+            apps: false,
+            browser_use: false,
+            browser_use_full_cdp_access: false,
+            browser_use_external: false,
+            computer_use: false,
+            goals: false,
+            hooks: false,
+            plugins: false,
+            remote_plugin: false,
+            memories: false,
+            skill_mcp_dependency_install: false,
+            skip_host_skill_discovery: true,
+          },
+          permissions: { t3_review: profile },
+        };
+        yield* CodexAdapterV2.verifyCodexReviewConfig({ config }, snapshot);
+        for (const override of [
+          { mcp_servers: { ambient: { command: "/usr/bin/example" } } },
+          {
+            permissions: {
+              t3_review: { ...profile, filesystem: { ...profile.filesystem, "/": "read" } },
+            },
+          },
+          { shell_environment_policy: { ...config.shell_environment_policy, inherit: "all" } },
+        ]) {
+          yield* Effect.flip(
+            CodexAdapterV2.verifyCodexReviewConfig(
+              { config: { ...config, ...override } },
+              snapshot,
+            ),
+          );
+        }
+      }),
+  );
+
   it.effect("routes subscription-sharing subagents through T3 delegation", () =>
     Effect.gen(function* () {
       const build = (subscriptionSharing: boolean) =>

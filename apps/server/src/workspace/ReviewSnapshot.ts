@@ -1,9 +1,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Validate the local snapshot's POSIX file metadata before giving it to the provider.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import type { ProviderDriverKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+
+export function supportsReviewSnapshot(driver: ProviderDriverKind | undefined): boolean {
+  return (
+    driver === "claudeAgent" || driver === "codex" || driver === "antigravity" || driver === "grok"
+  );
+}
 
 class ReviewSnapshotError extends Schema.TaggedError<ReviewSnapshotError>()("ReviewSnapshotError", {
   message: Schema.String,

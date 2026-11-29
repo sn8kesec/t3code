@@ -9,6 +9,7 @@ export interface AcpRuntimePolicy {
   readonly cwd: string | null;
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
+  readonly reviewSnapshotPath?: string | undefined;
   readonly workspace?: { readonly extraRoots: ReadonlyArray<string> } | undefined;
 }
 
@@ -94,6 +95,19 @@ function acpCheckablePath(value: unknown): string | undefined {
   return value;
 }
 
+export function resolveAcpReviewReadPath(root: string, candidate: unknown): string | undefined {
+  const path = acpCheckablePath(candidate);
+  const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
+  if (resolved === undefined) return undefined;
+  try {
+    if (NodeFS.realpathSync.native(root) !== root) return undefined;
+    const canonical = NodeFS.realpathSync.native(resolved);
+    return acpPathIsWithinRoot(canonical, root) ? canonical : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Both sets together; unknown stays unknown. */
 export function mergeAcpChangedPaths(
   left: AcpChangedPaths | undefined,
@@ -108,6 +122,13 @@ export function mergeAcpChangedPaths(
 
 /** The keys of a tool call's raw input that name a file it changes. */
 export const ACP_RAW_INPUT_PATH_KEYS = ["path", "filePath", "file_path"] as const;
+
+const ACP_REVIEW_INPUT_PATH_KEYS = [
+  ...ACP_RAW_INPUT_PATH_KEYS,
+  "Path",
+  "DirectoryPath",
+  "SearchPath",
+] as const;
 
 /**
  * The one reading of which files a tool call changes, for a permission request and for every
@@ -310,6 +331,23 @@ export function acpPermissionDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
+  const root = runtimePolicy.reviewSnapshotPath;
+  if (root !== undefined) {
+    const call = request.toolCall;
+    if (call.kind !== "read" && call.kind !== "search") return "deny";
+    const paths: unknown[] = (call.locations ?? []).map(({ path }) => path);
+    const raw = unknownRecord(call.rawInput);
+    if (raw !== undefined) {
+      for (const key of ACP_REVIEW_INPUT_PATH_KEYS) {
+        if (Object.hasOwn(raw, key)) paths.push(raw[key]);
+      }
+    }
+    return paths.length > 0 &&
+      paths.length <= MAX_ACP_CHANGED_PATHS &&
+      paths.every((path) => resolveAcpReviewReadPath(root, path) !== undefined)
+      ? "allow"
+      : "deny";
+  }
   return acpOperationDisposition(runtimePolicy, {
     kind: request.toolCall.kind,
     changedPaths: acpChangedPathsOfToolCall(request.toolCall),

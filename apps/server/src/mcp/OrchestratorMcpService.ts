@@ -91,7 +91,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
+import { supportsReviewSnapshot, validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -3037,10 +3037,10 @@ const make = Effect.gen(function* () {
         const adapter = yield* providerAdapters
           .get(target.modelSelection.instanceId)
           .pipe(Effect.option);
-        if (Option.getOrUndefined(adapter)?.driver !== "claudeAgent") {
+        if (!supportsReviewSnapshot(Option.getOrUndefined(adapter)?.driver)) {
           return yield* failure(
             "invalid_request",
-            "Only the Claude provider supports read-only review snapshots.",
+            "The selected provider does not support read-only review snapshots.",
           );
         }
         reviewSnapshotPath = yield* validateReviewSnapshot(input.reviewSnapshotPath).pipe(

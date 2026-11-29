@@ -16,6 +16,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeModelSlug } from "@t3tools/shared/model";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { prepareGrokReviewSpawn } from "./reviewProfile.ts";
 import { makeXAiPromptCompletionRuntime } from "./xaiAcpExtension.ts";
 
 const GROK_API_KEY_ENV = "XAI_API_KEY";
@@ -34,6 +35,8 @@ interface GrokAcpRuntimeInput extends Omit<
   readonly grokSettings: GrokAcpRuntimeGrokSettings | null | undefined;
   readonly environment?: NodeJS.ProcessEnv;
   readonly runtimeMode?: RuntimeMode;
+  readonly reviewThreadId?: string;
+  readonly reviewSnapshotPath?: string;
 }
 
 // grok agent treats settings-only acceptEdits as ask; it has no Auto-accept edits launch mode.
@@ -129,16 +132,38 @@ export const makeGrokAcpRuntime = Effect.fn("GrokAcpSupport.makeGrokAcpRuntime")
   ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom | Scope.Scope
 > {
   const processGroupPlatform = yield* HostProcess.Platform.pipe(Effect.provide(NodeServices.layer));
+  const isReview = input.reviewThreadId !== undefined || input.reviewSnapshotPath !== undefined;
+  if (isReview && (!input.reviewThreadId || !input.reviewSnapshotPath || input.resumeSessionId)) {
+    return yield* new EffectAcpErrors.AcpSpawnError({
+      cause: "Native Grok reviews need a new private session and a review snapshot.",
+    });
+  }
+  const reviewSpawn = isReview
+    ? yield* prepareGrokReviewSpawn({
+        ...input,
+        command: input.grokSettings?.binaryPath || "grok",
+      }).pipe(Effect.provide(NodeServices.layer))
+    : undefined;
   const acpContext = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...input,
-      spawn: buildGrokAcpSpawnInput(
-        input.grokSettings,
-        input.cwd,
-        input.environment,
-        input.runtimeMode,
-      ),
-      authMethodId: resolveGrokAuthMethodId(input.environment),
+      spawn:
+        reviewSpawn ??
+        buildGrokAcpSpawnInput(input.grokSettings, input.cwd, input.environment, input.runtimeMode),
+      authMethodId: resolveGrokAuthMethodId(reviewSpawn ? reviewSpawn.env : input.environment),
+      ...(reviewSpawn === undefined
+        ? {}
+        : {
+            cwd: reviewSpawn.cwd,
+            additionalDirectories: [],
+            extraRoots: [],
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false,
+            },
+            sessionMeta: () => ({ askUserQuestion: false }),
+            authenticateOnAuthRequired: false,
+          }),
       cancelMeta: { ...input.cancelMeta, ...GROK_ACP_CANCEL_META },
       initializeMeta: GROK_ACP_INITIALIZE_META,
       // Grok's session/load can stay unanswered after replay finishes.

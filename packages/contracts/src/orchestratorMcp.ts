@@ -200,8 +200,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   ),
   reviewSnapshotPath: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description:
-        "Local Claude review only. Absolute path to a prepared, sanitized read-only snapshot.",
+      description: "Local review only. Absolute path to a prepared, sanitized read-only snapshot.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),

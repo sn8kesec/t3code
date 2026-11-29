@@ -47,6 +47,10 @@ const ProfileSettingsFile = Schema.Struct({
       location: Schema.optional(Schema.String),
     }),
   ),
+  toolPermission: Schema.optional(Schema.Literal("strict")),
+  allowNonWorkspaceAccess: Schema.optional(Schema.Boolean),
+  useG1Credits: Schema.optional(Schema.Boolean),
+  permissions: Schema.optional(Schema.Struct({ deny: Schema.Array(Schema.String) })),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
@@ -89,7 +93,23 @@ export interface AntigravityProfile {
   readonly tempDirectory: string;
   readonly browserCommand: string;
   readonly caBundlePath?: string;
+  readonly review?: true;
 }
+
+const REVIEW_AGENT = "t3-read-only-review";
+const REVIEW_AGENT_MARKDOWN = `---
+name: ${REVIEW_AGENT}
+description: Read-only code review.
+mainAgent: true
+subagent: false
+commandExecutionPolicy: off
+tools:
+  - view_file
+  - grep_search
+  - list_dir
+---
+Review the supplied snapshot. Limit file reads and searches to its workspace.
+`;
 
 export interface AntigravityAuthConfig {
   readonly authMethod: AntigravityAuthMethod;
@@ -143,7 +163,7 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
  * `auth.type` names the selected method so a native logout clears only that method's credentials
  * instead of every stored token. Never holds a credential.
  */
-function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
+function antigravityProfileSettings(auth: AntigravityAuthConfig, review: boolean): string {
   const gcp = {
     ...(auth.gcpProject ? { project: auth.gcpProject } : {}),
     ...(auth.gcpLocation ? { location: auth.gcpLocation } : {}),
@@ -151,6 +171,23 @@ function antigravityProfileSettings(auth: AntigravityAuthConfig): string {
   return `${encodeProfileSettings({
     auth: { type: auth.authMethod },
     ...(Object.keys(gcp).length > 0 ? { gcp } : {}),
+    ...(review
+      ? {
+          toolPermission: "strict" as const,
+          allowNonWorkspaceAccess: false,
+          useG1Credits: false,
+          permissions: {
+            deny: [
+              "command(*)",
+              "write_file(*)",
+              "mcp(*)",
+              "read_url(*)",
+              "execute_url(*)",
+              "download_url(*)",
+            ],
+          },
+        }
+      : {}),
   })}\n`;
 }
 
@@ -399,6 +436,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
   readonly tempDirectory?: string;
+  readonly review?: { readonly sourceProfileDirectory: string };
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -470,6 +508,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     tokenPath: path.join(acpDirectory, "acp_token.json"),
     tempDirectory,
     browserCommand,
+    ...(input.review === undefined ? {} : { review: true as const }),
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
@@ -531,15 +570,42 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     }
   }
   yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
+    .writeFileString(
+      path.join(acpDirectory, "settings.json"),
+      antigravityProfileSettings(auth, profile.review === true),
+    )
     .pipe(
       Effect.mapError(() =>
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+  const review = input.review;
+  if (review !== undefined) {
+    const reviewAgent = path.join(geminiHome, "config", "agents", REVIEW_AGENT);
+    yield* Effect.gen(function* () {
+      yield* fs.makeDirectory(reviewAgent, { recursive: true, mode: 0o700 });
+      yield* fs.writeFileString(path.join(reviewAgent, "agent.md"), REVIEW_AGENT_MARKDOWN);
+      const sourceToken = path.join(
+        review.sourceProfileDirectory,
+        "antigravity-acp",
+        "acp_token.json",
+      );
+      if (antigravityAuthUsesBrowser(auth.authMethod) && !(yield* fs.exists(profile.tokenPath))) {
+        if (yield* fs.exists(sourceToken)) {
+          yield* fs.copyFile(sourceToken, profile.tokenPath);
+          if (platform !== "win32") yield* fs.chmod(profile.tokenPath, 0o600);
+        }
+      }
+    }).pipe(
+      Effect.mapError(() =>
+        authSupportError("The Antigravity review profile could not be prepared."),
+      ),
+    );
+  } else {
+    yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+    if (platform === "win32") {
+      yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    }
   }
   return profile;
 });
@@ -561,6 +627,15 @@ export function buildAntigravityAcpSpawnInput(input: {
       "--app-data-dir",
       // The CLI joins this beneath gemini-dir, including when the value is absolute.
       "antigravity-acp",
+      ...(input.profile.review === true
+        ? [
+            "--agent",
+            REVIEW_AGENT,
+            "--include-default-customizations=false",
+            "--disable-telemetry",
+            "--sandbox",
+          ]
+        : []),
     ],
     cwd: input.cwd,
     env: antigravityEnvironment(

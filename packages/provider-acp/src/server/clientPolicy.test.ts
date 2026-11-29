@@ -101,6 +101,25 @@ describe("acpPermissionDisposition", () => {
     assert.equal(acpPermissionDisposition(policy, permissionRequest("execute")), "deny");
   });
 
+  it.effect("checks the raw review path as well as the reported location", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-review-" });
+      const snapshot = yield* fileSystem.realPath(directory);
+      yield* fileSystem.writeFileString(NodePath.join(snapshot, "inside.txt"), "inside");
+      const reviewPolicy = { ...policy, cwd: snapshot, reviewSnapshotPath: snapshot };
+      const request = permissionRequest("read", [{ path: "inside.txt" }]);
+      assert.equal(acpPermissionDisposition(reviewPolicy, request), "allow");
+      assert.equal(
+        acpPermissionDisposition(reviewPolicy, {
+          ...request,
+          toolCall: { ...request.toolCall, rawInput: { Path: "../outside.txt" } },
+        }),
+        "deny",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it("auto-accept-edits approves file changes inside the thread's folders and asks for the rest", () => {
     const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
     const outside = NodePath.resolve(process.cwd(), "outside-acp-permission-workspace", "file.ts");
