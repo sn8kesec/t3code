@@ -420,7 +420,11 @@ export interface OrchestratorV2Shape {
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
-    options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
+    options?: {
+      readonly sourceRunId?: RunId;
+      readonly completedRunId?: RunId;
+      readonly checkUnsettled?: boolean;
+    },
   ) => Effect.Effect<void, OrchestratorProjectionError>;
   /** Commits cancellation with the child's Stop after descendants accept stopping. */
   readonly cancelDelegatedTask: <E, R>(input: {
@@ -14883,11 +14887,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }).length > 0
         ? latestRun
         : undefined);
+    const expiryCancellation =
+      command.onlyForDelegatedRun === undefined
+        ? undefined
+        : {
+            effectTypes: ["provider-runtime.continue"] as const,
+            reason: "Delegated task execution deadline expired.",
+          };
     if (command.onlyForDelegatedRun !== undefined) {
       const { forkedFrom, lineage } = projection.thread;
-      const candidateRun = target ?? latestRun;
+      const candidateRun = target ?? latestExecutedRun(projection.runs) ?? latestRun;
       if (
         candidateRun === undefined ||
+        projection.runs[0]?.id !== command.onlyForDelegatedRun ||
         forkedFrom?.type !== "node" ||
         lineage.parentThreadId === null
       )
@@ -14898,37 +14910,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       const task = subagents.find((subagent) => subagent.id === forkedFrom.nodeId);
-      if (task?.origin !== "app_owned" || !isOrchestrationV2WorkActive(task.status))
-        return undefined;
-      let candidate = candidateRun;
-      while (candidate.id !== command.onlyForDelegatedRun) {
-        let previousId =
-          candidate.restartContinuationOfRunId ?? candidate.usageLimitContinuationOfRunId;
-        if (previousId === undefined && candidate.delegatedTaskId === undefined) {
-          const { messages } = yield* projectionStore
-            .getThreadRecords(command.threadId, ["messages"], {
-              messageIds: [candidate.userMessageId],
-            })
-            .pipe(mapDispatchError(command));
-          const message = messages[0];
-          previousId = message?.delegatedCompletion?.parentRunId;
-          const notification = message?.notification?.source.kind;
-          if (
-            previousId === undefined &&
-            message?.createdBy === "agent" &&
-            (notification === "command" ||
-              notification === "subagent" ||
-              notification === "background_task")
-          ) {
-            const ordinal = candidate.ordinal;
-            previousId = latestExecutedRun(
-              projection.runs.filter((run) => run.ordinal < ordinal),
-            )?.id;
-          }
+      if (task?.origin !== "app_owned" || task.childThreadId !== command.threadId) return undefined;
+      const originalTaskActive = isOrchestrationV2WorkActive(task.status);
+      if (originalTaskActive) {
+        if (candidateRun.delegatedTaskId !== undefined && candidateRun.delegatedTaskId !== task.id)
+          return undefined;
+      } else {
+        // Quota failures can report back to the parent before their automatic retry window.
+        if (task.status !== "failed") return undefined;
+        const runsById = new Map(projection.runs.map((run) => [run.id, run]));
+        let source = candidateRun;
+        while (true) {
+          const previousId =
+            source.usageLimitContinuationOfRunId ?? source.restartContinuationOfRunId;
+          if (previousId === undefined) break;
+          const previous = runsById.get(previousId);
+          if (previous === undefined || previous.ordinal >= source.ordinal) return undefined;
+          source = previous;
         }
-        const previous = projection.runs.find((run) => run.id === previousId);
-        if (previous === undefined || previous.ordinal >= candidate.ordinal) return undefined;
-        candidate = previous;
+        if (
+          (target !== undefined && source.id === candidateRun.id) ||
+          (source.id !== command.onlyForDelegatedRun &&
+            (source.delegatedTaskId !== undefined ||
+              source.completedAt === null ||
+              task.completedAt === null ||
+              DateTime.isGreaterThan(source.completedAt, task.completedAt)))
+        )
+          return undefined;
       }
       if (target === undefined) {
         const recovery = projection.thread.limitRecovery;
@@ -14943,7 +14951,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !canResumeOnReset &&
           !recoveryNotArmed &&
           !delegatedTaskAwaitsWork([candidateRun], projection) &&
-          !(yield* awaitsRestartContinuation(candidateRun).pipe(mapDispatchError(command)))
+          Option.isNone(
+            yield* Effect.findFirst(
+              originalTaskActive
+                ? projection.runs.filter(
+                    (run) =>
+                      (run.delegatedTaskId === undefined || run.delegatedTaskId === task.id) &&
+                      (run.status === "cancelled" || run.status === "failed"),
+                  )
+                : [candidateRun],
+              awaitsRestartContinuation,
+            ).pipe(mapDispatchError(command)),
+          )
         ) {
           return undefined;
         }
@@ -14974,7 +14993,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
         yield* stopDelegatedTasks;
-        return interrupted.value;
+        return expiryCancellation === undefined
+          ? interrupted.value
+          : {
+              ...expiryCancellation,
+              effectTypes: [
+                ...(interrupted.value?.effectTypes ?? []),
+                ...expiryCancellation.effectTypes,
+              ],
+            };
       }
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
         threadId: command.threadId,
@@ -15025,12 +15052,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
-    return command.onlyForDelegatedRun === undefined
-      ? undefined
-      : {
-          effectTypes: ["provider-runtime.continue"] as const,
-          reason: "Delegated task execution deadline expired.",
-        };
+    return expiryCancellation;
   });
 
   const dispatchCheckpointRollback = Effect.fn("Orchestrator.dispatchCheckpointRollback")(
@@ -17588,7 +17610,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const recoverDelegatedTask = Effect.fn("Orchestrator.recoverDelegatedTask")(
     function* (
       threadId: ThreadId,
-      options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
+      options?: {
+        readonly sourceRunId?: RunId;
+        readonly completedRunId?: RunId;
+        readonly checkUnsettled?: boolean;
+      },
     ) {
       const completedRunId = options?.completedRunId;
       if (completedRunId !== undefined) {
@@ -17611,6 +17637,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (parentThreadId === undefined) return;
       if (
         sourceRunId === undefined &&
+        options?.checkUnsettled !== true &&
         !(yield* projectionStore.hasPendingDelegatedCompletion(threadId))
       )
         return;

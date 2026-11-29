@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -108,6 +109,7 @@ const layerWithPolicy = (
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(NodeServices.layer),
     Layer.provide(ServerSettings.layerTest({}, policy)),
     Layer.provide(layerWorkspaceFolders),
     Layer.provide(
@@ -188,9 +190,30 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(result.cwd, review);
       assert.equal(result.approvalPolicy, "never");
       assert.isUndefined(result.workspace);
+      assert.deepEqual(result.sandboxPolicy, {
+        type: "readOnly",
+        access: { type: "restricted", includePlatformDefaults: false, readableRoots: [review] },
+        networkAccess: false,
+      });
       yield* policy.resolve({ thread, modelSelection }).pipe(Effect.flip);
       yield* fs.chmod(review, 0o755);
       yield* policy.resolve({ thread, modelSelection: claude }).pipe(Effect.flip);
+
+      const path = yield* Path.Path;
+      const moved = path.join(review, "moved");
+      const originally = path.join(review, "originally");
+      yield* fs.makeDirectory(path.join(moved, "snapshot"), { recursive: true });
+      yield* fs.chmod(path.join(moved, "snapshot"), 0o555);
+      yield* Effect.addFinalizer(() =>
+        fs.chmod(path.join(moved, "snapshot"), 0o755).pipe(Effect.ignore),
+      );
+      yield* fs.symlink(moved, originally);
+      yield* policy
+        .resolve({
+          thread: { ...thread, reviewSnapshotPath: path.join(originally, "snapshot") },
+          modelSelection: claude,
+        })
+        .pipe(Effect.flip);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

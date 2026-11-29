@@ -1057,7 +1057,16 @@ export const layer: Layer.Layer<
         .pipe(Effect.result);
       if (resolvedPolicy._tag === "Failure") {
         const error = resolvedPolicy.failure;
-        if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
+        if (error._tag !== "RuntimePolicyAboveCeilingError") {
+          if (projection.thread.reviewSnapshotPath === undefined) return yield* error;
+          yield* settleStartFailure({
+            signal: "review-snapshot-unavailable",
+            title: "Read-only review could not start",
+            error,
+            message: error.cause instanceof Error ? error.cause.message : error.message,
+          });
+          return;
+        }
         yield* settleStartFailure({
           signal: "runtime-mode-above-ceiling",
           title: "Thread mode is above the policy limit",

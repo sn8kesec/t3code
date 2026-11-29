@@ -755,7 +755,9 @@ export const layerExecutor: Layer.Layer<
                 reason: "Delegated task execution deadline expired.",
               })
               .pipe(
-                Effect.asVoid,
+                Effect.andThen(
+                  threads.recoverDelegatedTask(effect.threadId, { checkUnsettled: true }),
+                ),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({

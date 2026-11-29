@@ -2796,7 +2796,7 @@ export function makeClaudeQueryOptions(input: {
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
 }
 
-export function makeClaudeReviewQueryOptions(
+function makeClaudeReviewQueryOptions(
   input: Pick<
     Parameters<typeof makeClaudeQueryOptions>[0],
     | "modelSelection"
@@ -14155,7 +14155,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          const reviewSnapshot = turnInput.appThread.reviewSnapshotPath;
+          const snapshotPath = turnInput.appThread.reviewSnapshotPath;
+          const reviewSnapshot =
+            snapshotPath === undefined ? undefined : turnInput.runtimePolicy.cwd;
+          if (reviewSnapshot !== snapshotPath) {
+            return yield* new ClaudeAgentSdkQueryRunnerError({
+              method: "open",
+              cause: new Error("Claude review must launch from the validated snapshot directory."),
+            });
+          }
           const mcpSession =
             reviewSnapshot === undefined ? yield* mcpSessions.read(turnInput.threadId) : undefined;
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
