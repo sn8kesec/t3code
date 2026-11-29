@@ -4,6 +4,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import {
+  CheckpointId,
+  CheckpointScopeId,
+  CommandId,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -33,6 +36,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -71,6 +75,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
+const layerTestEffectOutbox = EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase));
 const layerTestStores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
   Layer.provide(layerTestDatabase),
 );
@@ -487,6 +492,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
+    readonly reloadsManagedSkillsOnReopen?: true;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
@@ -569,6 +575,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           instanceId: ProviderInstanceId.make("codex"),
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
+          ...(options.reloadsManagedSkillsOnReopen === true
+            ? { reloadsManagedSkillsOnReopen: true }
+            : {}),
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: options.normalizeThreadLoadModelSelection }),
@@ -679,6 +688,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
+  readonly reloadsManagedSkillsOnReopen?: true;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
@@ -692,6 +702,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly managedSkillsCheckout?: string;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -730,6 +741,9 @@ function layerTest(input: {
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
+      ...(input.reloadsManagedSkillsOnReopen === true
+        ? { reloadsManagedSkillsOnReopen: true }
+        : {}),
       ...(input.hangSessionScopeClose === undefined
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
@@ -770,11 +784,12 @@ function layerTest(input: {
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
-    EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
+    layerTestEffectOutbox,
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
     McpProviderSessions.layer,
     ProviderSessionManager.layerWithOptions({
+      managedSkillsCheckout: input.managedSkillsCheckout ?? null,
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
@@ -785,6 +800,7 @@ function layerTest(input: {
             Layer.provide(Layer.merge(layerConfiguredEventSink, layerTestStores)),
           ),
           layerConfiguredEventSink,
+          layerTestEffectOutbox,
           IdAllocator.layer,
           layerProviderEventIngestorTest,
           layerConfiguredMcpRegistry,
@@ -2141,6 +2157,195 @@ it.effect.each([
         assert.isFalse(yield* manager.isLive(providerSessionId));
       }).pipe(Effect.provide(layerTest({ state, capabilities })));
     }),
+);
+
+it.effect.each([
+  { label: "a resumable process that reloads skills", reloadsSkills: true, nativeResume: true },
+  { label: "a runtime that reuses its provider process", reloadsSkills: false, nativeResume: true },
+  { label: "a process without native resume", reloadsSkills: true, nativeResume: false },
+])("checks managed skills refresh for $label", ({ reloadsSkills, nativeResume }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const backgroundWork = yield* Ref.make(false);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const checkout = yield* fileSystem.makeTempDirectoryScoped();
+    const git = path.join(checkout, ".git");
+    const refs = path.join(git, "refs", "heads");
+    const main = path.join(refs, "main");
+    yield* fileSystem.makeDirectory(refs, { recursive: true });
+    yield* fileSystem.writeFileString(path.join(git, "HEAD"), "ref: refs/heads/main\n");
+    yield* fileSystem.writeFileString(
+      path.join(git, "packed-refs"),
+      `${"a".repeat(40)} refs/heads/main\n`,
+    );
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread-managed-skills-refresh");
+      const rollbackThreadId = ThreadId.make("thread-managed-skills-rollback");
+      const now = yield* DateTime.now;
+      const rollbackCommandId = CommandId.make("rollback-during-skills-refresh");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const makeStartingRun = Effect.fnUntraced(function* (
+        owner: ThreadId,
+        nativeThreadId: string,
+      ) {
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId: owner,
+          providerSessionId,
+          now,
+          nativeThreadId,
+        });
+        const runId = idAllocator.derive.run({ threadId: owner, ordinal: 1 });
+        const rootNodeId = idAllocator.derive.rootNode({ runId });
+        const run = {
+          id: yield* idAllocator.allocate.event({ threadId: owner }),
+          type: "run.created" as const,
+          threadId: owner,
+          runId,
+          nodeId: rootNodeId,
+          driver: CODEX_DRIVER,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId: owner,
+            ordinal: 1,
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            providerThreadId: providerThread.id,
+            userMessageId: MessageId.make(`message:${nativeThreadId}`),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "starting" as const,
+            requestedAt: now,
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: owner }),
+              type: "provider-thread.updated",
+              threadId: owner,
+              occurredAt: now,
+              payload: providerThread,
+            },
+            run,
+          ],
+        });
+        return run;
+      });
+      const startingRunId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const open = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+        startingRunId,
+      });
+      const rollbackThread = yield* makeThreadCreatedEvent({
+        idAllocator,
+        threadId: rollbackThreadId,
+        now,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          {
+            ...rollbackThread,
+            payload: { ...rollbackThread.payload, rollbackRequestId: rollbackCommandId },
+          },
+        ],
+      });
+      yield* makeStartingRun(threadId, "native-thread");
+      const initial = yield* open;
+      assert.strictEqual(yield* open, initial);
+
+      yield* Ref.set(backgroundWork, true);
+      yield* fileSystem.writeFileString(main, `${"b".repeat(40)}\n`);
+      assert.strictEqual(yield* open, initial);
+      assert.strictEqual((yield* Ref.get(state)).closeCount, 0);
+
+      yield* Ref.set(backgroundWork, false);
+      if (!reloadsSkills || !nativeResume) {
+        assert.strictEqual(yield* open, initial);
+        assert.include(yield* Ref.get(state), { openCount: 1, closeCount: 0 });
+        return;
+      }
+      const rollbackEffectId = "effect:managed-skills-active-rollback";
+      yield* manager.open({
+        threadId: rollbackThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const sibling = yield* makeStartingRun(rollbackThreadId, "native-rollback");
+      assert.strictEqual(yield* open, initial);
+      yield* eventSink.write({
+        events: [
+          {
+            ...sibling,
+            id: yield* idAllocator.allocate.event({ threadId: rollbackThreadId }),
+            type: "run.updated",
+            payload: { ...sibling.payload, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* outbox.enqueue([
+        {
+          id: rollbackEffectId,
+          commandId: rollbackCommandId,
+          threadId: rollbackThreadId,
+          request: {
+            type: "provider-thread.rollback",
+            providerThreadId: makeProviderThread({
+              idAllocator,
+              threadId: rollbackThreadId,
+              providerSessionId,
+              now,
+              nativeThreadId: "native-rollback",
+            }).id,
+            checkpointId: CheckpointId.make("checkpoint:managed-skills"),
+            scopeId: CheckpointScopeId.make("checkpoint-scope:managed-skills"),
+          },
+        },
+      ]);
+      const workerId = "managed-skills-test-worker";
+      assert.isTrue(Option.isSome(yield* outbox.claimNext({ workerId })));
+      assert.strictEqual(yield* open, initial);
+      assert.isTrue(yield* outbox.succeed({ effectId: rollbackEffectId, workerId }));
+
+      const reopened = yield* open;
+      assert.notStrictEqual(reopened, initial);
+      assert.strictEqual(reopened.providerSessionId, providerSessionId);
+      assert.strictEqual(yield* open, reopened);
+      assert.include(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          managedSkillsCheckout: checkout,
+          capabilities: {
+            ...CodexCapabilities,
+            turns: { ...CodexCapabilities.turns, supportsNativeResume: nativeResume },
+          },
+          ...(reloadsSkills ? { reloadsManagedSkillsOnReopen: true } : {}),
+          hasPendingBackgroundWork: Ref.get(backgroundWork),
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const idleReleaseAroundRun = (start: "compactThread" | "resumeTurn") =>
@@ -5553,14 +5758,28 @@ it.effect(
 );
 
 it.effect.each([
-  { keptOpen: true, archive: "succeeds" },
-  { keptOpen: false, archive: "succeeds" },
-  { keptOpen: false, archive: "fails" },
-  { keptOpen: false, archive: "hangs" },
+  { keptOpen: true, archive: "succeeds", refresh: false },
+  { keptOpen: false, archive: "succeeds", refresh: false },
+  { keptOpen: false, archive: "fails", refresh: false },
+  { keptOpen: false, archive: "hangs", refresh: false },
+  { keptOpen: false, archive: "succeeds", refresh: true },
 ] as const)(
-  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (session kept open: $keptOpen, archive $archive)",
-  ({ keptOpen, archive }) =>
+  "ProviderSessionManagerV2 preserves delegated result delivery (session kept open: $keptOpen, archive $archive, skills refresh: $refresh)",
+  ({ keptOpen, archive, refresh }) =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = refresh ? yield* fileSystem.makeTempDirectoryScoped() : undefined;
+      const revision =
+        checkout === undefined ? undefined : path.join(checkout, ".git", "refs", "heads", "main");
+      if (checkout !== undefined && revision !== undefined) {
+        yield* fileSystem.makeDirectory(path.dirname(revision), { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(checkout, ".git", "HEAD"),
+          "ref: refs/heads/main\n",
+        );
+        yield* fileSystem.writeFileString(revision, `${"a".repeat(40)}\n`);
+      }
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
       const effect = Effect.gen(function* () {
@@ -5577,8 +5796,18 @@ it.effect.each([
         yield* eventSink.write({
           events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now })],
         });
+        const openParent = manager.open({
+          threadId: parentThreadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          startingRunId: parentRunId,
+        });
+        const initial = refresh ? yield* openParent : undefined;
         let deliverPending: OrchestrationV2DomainEvent | undefined;
-        for (const delivery of ["pending", "delivered"] as const) {
+        for (const delivery of refresh
+          ? (["pending"] as const)
+          : (["pending", "delivered"] as const)) {
           const threadId = ThreadId.make(`thread-provider-session-manager-archive-${delivery}`);
           const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
           const taskId = idAllocator.derive.rootNode({ runId });
@@ -5681,6 +5910,13 @@ it.effect.each([
           yield* subscription.events.pipe(Stream.runHead);
         }
 
+        if (revision !== undefined) {
+          yield* fileSystem.writeFileString(revision, `${"b".repeat(40)}\n`);
+          assert.strictEqual(yield* openParent, initial);
+          assert.equal((yield* Ref.get(state)).closeCount, 0);
+          return;
+        }
+
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "archive:native-delivered");
         if (archive !== "succeeds") {
@@ -5702,6 +5938,9 @@ it.effect.each([
             state,
             idleTimeoutMs: 1000,
             unloads,
+            ...(checkout === undefined
+              ? {}
+              : { managedSkillsCheckout: checkout, reloadsManagedSkillsOnReopen: true }),
             ...(archive === "fails"
               ? { archive: unimplemented("archive refused") }
               : archive === "hangs"
@@ -5712,7 +5951,7 @@ it.effect.each([
           }),
         ),
       );
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(

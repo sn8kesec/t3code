@@ -47,6 +47,10 @@ To switch accounts mid-thread, pick another compatible Codex instance sharing th
 - **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
 - **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 
+## Managed skills refresh
+
+If the T3 server has a regular `~/.claude-skills` checkout on `main`, an idle Codex session can reopen on its next turn after the checkout revision changes. Codex reads the installed skills when it starts. Active work defers the restart. Set `T3CODE_AUTO_REFRESH_MANAGED_SKILLS=0` in the server environment to turn off managed skills refresh.
+
 ## OpenAI Chrome extension
 
 Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.
