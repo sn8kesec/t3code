@@ -274,6 +274,7 @@ describe("CodexAdapterV2 runtime policy", () => {
         cli_auth_credentials_store: "file",
       };
       yield* CodexAdapterV2.verifyCodexReviewSourceConfig({ config }, instanceId);
+      yield* CodexAdapterV2.verifyCodexReviewSourceConfig({ config: {} }, instanceId);
       yield* CodexAdapterV2.verifyCodexReviewSourceConfig(
         {
           config: {

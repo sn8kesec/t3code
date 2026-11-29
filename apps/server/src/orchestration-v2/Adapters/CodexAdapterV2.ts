@@ -141,7 +141,11 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { codexMcpListLaunchArgs, resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import {
+  codexExecLaunchArgs,
+  codexMcpListLaunchArgs,
+  resolveCodexLaunchArgs,
+} from "../../provider/codexLaunchArgs.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1913,17 +1917,26 @@ const codexReviewConfigurationError = () =>
 const codexReviewSourceConfigError = (instanceId: ProviderInstanceId, detail: string) =>
   new ProviderSetupError({ instanceId, operation: "runtime", detail });
 
-export function verifyCodexReviewSourceConfig(response: unknown, instanceId: ProviderInstanceId) {
+export const verifyCodexReviewSourceConfig = Effect.fn("verifyCodexReviewSourceConfig")(function (
+  response: unknown,
+  instanceId: ProviderInstanceId,
+): Effect.Effect<void, ProviderSetupError> {
   const config = readCodexProtocolPath(response, "config");
+  if (config === null || typeof config !== "object" || Array.isArray(config)) {
+    return Effect.fail(
+      codexReviewSourceConfigError(instanceId, "Could not read the Codex source configuration."),
+    );
+  }
   const provider = readCodexProtocolPath(config, "model_provider");
   const openaiEndpoint = readCodexProtocolPath(config, "openai_base_url");
   const chatgptEndpoint = readCodexProtocolPath(config, "chatgpt_base_url");
   if (
-    (provider !== null && provider !== "openai") ||
-    (openaiEndpoint !== null &&
+    (provider != null && provider !== "openai") ||
+    (openaiEndpoint != null &&
       openaiEndpoint !== "https://api.openai.com/v1" &&
       openaiEndpoint !== "https://api.openai.com/v1/") ||
-    (chatgptEndpoint !== "https://chatgpt.com/backend-api" &&
+    (chatgptEndpoint != null &&
+      chatgptEndpoint !== "https://chatgpt.com/backend-api" &&
       chatgptEndpoint !== "https://chatgpt.com/backend-api/")
   ) {
     return Effect.fail(
@@ -1933,8 +1946,9 @@ export function verifyCodexReviewSourceConfig(response: unknown, instanceId: Pro
       ),
     );
   }
+  const authStore = readCodexProtocolPath(config, "cli_auth_credentials_store");
   if (
-    readCodexProtocolPath(config, "cli_auth_credentials_store") !== "file" ||
+    (authStore != null && authStore !== "file") ||
     readCodexProtocolPath(config, "forced_login_method") != null ||
     readCodexProtocolPath(config, "forced_chatgpt_workspace_id") != null
   ) {
@@ -1946,7 +1960,7 @@ export function verifyCodexReviewSourceConfig(response: unknown, instanceId: Pro
     );
   }
   return Effect.void;
-}
+});
 
 function codexReviewSourceLaunchArgs(launchArgs: string): string {
   // Keep config and profile overrides. This probe must not run server-management flags.
@@ -2185,13 +2199,28 @@ export const layerAppServerClientFactory: Layer.Layer<
         const binaryPath = input.settings.binaryPath || "codex";
         const reviewSnapshotPath = input.runtimePolicy.reviewSnapshotPath;
         if (reviewSnapshotPath !== undefined && input.settings.setupMode !== "managed") {
+          const sourceLaunchArgs = resolveCodexLaunchArgs(
+            input.settings.launchArgs,
+            input.environment,
+          );
           yield* Effect.gen(function* () {
+            if (
+              codexExecLaunchArgs(sourceLaunchArgs).some(
+                (arg) =>
+                  arg === "--oss" ||
+                  arg === "--local-provider" ||
+                  arg.startsWith("--local-provider="),
+              )
+            ) {
+              return yield* codexReviewSourceConfigError(
+                input.instanceId,
+                "Native Codex reviews require the default OpenAI provider. Remove --oss or --local-provider.",
+              );
+            }
             const { client } = yield* withCodexAppServerClient({
               binaryPath,
               homePath: input.reviewAuthHome,
-              launchArgs: codexReviewSourceLaunchArgs(
-                resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
-              ),
+              launchArgs: codexReviewSourceLaunchArgs(sourceLaunchArgs),
               cwd: yield* HostProcess.WorkingDirectory,
               environment: input.environment,
             });
@@ -2200,11 +2229,13 @@ export const layerAppServerClientFactory: Layer.Layer<
             Effect.scoped,
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
             Effect.timeout(CODEX_INITIALIZE_TIMEOUT),
-            Effect.mapError(() =>
-              codexReviewSourceConfigError(
-                input.instanceId,
-                "Codex did not report its model provider and sign-in configuration.",
-              ),
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderSetupError"
+                ? cause
+                : codexReviewSourceConfigError(
+                    input.instanceId,
+                    "Codex did not report its model provider and sign-in configuration.",
+                  ),
             ),
             Effect.flatMap((response) => verifyCodexReviewSourceConfig(response, input.instanceId)),
             Effect.mapError(

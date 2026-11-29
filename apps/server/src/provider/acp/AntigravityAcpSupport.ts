@@ -124,12 +124,15 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const authMethod = input.authMethod ?? "oauth-personal";
+  const useExistingLogin =
+    input.review === true && (authMethod === "oauth-personal" || authMethod === "oauth-business");
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...input,
-      authMethodId: input.authMethod ?? "oauth-personal",
-      authenticateEagerly: input.review !== true,
-      ...(input.review === true ? { authenticateOnAuthRequired: false } : {}),
+      authMethodId: authMethod,
+      authenticateEagerly: !useExistingLogin,
+      ...(useExistingLogin ? { authenticateOnAuthRequired: false } : {}),
       resumeMethod: "resume",
       cancelBehavior: "wait-for-prompt",
       clientInfo: { name: "t3-code", title: "T3 Code", version: packageJson.version },

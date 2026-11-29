@@ -138,9 +138,10 @@ async function searchSnapshot(root: string, path: string, query: string): Promis
       matches.push(
         `${fileName}:${index + 1}: ${start > 0 ? "…" : ""}${line.slice(start, start + 300)}`,
       );
-      if (matches.length === maxMatches) break;
+      if (matches.length > maxMatches) break;
     }
-    if (matches.length === maxMatches) {
+    if (matches.length > maxMatches) {
+      matches.pop();
       notes.push(`[Stopped at ${maxMatches} matching lines. Narrow the search for more results.]`);
       break;
     }
