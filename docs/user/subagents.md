@@ -11,6 +11,14 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 > Tip: Type `@` and part of a model name (such as `@opus` or `@opus:opencode`) in your prompt to tell the agent which model to delegate to without changing the current thread's model.
 
+## Run a read-only review
+
+For a local Claude task, pass `role: "review"` and `reviewSnapshotPath` to `delegate_task`. The path must point to a prepared read-only snapshot on the server. Remove repository instructions and tool settings from the snapshot before launch. T3 rejects writable entries and links.
+
+Claude can read and search inside the snapshot. The task requires a trusted Claude executable that supports `--restricted` and a host that allows Claude to start with an empty MCP configuration. Keep the prepared snapshot in place until the task settles.
+
+Use `executionTimeoutMs` to have the server stop an overdue local task, including an async task. `timeoutMs` controls how long the caller waits for a result.
+
 ## Follow and manage subagents
 
 - **Inspect**: Click a subagent card in the conversation or open **Agents** in the thread to view its timeline.

@@ -6,6 +6,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
   EnvironmentId,
+  DelegatedTaskExecutionTimeoutMs,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -191,6 +192,18 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   timeoutMs: Schema.optional(Schema.Finite).annotate({
     description: "Mode 'wait' only. At most 45 s. A timeout does not cancel the child.",
   }),
+  executionTimeoutMs: Schema.optional(
+    DelegatedTaskExecutionTimeoutMs.annotate({
+      description:
+        "Stop a local child after this many milliseconds, including checkout preparation. Applies in both async and wait modes.",
+    }),
+  ),
+  reviewSnapshotPath: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Local Claude review only. Absolute path to a prepared, sanitized read-only snapshot.",
+    }),
+  ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({

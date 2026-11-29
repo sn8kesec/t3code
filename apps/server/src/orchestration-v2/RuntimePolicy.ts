@@ -10,14 +10,17 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { hasClaudeManagedMcpConfig } from "../provider/Drivers/ClaudeHome.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import { validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
@@ -131,6 +134,7 @@ export const layerEnforcingCeiling: Layer.Layer<
 export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   never,
+  | FileSystem.FileSystem
   | ProjectStore.ProjectStoreV2
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
@@ -144,6 +148,7 @@ export const layerFromProjectStore: Layer.Layer<
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    const fileSystem = yield* FileSystem.FileSystem;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -152,6 +157,50 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const reviewSnapshotPath = input.thread.reviewSnapshotPath;
+        if (reviewSnapshotPath !== undefined) {
+          const snapshotPolicyError = (cause: unknown) =>
+            new RuntimePolicyResolveError({
+              projectId: input.thread.projectId,
+              providerInstanceId: input.modelSelection.instanceId,
+              cause,
+            });
+          if (instance?.driverKind !== "claudeAgent") {
+            return yield* snapshotPolicyError(
+              new Error("Only the Claude provider supports read-only review snapshots."),
+            );
+          }
+          if (
+            yield* hasClaudeManagedMcpConfig().pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+            )
+          ) {
+            return yield* snapshotPolicyError(
+              new Error(
+                "Read-only reviews require Claude to start with an empty MCP configuration.",
+              ),
+            );
+          }
+          const cwd = yield* validateReviewSnapshot(reviewSnapshotPath, true).pipe(
+            Effect.mapError(snapshotPolicyError),
+          );
+          return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd,
+            approvalPolicy: "never",
+            sandboxPolicy: {
+              type: "readOnly",
+              access: {
+                type: "restricted",
+                includePlatformDefaults: false,
+                readableRoots: [cwd],
+              },
+              networkAccess: false,
+            },
+            ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          });
+        }
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(

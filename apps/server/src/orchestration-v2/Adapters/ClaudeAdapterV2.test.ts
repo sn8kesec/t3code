@@ -4168,6 +4168,80 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
 
+  it.effect("resumes a review with only the snapshot and native read tools", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const snapshot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-review-" });
+      const cwd = yield* fs.realPath(snapshot);
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          launchArgs: "--append-system-prompt-file /missing-review-instructions --tools Bash",
+        },
+      });
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("environment-review"),
+        threadId: harness.threadId,
+        providerSessionId: "mcp-session-review",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test-mcp-token",
+        browserToolsAvailable: true,
+      });
+      const turn = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-snapshot-review"),
+        text: "Review the change.",
+        attachments: [],
+        nativeThreadHasTurns: true,
+        runtimePolicy: {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd,
+          approvalPolicy: "never",
+          sandboxPolicy: {
+            type: "readOnly",
+            access: { type: "restricted", includePlatformDefaults: false, readableRoots: [cwd] },
+            networkAccess: false,
+          },
+        },
+      });
+      yield* harness.runtime.startTurn({
+        ...turn,
+        appThread: { ...turn.appThread, reviewSnapshotPath: cwd },
+      });
+      const options = harness.getOpenedOptions();
+      assert.deepInclude(options, {
+        cwd,
+        resume: WAKE_NATIVE_SESSION,
+        additionalDirectories: [cwd],
+        tools: ["Read", "Glob", "Grep"],
+        settingSources: [],
+        permissionMode: "dontAsk",
+      });
+      assert.include(options?.extraArgs, {
+        restricted: null,
+        "safe-mode": null,
+        "strict-mcp-config": null,
+      });
+      assert.isUndefined(options?.mcpServers);
+      assert.isUndefined(options?.plugins);
+      assert.isUndefined(options?.allowedTools);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   describe("ClaudeAdapterV2 session title sync", () => {
     type TitleSyncHarness = Effect.Success<ReturnType<typeof makeWakeHarnessWithOptions>>;
     const startTurn = Effect.fnUntraced(function* (

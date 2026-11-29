@@ -47,6 +47,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1329,6 +1330,349 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
     const parentAfterChildLink = yield* projections.getThreadProjection(parentThreadId);
     assert.deepEqual(parentAfterChildLink.thread.linkedPullRequest, parentPullRequest);
     assert.deepEqual(parentAfterChildLink.thread.pullRequests, parent.thread.pullRequests);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  "starting",
+  "recovering",
+  "usage-limited",
+  "usage-not-armed",
+  "usage-resumed",
+  "usage-resumed-with-wake",
+  "follow-up-message",
+  "follow-up-with-pending-restart",
+  "finished",
+  "deleted",
+])("checks a delegated deadline with a %s child", (scenario) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:deadline-parent");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-deadline-parent"),
+      threadId,
+      projectId: ProjectId.make("project:deadline"),
+      title: "Delegate with a deadline",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-deadline-parent"),
+      threadId,
+      messageId: MessageId.make("message:deadline-parent"),
+      text: "Delegate a review",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const parent = yield* projections.getThreadProjection(threadId);
+    const parentRun = parent.runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("delegate-deadline-child"),
+      parentThreadId: threadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Review the changes",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      executionTimeoutMs: 1000,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const delegated = yield* projections.getThreadProjection(threadId);
+    const childThreadId = delegated.subagents[0]!.childThreadId!;
+    const child = yield* projections.getThreadProjection(childThreadId);
+    const childRun = child.runs[0]!;
+    const claim = outbox.claimNext({ workerId: "deadline-test" });
+    const starts = [yield* claim, yield* claim].flatMap(Option.toArray);
+    assert.isTrue(
+      starts.some(
+        (effect) =>
+          effect.threadId === childThreadId && effect.request.type === "provider-turn.start",
+      ),
+    );
+    if (scenario === "deleted") {
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-deadline-child"),
+        threadId: childThreadId,
+      });
+      const expiry = Option.getOrThrow(
+        yield* outbox.get("effect:delegate-deadline-child:delegated-task.expire"),
+      );
+      assert.equal(expiry.status, "cancelled");
+      return;
+    }
+    const sendsFollowUp =
+      scenario === "follow-up-message" || scenario === "follow-up-with-pending-restart";
+    const awaitsRestart =
+      scenario === "recovering" || scenario === "follow-up-with-pending-restart";
+    const resumesFromQuota = scenario === "usage-resumed" || scenario === "usage-resumed-with-wake";
+    if (scenario === "usage-not-armed") {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("queue-deadline-child-message"),
+        threadId: childThreadId,
+        messageId: MessageId.make("message:queue-deadline-child"),
+        text: "There is another file to review.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* projections.getThreadProjection(childThreadId)).runs[1]!;
+      assert.equal(queued.status, "queued");
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("cancel-deadline-child-message"),
+        threadId: childThreadId,
+        runId: queued.id,
+      });
+    }
+    if (scenario !== "starting") {
+      const now = yield* DateTime.now;
+      const status = awaitsRestart
+        ? "cancelled"
+        : scenario === "finished" || scenario === "follow-up-message"
+          ? "completed"
+          : "failed";
+      const result = {
+        id: EventId.make("deadline-recovery-source"),
+        type: "run.updated",
+        threadId: childThreadId,
+        runId: childRun.id,
+        occurredAt: now,
+        payload: { ...childRun, status, startedAt: now, completedAt: now },
+      } satisfies OrchestrationV2DomainEvent;
+      if (sendsFollowUp) {
+        yield* projections.apply(result);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("continue-deadline-child"),
+          threadId: childThreadId,
+          messageId: MessageId.make("message:continue-deadline-child"),
+          text: "Check one more file",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const continued = yield* projections.getThreadProjection(childThreadId);
+        assert.lengthOf(continued.runs, 2);
+        assert.isUndefined(continued.runs[1]?.delegatedTaskId);
+        assert.equal(continued.runs[1]?.status, "starting");
+      }
+      if (awaitsRestart) {
+        yield* outbox.enqueue([
+          {
+            id: `effect:restart-continuation:${childRun.id}`,
+            commandId: CommandId.make("recover-deadline-child"),
+            threadId: childThreadId,
+            request: { type: "provider-runtime.continue", sourceRunId: childRun.id },
+            availableAt: DateTime.add(now, { seconds: 60 }),
+          },
+        ]);
+      }
+      const resetAt = DateTime.formatIso(
+        DateTime.add(now, { milliseconds: resumesFromQuota ? 500 : 60_000 }),
+      );
+      if (scenario === "usage-limited" || resumesFromQuota) {
+        yield* projections.apply({
+          id: EventId.make("deadline-limit-recovery"),
+          type: "thread.metadata-updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            ...child.thread,
+            limitRecovery: {
+              runId: childRun.id,
+              resetAt,
+              autoResume: true,
+              snooze: false,
+            },
+            updatedAt: now,
+          },
+        });
+      }
+      const afterSequence = yield* eventSink.latestSequence();
+      if (status === "failed") {
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("deadline-unarmed-quota-error"),
+              type: "turn-item.updated",
+              threadId: childThreadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("deadline-unarmed-quota-failure"),
+                type: "error",
+                threadId: childThreadId,
+                runId: childRun.id,
+                nodeId: childRun.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                failure: {
+                  class: "usage_limit",
+                  message: "Plan limit reached.",
+                  code: "usageLimitExceeded",
+                  retryable: null,
+                  resetAt,
+                },
+              },
+            },
+            result,
+          ],
+        });
+        yield* eventSink.stream({ afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "subagent.updated" &&
+              event.threadId === threadId &&
+              event.payload.status === "failed",
+          ),
+          Stream.runHead,
+        );
+        assert.equal(
+          (yield* projections.getThreadProjection(threadId)).subagents[0]?.status,
+          "failed",
+        );
+      } else if (!sendsFollowUp) {
+        yield* eventSink.write({ events: [result] });
+      }
+      if (resumesFromQuota) {
+        yield* TestClock.adjust("500 millis");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("resume-deadline-child"),
+          threadId: childThreadId,
+          messageId: MessageId.make("message:resume-deadline-child"),
+          usageLimitContinuationOfRunId: childRun.id,
+          text: "Continue after reset.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        const resumed = (yield* projections.getThreadProjection(childThreadId)).runs[1];
+        assert.equal(resumed?.usageLimitContinuationOfRunId, childRun.id);
+        assert.equal(resumed?.status, "starting");
+        if (scenario === "usage-resumed-with-wake" && resumed !== undefined) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("wake-deadline-child"),
+            threadId: childThreadId,
+            messageId: MessageId.make("message:wake-deadline-child"),
+            text: "A background command finished.",
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Command finished",
+            },
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          });
+          const wake = (yield* projections.getThreadProjection(childThreadId)).runs[2];
+          assert.equal(wake?.status, "queued");
+          assert.isDefined(resumed.delegatedTaskId);
+          assert.equal(wake?.delegatedTaskId, resumed.delegatedTaskId);
+          const settledAt = yield* DateTime.now;
+          const afterSequence = yield* eventSink.latestSequence();
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make("deadline-quota-retry-ended"),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: resumed.id,
+                occurredAt: settledAt,
+                payload: {
+                  ...resumed,
+                  status: "completed",
+                  startedAt: settledAt,
+                  completedAt: settledAt,
+                },
+              },
+            ],
+          });
+          yield* eventSink.stream({ afterSequence }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.runId === wake?.id &&
+                event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
+        }
+      }
+    }
+    yield* TestClock.adjust(resumesFromQuota ? "499 millis" : "999 millis");
+    assert.isTrue(Option.isNone(yield* claim));
+    yield* TestClock.adjust("1 millis");
+    const staleStop = yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("expire-unrelated-run"),
+      threadId: childThreadId,
+      onlyForDelegatedRun: parentRun.id,
+    });
+    assert.lengthOf(staleStop.storedEvents, 0);
+    assert.isTrue(yield* worker.runRecoveryOnce);
+    const expiry = Option.getOrThrow(
+      yield* outbox.get("effect:delegate-deadline-child:delegated-task.expire"),
+    );
+    assert.deepEqual(expiry.request, { type: "delegated-task.expire", runId: childRun.id });
+    assert.equal(expiry.status, "succeeded");
+    const stopped = yield* projections.getThreadProjection(childThreadId);
+    const interruptedRunId =
+      resumesFromQuota || sendsFollowUp ? stopped.runs.at(-1)?.id : childRun.id;
+    assert.equal(
+      stopped.turnItems.some(
+        (item) =>
+          item.runId === interruptedRunId &&
+          item.type === "run_interrupt_request" &&
+          item.message === "Delegated task execution deadline expired.",
+      ),
+      scenario !== "finished",
+    );
+    if (scenario === "usage-limited" || scenario === "usage-not-armed") {
+      assert.isFalse(stopped.thread.limitRecovery!.autoResume);
+    }
+    if (awaitsRestart) {
+      const continuation = Option.getOrThrow(
+        yield* outbox.get(`effect:restart-continuation:${childRun.id}`),
+      );
+      assert.equal(continuation.status, "cancelled");
+    }
+    if (scenario === "recovering") {
+      assert.equal(
+        (yield* projections.getThreadProjection(threadId)).subagents[0]?.status,
+        "cancelled",
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -745,6 +745,28 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "delegated-task.expire":
+            return threads
+              .dispatch({
+                type: "thread.stop",
+                threadId: effect.threadId,
+                commandId: CommandId.make(`${effect.commandId}:expire-child`),
+                onlyForDelegatedRun: effect.request.runId,
+                reason: "Delegated task execution deadline expired.",
+              })
+              .pipe(
+                Effect.andThen(
+                  threads.recoverDelegatedTask(effect.threadId, { checkUnsettled: true }),
+                ),
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({
@@ -775,7 +797,8 @@ const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
   (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
+    effect.request.type === "delegated-tasks.stop" ||
+    effect.request.type === "delegated-task.expire"
       ? execution.pipe(
           Effect.timeoutOrElse({
             duration: DELEGATED_TASKS_STOP_TIMEOUT,

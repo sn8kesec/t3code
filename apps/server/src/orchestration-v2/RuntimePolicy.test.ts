@@ -1,10 +1,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -12,7 +14,9 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -69,12 +73,16 @@ function makeThread(input: {
 
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const claudeReviewInstanceId = ProviderInstanceId.make("claude-review");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(
+      instanceId === claudeReviewInstanceId ? "claudeAgent" : "codex",
+    ),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -101,6 +109,7 @@ const layerWithPolicy = (
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(NodeServices.layer),
     Layer.provide(ServerSettings.layerTest({}, policy)),
     Layer.provide(layerWorkspaceFolders),
     Layer.provide(
@@ -166,6 +175,48 @@ const layerTaskFolderPolicy = layerWithPolicy(
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
+  it.effect("revalidates a review snapshot before starting and rejects a provider switch", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const fs = yield* FileSystem.FileSystem;
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const now = yield* DateTime.now;
+      const snapshot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-policy-" });
+      const review = yield* fs.realPath(snapshot);
+      yield* fs.chmod(review, 0o555);
+      const thread = { ...makeThread({ now, worktreePath: null }), reviewSnapshotPath: review };
+      const claude = { instanceId: claudeReviewInstanceId, model: "claude-opus-5-5" };
+      const result = yield* policy.resolve({ thread, modelSelection: claude });
+      assert.equal(result.cwd, review);
+      assert.equal(result.approvalPolicy, "never");
+      assert.isUndefined(result.workspace);
+      assert.deepEqual(result.sandboxPolicy, {
+        type: "readOnly",
+        access: { type: "restricted", includePlatformDefaults: false, readableRoots: [review] },
+        networkAccess: false,
+      });
+      yield* policy.resolve({ thread, modelSelection }).pipe(Effect.flip);
+      yield* fs.chmod(review, 0o755);
+      yield* policy.resolve({ thread, modelSelection: claude }).pipe(Effect.flip);
+
+      const path = yield* Path.Path;
+      const moved = path.join(review, "moved");
+      const originally = path.join(review, "originally");
+      yield* fs.makeDirectory(path.join(moved, "snapshot"), { recursive: true });
+      yield* fs.chmod(path.join(moved, "snapshot"), 0o555);
+      yield* Effect.addFinalizer(() =>
+        fs.chmod(path.join(moved, "snapshot"), 0o755).pipe(Effect.ignore),
+      );
+      yield* fs.symlink(moved, originally);
+      yield* policy
+        .resolve({
+          thread: { ...thread, reviewSnapshotPath: path.join(originally, "snapshot") },
+          modelSelection: claude,
+        })
+        .pipe(Effect.flip);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("asks for Antigravity command approval when a stored Auto thread falls back", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
