@@ -260,6 +260,8 @@ export interface ThreadDetailScreenProps {
   readonly isCompacting: boolean;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: ThreadComposerProps["compactBeforeSend"];
+  readonly onImplementPlan?: (() => void) | undefined;
+  readonly queueHasPendingRuns?: boolean | undefined;
   readonly creationState:
     | {
         readonly kind: "preparing";
@@ -1954,6 +1956,8 @@ function ThreadDetailBody(
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
                         compactBeforeSend={props.compactBeforeSend ?? null}
+                        onImplementPlan={props.onImplementPlan}
+                        queueHasPendingRuns={props.queueHasPendingRuns}
                         hasCompactableConversation={
                           hasCompactableConversation && !props.isCompacting
                         }

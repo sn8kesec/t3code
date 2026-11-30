@@ -3,6 +3,8 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   EnvironmentId,
   IssueTrackerKind,
+  NodeId,
+  PlanId,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1355,6 +1357,100 @@ async function renderRunningThread(name: string) {
     },
   };
 }
+
+it("uses /plan to start a native planning turn and implements the resulting plan", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const thread = threadWithHistory("plan-workflow", 1);
+  await page.viewport(1280, 900);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await editor.click();
+  await userEvent.type(editor, "/plan");
+  const command = page.getByRole("option", { name: /\/plan/ });
+  await expect.element(command).toBeVisible();
+  await command.click();
+  await expect.element(page.getByText("Plan mode", { exact: true })).toBeVisible();
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
+
+  await editor.click();
+  await insertText("Plan the migration.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => {
+    const commands = dispatchedCommands();
+    const switchMode = commands.findIndex(
+      (command) =>
+        command.type === "thread.interaction-mode.set" && command.interactionMode === "plan",
+    );
+    const send = commands.findIndex(
+      (command) => command.type === "message.dispatch" && command.text === "Plan the migration.",
+    );
+    expect(switchMode).toBeGreaterThanOrEqual(0);
+    expect(send).toBeGreaterThan(switchMode);
+  });
+
+  const sent = dispatchedCommands().find(
+    (command) => command.type === "message.dispatch" && command.text === "Plan the migration.",
+  );
+  if (sent?.type !== "message.dispatch") throw new Error("Missing planning turn");
+  const run = {
+    ...thread.runs[0]!,
+    id: RunId.make("migration-planning-run"),
+    ordinal: 2,
+    userMessageId: sent.messageId,
+  };
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: run }));
+
+  const planId = PlanId.make("migration-plan");
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "plan.updated",
+      payload: {
+        id: planId,
+        threadId: thread.id,
+        runId: run.id,
+        nodeId: NodeId.make("migration-plan-node"),
+        kind: "proposed_plan",
+        status: "active",
+        markdown: "# Migration plan",
+      },
+    }),
+  );
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: {
+        ...assistantItem(thread.id, run.id, "plan-item", 3, ""),
+        type: "proposed_plan",
+        planId,
+        markdown: "# Migration plan",
+      },
+    }),
+  );
+  await expect.element(page.getByRole("heading", { name: "Migration plan" })).toBeVisible();
+  await page.getByRole("button", { name: "Implement plan" }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        text: "PLEASE IMPLEMENT THIS PLAN:\n# Migration plan",
+        sourcePlanRef: { threadId: thread.id, planId },
+      }),
+    ),
+  );
+});
 
 it("/clear after an unresolved context reference shows plain send during a running turn", async () => {
   await using view = await renderRunningThread("clear-dangling-reference");

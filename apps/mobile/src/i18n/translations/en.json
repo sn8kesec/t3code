@@ -5777,5 +5777,10 @@
   "5d9bc70d1cb3b596": "{count} machines are almost out of disk space",
   "7bb6d3c4fe5cea0f": "{count} machines are overloaded",
   "b48a4b390016a4f0": "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
-  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest."
+  "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
+  "bc690793b36437ba": "Implement plan",
+  "f9c4627a36ab570f": "Exit Plan mode",
+  "5f2880bcab957d87": "Plan mode",
+  "177128d4193ea54a": "Could not start plan implementation.",
+  "3bd1f95f0b24ee75": "Enter Plan mode"
 }

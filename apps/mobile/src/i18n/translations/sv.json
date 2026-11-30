@@ -5775,5 +5775,10 @@
   "5d9bc70d1cb3b596": "{count} datorer har nästan slut på diskutrymme",
   "7bb6d3c4fe5cea0f": "{count} datorer är överbelastade",
   "b48a4b390016a4f0": "Använder {usage} medan minnet gör agenterna långsamma. Att stoppa den hjälper resten.",
-  "0d23483df1d6fc87": "Använder {usage} medan den här datorn är överbelastad. Att stoppa den hjälper resten."
+  "0d23483df1d6fc87": "Använder {usage} medan den här datorn är överbelastad. Att stoppa den hjälper resten.",
+  "bc690793b36437ba": "Genomför planen",
+  "f9c4627a36ab570f": "Avsluta planeringsläget",
+  "5f2880bcab957d87": "Planeringsläge",
+  "177128d4193ea54a": "Det gick inte att börja genomföra planen.",
+  "3bd1f95f0b24ee75": "Aktivera planeringsläget"
 }

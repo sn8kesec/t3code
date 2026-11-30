@@ -13168,5 +13168,10 @@
   "79a21371b8db96da": "Le travail attend un processeur libre ou le disque, les agents sont donc lents.",
   "0012ba6345d4d23c": "Chat : Aller au début de la réponse",
   "6dbdfbb2d41400ad": "Aller au début de la dernière réponse",
-  "38ad9cbb4d5a177d": "Début de la réponse"
+  "38ad9cbb4d5a177d": "Début de la réponse",
+  "177128d4193ea54a": "Impossible de démarrer la mise en œuvre du plan.",
+  "1ef0ccbe5aa656ac": "Mode planification",
+  "f9c4627a36ab570f": "Quitter le mode planification",
+  "b0a7a1902e8c29fe": "Mettre le plan en œuvre",
+  "3bd1f95f0b24ee75": "Activer le mode planification"
 }

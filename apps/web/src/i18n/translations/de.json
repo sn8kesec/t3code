@@ -13168,5 +13168,10 @@
   "79a21371b8db96da": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
   "0012ba6345d4d23c": "Chat: Zum Anfang der Antwort springen",
   "6dbdfbb2d41400ad": "Zum Anfang der letzten Antwort springen",
-  "38ad9cbb4d5a177d": "Anfang der Antwort"
+  "38ad9cbb4d5a177d": "Anfang der Antwort",
+  "177128d4193ea54a": "Die Umsetzung des Plans konnte nicht gestartet werden.",
+  "1ef0ccbe5aa656ac": "Planungsmodus",
+  "f9c4627a36ab570f": "Planungsmodus verlassen",
+  "b0a7a1902e8c29fe": "Plan umsetzen",
+  "3bd1f95f0b24ee75": "Planungsmodus aktivieren"
 }

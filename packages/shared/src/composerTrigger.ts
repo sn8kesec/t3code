@@ -1,3 +1,8 @@
+import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
+  type ProviderInteractionMode,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
@@ -171,6 +176,28 @@ export function isSlashCommand(message: {
   readonly attachments: ReadonlyArray<unknown>;
 }): boolean {
   return message.attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(message.text.trim());
+}
+
+export function offersNativePlanMode(
+  provider: Pick<ServerProvider, "driver" | "showInteractionModeToggle"> | null | undefined,
+): boolean {
+  // OpenCode 2 has native planning but does not emit proposed-plan cards.
+  return provider?.showInteractionModeToggle === true && provider.driver !== "opencode";
+}
+
+export function resolveComposerInteractionMode(
+  provider: Pick<ServerProvider, "driver" | "showInteractionModeToggle"> | null | undefined,
+  storedMode: ProviderInteractionMode | null | undefined,
+): ProviderInteractionMode {
+  // A mobile outbox draft can be sent while the provider snapshot is unavailable.
+  return (
+    (provider == null || offersNativePlanMode(provider) ? storedMode : null) ??
+    DEFAULT_PROVIDER_INTERACTION_MODE
+  );
+}
+
+export function isPlanComposerCommand(text: string): boolean {
+  return text.trim().toLowerCase() === "/plan";
 }
 
 /** `/clear` as the whole message arms a fresh session instead of sending. */

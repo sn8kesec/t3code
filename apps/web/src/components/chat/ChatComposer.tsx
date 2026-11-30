@@ -36,6 +36,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderInteractionMode,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -47,6 +48,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   clampManagedRuntimeMode,
@@ -63,7 +65,12 @@ import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import {
+  isPlanComposerCommand,
+  offersNativePlanMode,
+  resolveComposerInteractionMode,
+  serializeComposerFileLink,
+} from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
@@ -261,7 +268,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { BuildingIcon, ClipboardListIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -386,6 +393,7 @@ export interface ChatComposerHandle {
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
+    interactionMode?: ProviderInteractionMode;
     selectedModel: string;
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
@@ -427,6 +435,8 @@ export interface ChatComposerProps {
   isPreparingWorktree: boolean;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
+  queueHasPendingRuns?: boolean;
+  onImplementPlan?: (() => void) | undefined;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -1257,6 +1267,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerTerminalContexts.length === 0 &&
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
+  const providerOffersPlanMode = offersNativePlanMode(selectedProviderStatus);
+  const planModeAvailable =
+    !isSendBusy &&
+    phase !== "running" &&
+    phase !== "connecting" &&
+    !props.queueHasPendingRuns &&
+    providerOffersPlanMode &&
+    multipleModelSelections === null &&
+    !isEditingQueuedMessage &&
+    pendingUserInputs.length === 0 &&
+    pendingApprovals.length === 0 &&
+    canOperateThread;
+  const interactionMode =
+    multipleModelSelections === null
+      ? resolveComposerInteractionMode(
+          selectedProviderStatus,
+          composerDraft.interactionMode ?? activeThread?.interactionMode,
+        )
+      : DEFAULT_PROVIDER_INTERACTION_MODE;
+  const togglePlanMode = () => {
+    useComposerDraftStore
+      .getState()
+      .setInteractionMode(composerDraftTarget, interactionMode === "plan" ? "default" : "plan");
+  };
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const {
     items: composerMenuItems,
@@ -1275,6 +1309,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
+    planModeAvailable,
+    planModeActive: interactionMode === "plan",
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
@@ -2142,6 +2178,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
+      if (item.command === "plan") {
+        if (
+          planModeAvailable &&
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          })
+        ) {
+          setComposerHighlightedItemId(null);
+          togglePlanMode();
+        }
+        return;
+      }
       if (item.command === "model") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -2451,6 +2499,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         title: gt("Still bringing attached context into this message."),
         description: gt("Send again once its chip resolves."),
       });
+      return false;
+    }
+    if (planModeAvailable && isPlanComposerCommand(promptRef.current)) {
+      event?.preventDefault();
+      if (
+        applyPromptReplacement(0, promptRef.current.length, "", {
+          expectedText: promptRef.current,
+        })
+      )
+        togglePlanMode();
       return false;
     }
     // An empty draft has nothing to send; Enter does what the Resume thread button does.
@@ -2891,6 +2949,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 }),
           },
         ];
+  const planModeBanner: ComposerBannerStackItem | null =
+    interactionMode === "plan" && providerOffersPlanMode
+      ? {
+          id: "plan-mode",
+          icon: <ClipboardListIcon />,
+          variant: "info",
+          title: gt("Plan mode"),
+          ...(planModeAvailable
+            ? { dismissLabel: gt("Exit Plan mode"), onDismiss: togglePlanMode }
+            : {}),
+          ...(props.onImplementPlan === undefined
+            ? {}
+            : {
+                actions: (
+                  <Button size="xs" onClick={props.onImplementPlan}>
+                    <T>Implement plan</T>
+                  </Button>
+                ),
+              }),
+        }
+      : null;
   const shelfItems = hasBlockingComposerTopDrawer
     ? bannerItems.filter(
         (item) =>
@@ -2898,7 +2977,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           (item.group === "environment" &&
             (item.variant === "error" || item.variant === "warning")),
       )
-    : bannerItems;
+    : planModeBanner === null
+      ? bannerItems
+      : [...bannerItems, planModeBanner];
 
   const canInsertComposerText =
     !activePendingIsResponding &&
@@ -3628,6 +3709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           .map((approval) => approval.requestId)
           .filter((requestId) => !heldRequestIds.has(requestId)),
         prompt: promptRef.current,
+        interactionMode,
         images: composerImagesRef.current,
         files: composerFilesRef.current,
         terminalContexts: composerTerminalContextsRef.current,
@@ -3715,6 +3797,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       providerSendBlockReason,
       selectedPromptEffort,
       selectedProvider,
+      interactionMode,
       selectedProviderModels,
       compactThreadContextStable,
     ],

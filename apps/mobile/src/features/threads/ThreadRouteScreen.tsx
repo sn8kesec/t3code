@@ -1,4 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { buildPlanImplementationPrompt } from "@t3tools/shared/proposedPlanText";
+import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -96,7 +98,10 @@ import { useSelectedThreadRequests } from "../../state/use-selected-thread-reque
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
-import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  resolveActionableProposedPlan,
+  resolveLatestMergeBackRun,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -704,6 +709,78 @@ function ThreadRouteContent(
     });
   };
 
+  const implementingPlanRef = useRef(false);
+  const proposedPlan = resolveActionableProposedPlan(selectedThreadDetail);
+  const queueHasPendingRuns =
+    selectedThreadDetail?.runs.some((run) => run.status === "queued") ?? false;
+  const canImplementPlan =
+    proposedPlan !== undefined &&
+    canOperateThread &&
+    !composer.activeThreadBusy &&
+    !queueHasPendingRuns &&
+    composer.selectedThreadQueueCount === 0 &&
+    requests.activePendingApproval === null &&
+    requests.activePendingUserInput === null &&
+    composer.queuedRunEdit === null;
+  const handleImplementPlan = async () => {
+    if (!canImplementPlan || !selectedThread || implementingPlanRef.current) return;
+    const threadId = selectedThread.id;
+    const environmentId = selectedThread.environmentId;
+    const createdAt = new Date().toISOString();
+    implementingPlanRef.current = true;
+    const threadKey = scopedThreadKey(environmentId, threadId);
+    updateComposerDraftSettings(threadKey, { interactionMode: "plan" });
+    const runtimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
+    const runtimeSettings =
+      runtimeMode === selectedThread.runtimeMode
+        ? null
+        : await setThreadRuntimeMode({
+            environmentId,
+            input: { threadId, runtimeMode, createdAt },
+          });
+    const settings =
+      runtimeSettings?._tag === "Failure"
+        ? runtimeSettings
+        : await setThreadInteractionMode({
+            environmentId,
+            input: { threadId, interactionMode: "default", createdAt },
+          });
+    const result =
+      settings._tag === "Failure"
+        ? settings
+        : await continueThreadRun({
+            environmentId,
+            input: {
+              threadId,
+              ...(composer.modelSelection === null
+                ? {}
+                : { modelSelection: composer.modelSelection }),
+              message: {
+                messageId: MessageId.make(uuidv4()),
+                role: "user",
+                text: buildPlanImplementationPrompt(proposedPlan.markdown),
+                attachments: [],
+              },
+              sourceProposedPlan: { threadId, planId: proposedPlan.planId },
+              runtimeMode,
+              interactionMode: "default",
+              dispatchMode: "start",
+              createdAt,
+            },
+          });
+    implementingPlanRef.current = false;
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        Dialog.alert(
+          gt("Could not start plan implementation."),
+          errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
+        );
+      }
+      return;
+    }
+    updateComposerDraftSettings(threadKey, { interactionMode: undefined });
+  };
+
   const handleResumeQueue = async () => {
     if (!selectedThread) return;
     const result = await resumeThread({
@@ -1140,6 +1217,8 @@ function ThreadRouteContent(
         serverConfig={serverConfig}
         onStopThread={awaitingBootstrapTurn ? handleCancelWorktreeSetup : handleStopThread}
         onResumeQueue={composer.canResume ? handleResumeQueue : null}
+        onImplementPlan={canImplementPlan ? handleImplementPlan : undefined}
+        queueHasPendingRuns={queueHasPendingRuns}
         onSendMessage={composer.onSendMessage}
         offersSideChat={composer.sideChatUnavailableReason === null}
         onSendCommand={composer.onSendCommand}

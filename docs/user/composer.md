@@ -7,6 +7,12 @@ Use the composer to send prompts, attach files, reference threads or pull reques
 - **Message length**: Up to 120,000 characters.
 - **Large pastes**: Pasting 32 KiB+ of text (or any paste that would exceed the message limit) turns it into a text-file attachment so it doesn't bloat the prompt. Use `Cmd+Shift+V` (Apple) or `Ctrl+Shift+V` (Windows/Linux) to paste inline instead.
 
+## Plan mode
+
+With Codex, Claude, or Cursor selected, enter `/plan` before sending your request. Answer any clarifying questions and review the proposed plan. Send feedback to revise it, or choose **Implement plan** to leave Plan mode and start work. Enter `/plan` again to exit without starting work.
+
+Antigravity supports its own `/plan` command through the provider.
+
 ## Formatting
 
 The composer renders Markdown live as you type and reveals raw markers when your cursor enters styled text. The agent receives the exact Markdown you typed.

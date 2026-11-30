@@ -10,6 +10,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import { isPlanComposerCommand, offersNativePlanMode } from "@t3tools/shared/composerTrigger";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
@@ -41,6 +42,7 @@ import {
   composerAttachmentUploadsAtom,
 } from "../../state/composer-attachment-uploads";
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
@@ -52,6 +54,7 @@ import {
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
+  updateComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
@@ -157,6 +160,8 @@ export interface ThreadComposerProps {
   } | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly onImplementPlan?: (() => void) | undefined;
+  readonly queueHasPendingRuns?: boolean | undefined;
   readonly offersSideChat?: boolean;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
@@ -307,6 +312,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     text: draftMessage,
     attachments: draftAttachments,
     context: draftContext,
+    interactionMode: draftInteractionMode,
   } = useComposerDraft(composerDraftKey);
   const queuedEdit = props.queuedEdit ?? null;
   const hasContent =
@@ -358,6 +364,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) ?? null
     );
   })();
+  const interactionMode = draftInteractionMode ?? props.selectedThread.interactionMode;
+  const planModeAvailable =
+    offersNativePlanMode(selectedProviderStatus) &&
+    props.canOperateThread &&
+    !props.activeThreadBusy &&
+    !props.queueHasPendingRuns &&
+    props.queueCount === 0 &&
+    !props.redirectsApproval &&
+    queuedEdit === null;
+  const togglePlanMode = () => {
+    updateComposerDraftSettings(composerDraftKey, {
+      interactionMode: interactionMode === "plan" ? "default" : "plan",
+    });
+  };
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -405,7 +425,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     messages,
   );
   const sendLabel = sendPresentation.label;
-  const openUsageLimits = () => {
+  const openUsageLimits = useStableCallback(() => {
     const report = collectProviderUsageLimits(
       currentModelSelection.instanceId,
       props.serverConfig?.providers ?? [],
@@ -421,7 +441,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       );
     }
     return report !== null;
-  };
+  });
 
   const mentionableEnvironments = useMentionableEnvironments();
   // Mentions name any model for the agent, so they aren't limited to models this thread can switch to.
@@ -457,6 +477,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
+    planMode: planModeAvailable ? interactionMode : undefined,
+    onTogglePlanMode: planModeAvailable ? togglePlanMode : undefined,
   });
   const voiceInput = useVoiceInputController({
     ownerKey: composerDraftKey,
@@ -573,6 +595,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    if (planModeAvailable && isPlanComposerCommand(draftAtSend.text)) {
+      onChangeDraftMessage("");
+      togglePlanMode();
+      inFlightThreadIdsRef.current.delete(threadKey);
+      return;
+    }
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
@@ -828,6 +856,30 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
+          {offersNativePlanMode(selectedProviderStatus) && interactionMode === "plan" ? (
+            <View className="flex-row flex-wrap items-center justify-between gap-2 px-4 py-1">
+              <Text className="text-sm font-medium">
+                <T>Plan mode</T>
+              </Text>
+              {planModeAvailable ? (
+                <View className="flex-row flex-wrap items-center gap-1">
+                  {props.onImplementPlan ? (
+                    <Button
+                      label={gt("Implement plan")}
+                      size="compact"
+                      onPress={props.onImplementPlan}
+                    />
+                  ) : null}
+                  <Button
+                    label={gt("Exit Plan mode")}
+                    tone="text"
+                    size="compact"
+                    onPress={togglePlanMode}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           {isExpanded ? editingAttachments : null}
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">

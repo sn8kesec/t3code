@@ -13175,5 +13175,10 @@
   "79a21371b8db96da": "Arbetet väntar på en ledig processor eller på disken, så agenterna går långsamt.",
   "0012ba6345d4d23c": "Chatt: Hoppa till svarets början",
   "6dbdfbb2d41400ad": "Hoppa till början av det senaste svaret",
-  "38ad9cbb4d5a177d": "Svarets början"
+  "38ad9cbb4d5a177d": "Svarets början",
+  "177128d4193ea54a": "Det gick inte att börja genomföra planen.",
+  "1ef0ccbe5aa656ac": "Planeringsläge",
+  "f9c4627a36ab570f": "Avsluta planeringsläget",
+  "b0a7a1902e8c29fe": "Genomför planen",
+  "3bd1f95f0b24ee75": "Aktivera planeringsläget"
 }

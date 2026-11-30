@@ -162,6 +162,22 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
+export function resolveActionableProposedPlan(
+  projection: Pick<Projection, "thread" | "plans" | "visibleTurnItems"> | null | undefined,
+) {
+  if (!projection) return undefined;
+  const latest = projection.visibleTurnItems.findLast(
+    (row) => row.sourceThreadId === projection.thread.id && row.item.type === "proposed_plan",
+  )?.item;
+  if (latest?.type !== "proposed_plan" || latest.streaming) return undefined;
+  return projection.plans.some(
+    (plan) =>
+      plan.id === latest.planId && plan.kind === "proposed_plan" && plan.status === "active",
+  )
+    ? latest
+    : undefined;
+}
+
 export function getUserQueuedThreadRuns(
   projection: Pick<Projection, "runs" | "messages">,
 ): ReadonlyArray<Run> {
