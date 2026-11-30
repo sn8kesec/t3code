@@ -109,3 +109,11 @@ Traps that have broken multiple adapters:
   available) rather than generic failures.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
+
+## Sender notes
+
+A provider prompt must let the model tell a message the person typed from one an agent, a workflow, a scheduled task, or T3 Code itself sent. `withMessageSenderNote` in `packages/contracts` adds one bracketed line before every such message when the prompt is built (turn start, steer, and history handoff); the note is never stored.
+
+Providers parse a leading `/command` or `$skill` from a live prompt, and the server acts on some slash commands itself, so a live message that opens with one stays as sent and carries no note. A first word with a second slash is a path and gets the note. History handoff marks every message, since nothing runs there.
+
+An agent that answers a pending question through `t3_pending_request` is recorded as the sender when the answer is delivered as a message. When the provider is blocked waiting on the question, the answer returns through the provider's own request channel and carries no sender. The side-chat and merge-back summaries in `ContextHandoffService` also label every user-role message "User".

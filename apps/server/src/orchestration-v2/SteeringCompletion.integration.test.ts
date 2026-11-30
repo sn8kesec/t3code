@@ -55,6 +55,9 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 
+// Server-written messages carry this line so the model cannot read them as typed by the person.
+const AUTOMATIC_NOTE = "[T3 Code: T3 Code sent this message automatically, not the user.]";
+
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
@@ -448,7 +451,11 @@ it.effect.each(
       assert.equal(started.length, 2);
       assert.equal(started[1]?.message.messageId, messageId);
       if (mailbox) assert.include(started[1]?.message.text ?? "", String(taskId));
-      else assert.equal(started[1]?.message.text, "fix the popover");
+      else
+        assert.equal(
+          started[1]?.message.text,
+          question ? `${AUTOMATIC_NOTE}\n\nfix the popover` : "fix the popover",
+        );
       assert.deepEqual(started[1]?.message.attachments, [
         {
           type: "image",
@@ -793,7 +800,7 @@ it.effect.each([
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           steered,
-          steers ? [`${notification.summary}\nexit 0: built 12 files`] : [],
+          steers ? [`${AUTOMATIC_NOTE}\n\n${notification.summary}\nexit 0: built 12 files`] : [],
         );
         assert.lengthOf(started, 1);
         assert.equal(
@@ -3981,7 +3988,7 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
       assert.deepEqual(steered, []);
       assert.deepEqual(yield* read(threadId), {
         queue: ["queued"],
-        started: ["first", "do this instead"],
+        started: ["first", `${AUTOMATIC_NOTE}\n\ndo this instead`],
         stopRequested: true,
       });
     }).pipe(Effect.provide(layer));

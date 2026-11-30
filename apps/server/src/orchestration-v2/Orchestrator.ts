@@ -12137,8 +12137,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
-          createdBy: "user" as const,
-          creationSource: "server" as const,
+          ...(command.answeredByAgent === undefined
+            ? { createdBy: "user" as const, creationSource: "server" as const }
+            : {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                ...(command.answeredByAgent.senderThreadId === undefined
+                  ? {}
+                  : { senderThreadId: command.answeredByAgent.senderThreadId }),
+                ...(command.answeredByAgent.linkedSender === undefined
+                  ? {}
+                  : { linkedSender: command.answeredByAgent.linkedSender }),
+              }),
           dispatchMode,
         };
         yield* dispatchMessage(answer, events, effects);

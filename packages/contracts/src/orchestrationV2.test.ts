@@ -718,8 +718,15 @@ describe("withMessageSenderNote", () => {
   it.each([
     [thread, "Hi", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
     [thread, "", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]'],
-    [thread, " /git/review staged", " /git/review staged"],
+    // A leading command or skill mention stays as sent so the provider still runs it.
+    [thread, " /review staged", " /review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
+    // A path is not a command.
+    [
+      thread,
+      "/Users/me/notes.md says stop",
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n/Users/me/notes.md says stop',
+    ],
     [
       thread,
       "$25 left",
@@ -748,9 +755,44 @@ describe("withMessageSenderNote", () => {
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
     ],
+    [{ createdBy: "agent", creationSource: "server" }, "/compact", "/compact"],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
-    [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
+    // A dialog answer and an imported prompt are the person's own words.
+    [{ createdBy: "user", creationSource: "server" }, "The first", "The first"],
+    [
+      { createdBy: "agent", creationSource: "server" },
+      "Hi",
+      "[T3 Code: T3 Code sent this message automatically, not the user.]\n\nHi",
+    ],
+    [
+      { createdBy: "agent", creationSource: "provider" },
+      "Hi",
+      "[T3 Code: T3 Code sent this message automatically, not the user.]\n\nHi",
+    ],
+    [
+      { createdBy: "agent", creationSource: "server", delegatedCompletion: {} },
+      "Delegated task x [completed]:\nDone",
+      "[T3 Code: T3 Code delivered this from a delegated task. The agent in the child thread wrote the content; the user did not.]\n\nDelegated task x [completed]:\nDone",
+    ],
+    [
+      { createdBy: "system", creationSource: "server" },
+      "Run step 2",
+      "[T3 Code: a workflow step sent this message, not the user typing in this chat.]\n\nRun step 2",
+    ],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+
+  it("leads with the note in history, where no command runs", () => {
+    expect(withMessageSenderNote(thread, "$deploy ship it", "history")).toBe(
+      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n$deploy ship it',
+    );
+    expect(
+      withMessageSenderNote(
+        { createdBy: "agent", creationSource: "server" },
+        "/compact",
+        "history",
+      ),
+    ).toBe("[T3 Code: T3 Code sent this message automatically, not the user.]\n\n/compact");
   });
 });
