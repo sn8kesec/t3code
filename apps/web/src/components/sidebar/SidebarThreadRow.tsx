@@ -1102,49 +1102,54 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     isActive: props.isActive,
   });
 
-  const title = isRenaming ? (
-    <ThreadRenameInput
-      title={renamingTitle}
-      onTitleChange={onRenameTitleChange}
-      onCommit={() => onCommitRename(threadRef, renamingTitle)}
-      onCancel={onCancelRename}
-    />
-  ) : (
-    <span className="flex min-w-0 flex-1 items-center gap-1.5">
-      <span
-        ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-        className={cn(
-          "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-          shouldRecede ? "font-normal" : "font-medium",
-          isRegeneratingTitle
-            ? "relative truncate text-muted-foreground"
-            : variant !== "slim"
-              ? cn(
-                  "truncate",
-                  shouldRecede
-                    ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                    : status === "failed" && !isUnread && !isWoke
-                      ? "text-foreground/95"
-                      : "text-foreground",
-                )
-              : cn(
-                  "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                  shouldRecede
-                    ? "text-secondary-label"
-                    : props.isActive || isWoke || status === "input" || status === "request"
-                      ? "text-foreground"
-                      : isUnread
-                        ? "text-muted-foreground"
-                        : "text-secondary-label/70",
-                ),
-        )}
-        dir={textDirection(thread.title)}
-      >
-        {thread.title}
-        {isRegeneratingTitle ? (
-          <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-        ) : null}
-      </span>
+  // The direction is on the wrapper so a right-to-left title keeps its side and the icon follows it.
+  const title = (
+    <span
+      className="flex min-w-0 flex-1 items-center gap-1.5"
+      dir={isRenaming ? undefined : textDirection(thread.title)}
+    >
+      {isRenaming ? (
+        <ThreadRenameInput
+          title={renamingTitle}
+          onTitleChange={onRenameTitleChange}
+          onCommit={() => onCommitRename(threadRef, renamingTitle)}
+          onCancel={onCancelRename}
+        />
+      ) : (
+        <span
+          ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+          className={cn(
+            "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+            shouldRecede ? "font-normal" : "font-medium",
+            isRegeneratingTitle
+              ? "relative truncate text-muted-foreground"
+              : variant !== "slim"
+                ? cn(
+                    "truncate",
+                    shouldRecede
+                      ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
+                      : status === "failed" && !isUnread && !isWoke
+                        ? "text-foreground/95"
+                        : "text-foreground",
+                  )
+                : cn(
+                    "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                    shouldRecede
+                      ? "text-secondary-label"
+                      : props.isActive || isWoke || status === "input" || status === "request"
+                        ? "text-foreground"
+                        : isUnread
+                          ? "text-muted-foreground"
+                          : "text-secondary-label/70",
+                  ),
+          )}
+        >
+          {thread.title}
+          {isRegeneratingTitle ? (
+            <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+          ) : null}
+        </span>
+      )}
       <SidebarProviderIcon entry={providerEntry} showInstanceBadge={showInstanceBadge} />
     </span>
   );
