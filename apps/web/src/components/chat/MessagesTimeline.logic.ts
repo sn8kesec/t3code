@@ -372,6 +372,32 @@ export function resolveTimelineIsAtEnd(state: TimelineEndState | undefined): boo
   return contentLength - scroll - scrollLength <= TIMELINE_FOLLOW_REARM_THRESHOLD_PX;
 }
 
+/** The row where the latest reply starts: the last assistant message shown. */
+export function resolveLatestReplyRowIndex(
+  rows: ReadonlyArray<{ readonly kind: string; readonly message?: { readonly role: string } }>,
+): number | null {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (row?.kind === "message" && row.message?.role === "assistant") return index;
+  }
+  return null;
+}
+
+/** Whether a row's first line has scrolled above the viewport top. */
+export function isTimelineRowStartAbove(
+  state: {
+    readonly startBuffered: number | null | undefined;
+    readonly scroll: number;
+    readonly positionAtIndex: (index: number) => number | undefined;
+  },
+  rowIndex: number,
+): boolean {
+  const top = state.positionAtIndex(rowIndex);
+  // 1px absorbs device-pixel scroll rounding after a jump lands on the row.
+  if (top !== undefined && Number.isFinite(top)) return top < state.scroll - 1;
+  return state.startBuffered != null && rowIndex < state.startBuffered;
+}
+
 export function resolveTimelineMinimapHeightStyle(itemCount: number): string {
   const naturalHeight = Math.max(1, (itemCount - 1) * TIMELINE_MINIMAP_ITEM_SPACING);
   return `min(${naturalHeight}px, ${TIMELINE_MINIMAP_MAX_HEIGHT_CSS})`;

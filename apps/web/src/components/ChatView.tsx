@@ -10,7 +10,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { TimelineJumpButtons, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -42,6 +42,7 @@ import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useCh
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
+import { registerReplyStartJump } from "./chat/replyStartJump";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
@@ -2291,6 +2292,9 @@ export default function ChatView(props: ChatViewProps) {
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
     scrollToEnd,
+    showJumpToReplyStart,
+    jumpToReplyStart,
+    onReplyStartAboveChangeStable,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
@@ -2312,6 +2316,12 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   });
+  const jumpToReplyStartStable = useStableCallback(jumpToReplyStart);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this chat view's scroll with the command palette's jump action
+  useEffect(
+    () => (embedded ? undefined : registerReplyStartJump(jumpToReplyStartStable)),
+    [embedded, jumpToReplyStartStable],
+  );
 
   useFocusComposerOnThreadOpen(
     activeThreadRef,
@@ -2470,8 +2480,9 @@ export default function ChatView(props: ChatViewProps) {
     const mainSurface = composerOverlayElement?.querySelector<HTMLElement>(
       '[data-chat-composer-main-surface="true"]',
     );
-    const button =
-      composerOverlayElement?.parentElement?.querySelector<HTMLElement>("[data-scroll-to-end]");
+    const button = composerOverlayElement?.parentElement?.querySelector<HTMLElement>(
+      "[data-timeline-jump-buttons]",
+    );
     const clearance =
       composerOverlayElement && mainSurface && button
         ? resolveScrollToEndClearance({
@@ -2525,8 +2536,9 @@ export default function ChatView(props: ChatViewProps) {
     composerOverlayElement,
     isDraftHeroState,
     publishComposerOverlayHeightStable,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The timeline jump buttons change the overlay's height without resizing the observed node first.
     showScrollToBottom,
+    showJumpToReplyStart,
   ]);
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(activeThreadRef);
   const activeThreadReferenceCopyTarget =
@@ -2989,6 +3001,9 @@ export default function ChatView(props: ChatViewProps) {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
         openThreadFind(activeThreadKey);
+      },
+      "chat.jumpToReplyStart": ({ event }) => {
+        if (!event.repeat) return jumpToReplyStart();
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;
@@ -3786,6 +3801,7 @@ export default function ChatView(props: ChatViewProps) {
                   contentInsetEndAdjustment={composerTimelineInset}
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
+                  onReplyStartAboveChange={onReplyStartAboveChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
@@ -3797,11 +3813,15 @@ export default function ChatView(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {showScrollToBottom && !isThreadFindActive && (
-                <ScrollToEndButton
+              {(showScrollToBottom || showJumpToReplyStart) && !isThreadFindActive && (
+                <TimelineJumpButtons
                   bottom={scrollToEndClearance + 4}
-                  summary={scrollToEndSummary}
-                  onScrollToEnd={() => scrollToEnd(true)}
+                  scrollToEnd={
+                    showScrollToBottom
+                      ? { summary: scrollToEndSummary, run: () => scrollToEnd(true) }
+                      : null
+                  }
+                  onJumpToReplyStart={showJumpToReplyStart ? jumpToReplyStart : null}
                 />
               )}
             </div>

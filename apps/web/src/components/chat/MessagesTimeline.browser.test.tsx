@@ -1069,6 +1069,27 @@ describe("MessagesTimeline messages", () => {
     });
   });
 
+  it("reports when the latest reply's first line is above the view", async () => {
+    setup();
+    const props = baseProps();
+    const reports: boolean[] = [];
+    const longReply = Array.from({ length: 120 }, (_, index) => `Paragraph ${index}.`).join("\n\n");
+    await using screen = await renderTimeline(
+      [message("Question", {}, "user-1"), message(longReply, { role: "assistant" }, "assistant-1")],
+      { ...props, onReplyStartAboveChange: (above) => reports.push(above) },
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    // The thread opens at its end, below the reply's first line.
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(reports.at(-1)).toBe(true);
+    });
+
+    viewport.scrollTop = 0;
+    await vi.waitFor(() => expect(reports.at(-1)).toBe(false));
+    expect(screen.text()).toContain("Paragraph 0.");
+  });
+
   it("keeps minimap marks apart in a thread with many user messages", async () => {
     setup();
     const entries = Array.from({ length: 400 }, (_, index) =>
