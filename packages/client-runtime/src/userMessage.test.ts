@@ -217,6 +217,17 @@ describe("resolveUserMessagePresentation", () => {
     }
   });
 
+  it("attributes a workflow step to T3 Code, not the person", () => {
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "system",
+        creationSource: "server",
+        text: "Run step 2",
+      }),
+    ).toMatchObject({ attribution: "t3code" });
+  });
+
   it("recovers the triggering automation from older scheduler message ids", () => {
     for (const trigger of ["scheduled", "manual"]) {
       expect(

@@ -287,6 +287,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
+        const { caller } = yield* readCaller();
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
@@ -294,6 +295,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             commandId: yield* newCommandId(),
             requestId,
             answers,
+            answeredByAgent: caller === undefined ? {} : { senderThreadId: caller.id },
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };

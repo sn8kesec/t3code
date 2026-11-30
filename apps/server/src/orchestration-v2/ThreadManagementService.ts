@@ -102,7 +102,20 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
+    case "message.dispatch": {
+      // Only the server names another sender, so a client cannot borrow an agent's or task's label.
+      const {
+        senderThreadId: _senderThreadId,
+        linkedSender: _linkedSender,
+        scheduledTaskId: _scheduledTaskId,
+        ...rest
+      } = command;
+      return { ...rest, ...provenance };
+    }
+    case "runtime-request.respond": {
+      const { answeredByAgent: _answeredByAgent, ...rest } = command;
+      return rest;
+    }
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":

@@ -101,12 +101,16 @@ export const layer = McpToolAccess.toLayer(
             );
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
+            const linkedSender = (yield* McpInvocationContext.McpInvocationContext).client
+              ?.senderThread;
             const result = yield* ThreadMessageIntake.sendToThread({
               projectId: projection.thread.projectId,
               threadId: projection.thread.id,
               commandId,
               messageId,
               ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+              // A linked environment's agent has no thread here; the link names it.
+              ...(caller === undefined && linkedSender !== undefined ? { linkedSender } : {}),
               text: input.message ?? "",
               attachments,
               mode: "auto",

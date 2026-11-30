@@ -652,11 +652,23 @@ export function isCompactionCommandMessage(message: CompactionMessageFields): bo
 }
 
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
+const LEADING_SLASH = /^\s*\//u;
+
+const TOOLS_NOTE =
+  "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]";
+const DELEGATED_NOTE =
+  "[T3 Code: T3 Code delivered this from a delegated task. The agent in the child thread wrote the content; the user did not.]";
+const WORKFLOW_NOTE =
+  "[T3 Code: a workflow step sent this message, not the user typing in this chat.]";
+const DIALOG_NOTE =
+  "[T3 Code: the user gave this answer in a T3 Code question or approval dialog; they did not type it as a chat message.]";
+const AUTOMATIC_NOTE = "[T3 Code: T3 Code sent this message automatically, not the user.]";
 
 /**
- * Who sent a message, in a line the model reads before its text, or the text unchanged when a
- * person typed it. Providers parse slash commands and skill mentions such as `$deploy` from the
- * start of a prompt, so those stay as sent.
+ * Who sent a message, in a line the model reads with its text; a person's typed text is unchanged.
+ * Providers parse a live prompt's leading `/command` or `$skill`, so a scheduled task's or T3 Code's
+ * own command stays as sent, another agent's slash text arrives as marked prose (a trailing note
+ * would be its argument), and its skill mention keeps its place. History is a transcript.
  */
 export function withMessageSenderNote(
   message: {
@@ -665,10 +677,17 @@ export function withMessageSenderNote(
     readonly scheduledTaskId?: ScheduledTaskId | undefined;
     readonly senderThreadId?: ThreadId | undefined;
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+    readonly delegatedCompletion?: unknown;
   },
   text: string,
+  mode: "live" | "history" = "live",
 ): string {
   const agent = message.createdBy === "agent";
+  const fromAgentTools =
+    agent &&
+    (message.linkedSender !== undefined ||
+      message.senderThreadId !== undefined ||
+      message.creationSource === "mcp");
   const note =
     agent && message.linkedSender !== undefined
       ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
@@ -676,11 +695,23 @@ export function withMessageSenderNote(
         ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
         : message.scheduledTaskId !== undefined
           ? `[T3 Code: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
-          : agent && message.creationSource === "mcp"
-            ? "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
-            : undefined;
-  if (note === undefined || LEADING_COMMAND.test(text)) return text;
-  return text === "" ? note : `${note}\n\n${text}`;
+          : fromAgentTools
+            ? TOOLS_NOTE
+            : message.delegatedCompletion !== undefined
+              ? DELEGATED_NOTE
+              : message.createdBy === "system"
+                ? WORKFLOW_NOTE
+                : message.createdBy === "user"
+                  ? message.creationSource === "server"
+                    ? DIALOG_NOTE
+                    : undefined
+                  : AUTOMATIC_NOTE;
+  if (note === undefined) return text;
+  if (text === "") return note;
+  const prefixed = `${note}\n\n${text}`;
+  if (mode === "history" || !LEADING_COMMAND.test(text)) return prefixed;
+  if (!fromAgentTools) return text;
+  return LEADING_SLASH.test(text) ? prefixed : `${text}\n\n${note}`;
 }
 
 export type OrchestrationV2GoalCommand =
@@ -3774,6 +3805,8 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /** Set by the server when an agent answered through a tool, so the answer is not recorded as the user's. */
+    answeredByAgent: Schema.optional(Schema.Struct({ senderThreadId: Schema.optional(ThreadId) })),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
