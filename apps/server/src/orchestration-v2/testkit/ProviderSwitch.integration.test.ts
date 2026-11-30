@@ -85,6 +85,7 @@ interface CapturedTurn {
   readonly driver: ProviderDriverKind;
   readonly threadId: ThreadId;
   readonly providerThreadId: ProviderThreadId;
+  readonly messageId: MessageId;
   readonly text: string;
   readonly modelSelection: ModelSelection;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -345,6 +346,7 @@ function makeTestAdapter(input: {
                   driver: input.driver,
                   threadId: turnInput.threadId,
                   providerThreadId: turnInput.providerThread.id,
+                  messageId: turnInput.message.messageId,
                   text: turnInput.message.text,
                   modelSelection: turnInput.modelSelection,
                   attachments: turnInput.message.attachments,
@@ -5686,7 +5688,7 @@ describe("orchestration v2 provider switching", () => {
           turnFor("user-first")!.nativeThreadId,
         );
         // The task belongs to the user's session; the scheduled side session never saw it.
-        const wake = turns.find((turn) => turn.text.startsWith(`Delegated task ${taskId}`));
+        const wake = turns.find((turn) => turn.messageId === wakeMessageId);
         assert.equal(wake?.nativeThreadId, turnFor("user-first")!.nativeThreadId);
       }).pipe(
         Effect.provide(
@@ -5804,7 +5806,7 @@ describe("orchestration v2 provider switching", () => {
               delegatedCompletion: { parentRunId: parentRun.id, generation: 1, taskIds: [taskId] },
             });
             yield* settle;
-            return taskId;
+            return wakeMessageId;
           });
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -5848,9 +5850,9 @@ describe("orchestration v2 provider switching", () => {
           freshContext: true,
         });
         yield* settle;
-        const firstTask = yield* completeTaskOfLatestRun("first");
+        const firstWake = yield* completeTaskOfLatestRun("first");
         // The first wake's run dispatched a follow-up task from the scheduled session.
-        const followUpTask = yield* completeTaskOfLatestRun("follow-up");
+        const followUpWake = yield* completeTaskOfLatestRun("follow-up");
         const turns = yield* Ref.get(capturedTurns);
         const scheduledThread = turns.find((turn) =>
           turn.text.endsWith("scheduled"),
@@ -5859,10 +5861,10 @@ describe("orchestration v2 provider switching", () => {
           scheduledThread,
           turns.find((turn) => turn.text.endsWith("user-first"))!.nativeThreadId,
         );
-        const wakeFor = (taskId: string) =>
-          turns.find((turn) => turn.text.startsWith(`Delegated task ${taskId}`));
-        assert.equal(wakeFor(firstTask)?.nativeThreadId, scheduledThread);
-        assert.equal(wakeFor(followUpTask)?.nativeThreadId, scheduledThread);
+        const wakeFor = (messageId: MessageId) =>
+          turns.find((turn) => turn.messageId === messageId);
+        assert.equal(wakeFor(firstWake)?.nativeThreadId, scheduledThread);
+        assert.equal(wakeFor(followUpWake)?.nativeThreadId, scheduledThread);
       }).pipe(
         Effect.provide(
           ProviderReplayHarness.layerWithRegistry(
