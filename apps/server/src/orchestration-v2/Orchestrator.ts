@@ -126,6 +126,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { supportsReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -1814,11 +1815,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessionIdFor = (input: {
     readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
     readonly providerInstanceId: ProviderInstanceId;
-    readonly threadId: ThreadId;
+    readonly thread: Pick<OrchestrationV2AppThread, "id" | "reviewSnapshotPath">;
   }) =>
     input.adapter.getCapabilities().pipe(
       Effect.flatMap((capabilities) =>
-        capabilities.sessions.supportsMultipleProviderThreadsPerSession
+        capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+        input.thread.reviewSnapshotPath === undefined
           ? Effect.succeed(
               idAllocator.derive.providerSession({
                 providerInstanceId: input.providerInstanceId,
@@ -1826,7 +1828,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             )
           : idAllocator.allocate.providerSession({
               providerInstanceId: input.providerInstanceId,
-              threadId: input.threadId,
+              threadId: input.thread.id,
             }),
       ),
     );
@@ -3132,7 +3134,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerSessionIdFor({
               adapter,
               providerInstanceId: queuedRun.providerInstanceId,
-              threadId,
+              thread: projection.thread,
             }),
           ),
           Effect.mapError(
@@ -6976,7 +6978,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSessionIdFor({
             adapter: targetAdapter,
             providerInstanceId: input.modelSelection.instanceId,
-            threadId: input.command.threadId,
+            thread: input.projection.thread,
           }),
         ));
       const targetProviderThreadBase: OrchestrationV2ProviderThread =
@@ -8753,7 +8755,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerSessionIdFor({
             adapter,
             providerInstanceId: modelSelection.instanceId,
-            threadId: command.threadId,
+            thread: projection.thread,
           }),
         ));
       const providerThreadId =
@@ -9201,7 +9203,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerSessionIdFor({
           adapter,
           providerInstanceId: modelSelection.instanceId,
-          threadId: command.threadId,
+          thread: projection.thread,
         }),
       ));
     const existingProviderSession = projection.providerSessions.find(
@@ -10248,13 +10250,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       if (
-        command.reviewSnapshotPath !== undefined &&
-        (targetAdapter.driver !== "claudeAgent" || command.workspaceStrategy !== undefined)
+        command.subscriptionReview === true &&
+        (command.reviewSnapshotPath === undefined || command.executionTimeoutMs === undefined)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Read-only review snapshots require a local Claude task without a worktree.",
+          cause: "Subscription reviews require a read-only snapshot and an execution deadline.",
+        });
+      }
+      if (
+        command.reviewSnapshotPath !== undefined &&
+        (!supportsReviewSnapshot(targetAdapter.driver) || command.workspaceStrategy !== undefined)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Read-only review snapshots require a supported local provider without a worktree.",
         });
       }
 
@@ -10295,6 +10308,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.reviewSnapshotPath === undefined
           ? {}
           : { reviewSnapshotPath: command.reviewSnapshotPath }),
+        ...(command.subscriptionReview === undefined
+          ? {}
+          : { subscriptionReview: command.subscriptionReview }),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {

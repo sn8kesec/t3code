@@ -33,6 +33,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  prepareAntigravityReviewProfile,
   resolveAntigravityInstanceDirectories,
 } from "./antigravityAuthSupport.ts";
 
@@ -537,6 +538,90 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 
   // A Windows Node path cannot preflight the browser helper as a POSIX host.
   const caTest = it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32");
+
+  caTest("prepares a private read-only agent without inheriting user configuration", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(directory, "home");
+      yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+      yield* fs.writeFileString(path.join(userHome, ".gemini", "AGENTS.md"), "User instructions");
+      yield* fs.writeFileString(path.join(userHome, ".gemini", "config", "hooks.json"), "{}");
+      const profile = yield* prepareAntigravityReviewProfile({
+        profileDirectory: path.join(directory, "profile"),
+        userHome,
+        runtimeExecutablePath: process.execPath,
+      });
+      expect(yield* fs.exists(path.join(profile.geminiHome, "AGENTS.md"))).toBe(false);
+      expect(yield* fs.exists(path.join(profile.geminiHome, "config", "hooks.json"))).toBe(false);
+      expect(yield* fs.exists(profile.tokenPath)).toBe(false);
+      expect(
+        decodeJson(yield* fs.readFileString(path.join(profile.acpDirectory, "settings.json"))),
+      ).toEqual({
+        auth: { type: "oauth-personal" },
+        toolPermission: "strict",
+        allowNonWorkspaceAccess: false,
+        useG1Credits: false,
+        permissions: {
+          deny: [
+            "command(*)",
+            "write_file(*)",
+            "mcp(*)",
+            "read_url(*)",
+            "execute_url(*)",
+            "download_url(*)",
+          ],
+        },
+      });
+      const agentFile = path.join(
+        profile.geminiHome,
+        "config",
+        "agents",
+        "t3-read-only-review",
+        "agent.md",
+      );
+      expect(yield* fs.readFileString(agentFile)).toContain("commandExecutionPolicy: off");
+      const spawn = buildAntigravityAcpSpawnInput({
+        installation: { executablePath: "/usr/bin/agy" },
+        profile,
+        cwd: directory,
+      });
+      expect(spawn.args.slice(-5)).toEqual([
+        "--agent",
+        "t3-read-only-review",
+        "--include-default-customizations=false",
+        "--disable-telemetry",
+        "--sandbox",
+      ]);
+    }),
+  );
+
+  caTest("discards stale review tokens and clears the token path on scope close", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const profileDirectory = path.join(directory, "review");
+      const acpDirectory = path.join(profileDirectory, "antigravity-acp");
+      const tokenPath = path.join(acpDirectory, "acp_token.json");
+      yield* fs.makeDirectory(acpDirectory, { recursive: true });
+      yield* fs.writeFileString(tokenPath, "stale review credentials");
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const profile = yield* prepareAntigravityReviewProfile({
+            profileDirectory,
+            userHome: path.join(directory, "home"),
+            runtimeExecutablePath: process.execPath,
+          });
+          expect(profile.tokenPath).toBe(tokenPath);
+          expect(yield* fs.exists(tokenPath)).toBe(false);
+          yield* fs.writeFileString(tokenPath, "new credentials from the native process");
+        }),
+      );
+      expect(yield* fs.exists(tokenPath)).toBe(false);
+    }),
+  );
 
   caTest(
     "launches Linux agents with the first available CA bundle, preferring absolute Nix paths",

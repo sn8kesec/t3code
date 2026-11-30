@@ -71,6 +71,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
+    readonly injectCredentialOverrides?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
     readonly environment?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
   } = {},
@@ -96,6 +97,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      readonly requiresAuthentication?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -114,6 +116,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
+        ...(options.requiresAuthentication ? ["export T3_ACP_REQUIRE_AUTH=1"] : []),
         ...(options.newSessionErrorData === undefined
           ? []
           : [
@@ -237,10 +240,14 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "PATH", value: instancePath },
       { name: "T3_ACP_ANTIGRAVITY", value: "1" },
       { name: "T3_ACP_REQUEST_LOG_PATH", value: requestLog },
-      { name: "GEMINI_API_KEY", value: "must-not-be-used" },
-      { name: "google_api_key", value: "must-not-be-used" },
-      { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
-      { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
+      ...(options.injectCredentialOverrides === false
+        ? []
+        : [
+            { name: "GEMINI_API_KEY", value: "must-not-be-used" },
+            { name: "google_api_key", value: "must-not-be-used" },
+            { name: "GOOGLE_APPLICATION_CREDENTIALS", value: "/must-not-be-used.json" },
+            { name: "GOOGLE_GENAI_USE_VERTEXAI", value: "true" },
+          ]),
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
       { name: "BROWSER", value: "must-not-run" },
       ...(options.environment ?? []),
@@ -637,6 +644,63 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(h.releases).toEqual([h.first.version]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "checks the current personal login during subscription review startup",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ injectCredentialOverrides: false });
+        const openReview = Effect.fnUntraced(function* (name: string) {
+          const workspace = yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-review-" });
+          const threadId = ThreadId.make(`review-${name}`);
+          const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: workspace,
+            reviewSnapshotPath: workspace,
+            subscriptionReview: true,
+          });
+          const session = yield* h.instance.orchestrationAdapter.openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`provider-session-review-${name}`),
+            modelSelection,
+            runtimePolicy,
+          });
+          yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+        });
+
+        const initial = yield* h.instance.snapshot.getSnapshot;
+        h.controls.selected = yield* h.makeExecutable("runtime review", { agentVersion: "1.5.20" });
+        yield* openReview("signed-in").pipe(Effect.scoped);
+        const afterReview = yield* h.instance.snapshot.getSnapshot;
+        expect(afterReview.auth).toEqual(initial.auth);
+        expect(afterReview.models).toEqual(initial.models);
+        expect(afterReview.slashCommands).toEqual(initial.slashCommands);
+        expect((yield* h.readRequests).map((request) => request.method)).not.toContain(
+          "authenticate",
+        );
+
+        yield* h.refresh();
+        const signedIn = yield* h.instance.snapshot.getSnapshot;
+        h.controls.selected = yield* h.makeExecutable("runtime review signed-out", {
+          agentVersion: "1.5.20",
+          requiresAuthentication: true,
+        });
+        const previousRequests = (yield* h.readRequests).length;
+        yield* openReview("signed-out").pipe(Effect.scoped, Effect.flip);
+        const afterFailure = yield* h.instance.snapshot.getSnapshot;
+        expect(afterFailure.auth).toEqual(signedIn.auth);
+        expect(afterFailure.models).toEqual(signedIn.models);
+        const failedMethods = (yield* h.readRequests)
+          .slice(previousRequests)
+          .map((request) => request.method);
+        expect(failedMethods).toContain("session/new");
+        expect(failedMethods).not.toContain("authenticate");
+        expect(failedMethods).not.toContain("session/prompt");
+        yield* h.assertClosed;
+      }),
   );
 
   it.effect.skipIf(windowsHost)(

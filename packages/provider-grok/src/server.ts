@@ -5,3 +5,4 @@ export {
   GrokUsageResponse,
   grokUsageResponseToLimits,
 } from "./server/usageLimits.ts";
+export { grokSupportsRestrictedReview } from "./server/reviewProfile.ts";

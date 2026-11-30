@@ -370,6 +370,7 @@ export function makeGrokAcpAdapterFlavor(
   return {
     driver: GROK_PROVIDER,
     runtimeHarness: "Grok",
+    reviewSnapshotMcp: true,
     capabilities: GrokProviderCapabilitiesV2,
     interruptPromptOnCancel: false,
     // User Stop restarts the process group; steering cancels softly to preserve background work.
@@ -385,6 +386,7 @@ export function makeGrokAcpAdapterFlavor(
     // Grok expands only a leading `/name`, while the `$` picker inserts `$name` from the
     // `grok inspect` catalog. Ask that catalog again so other `$` text is left alone.
     rewriteUserText: (text, turnInput) => {
+      if (turnInput.runtimePolicy.reviewSnapshotPath !== undefined) return Effect.succeed(text);
       const mention = leadingGrokSkillMention(text);
       if (mention === undefined) return Effect.succeed(text);
       return discoverGrokSkills(
@@ -425,6 +427,10 @@ export function makeGrokAcpAdapterFlavor(
           grokSettings: options.settings,
           environment: options.environment,
           runtimeMode: grokLaunchRuntimeMode(runtimePolicy),
+          ...(runtimePolicy.reviewSnapshotPath === undefined
+            ? {}
+            : { reviewSnapshotPath: runtimePolicy.reviewSnapshotPath }),
+          ...(runtimePolicy.subscriptionReview ? { subscriptionReview: true as const } : {}),
         })),
     // Auto prompts represent classifier refusals and must reach the user.
     permissionDisposition: (policy, request) =>

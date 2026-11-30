@@ -87,7 +87,15 @@ const AntigravityProviderCapabilitiesV2 = {
 export type AntigravityAdapterV2RuntimeInput = Omit<
   AntigravityAcpRuntimeInput,
   "spawn" | "childProcessSpawner"
-> & { readonly processEnvironment?: NodeJS.ProcessEnv };
+> & {
+  readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly reviewThreadId?: string;
+  readonly subscriptionReview?: true;
+};
+
+export type AntigravityAdapterV2Runtime = AcpSessionRuntime.AcpSessionRuntime["Service"] & {
+  readonly reviewProfileDirectory?: string;
+};
 
 export interface AntigravityAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -95,7 +103,7 @@ export interface AntigravityAdapterV2Options {
   readonly makeRuntime: (
     input: AntigravityAdapterV2RuntimeInput,
   ) => Effect.Effect<
-    AcpSessionRuntime.AcpSessionRuntime["Service"],
+    AntigravityAdapterV2Runtime,
     EffectAcpErrors.AcpError | ProviderSetupError,
     Scope.Scope
   >;
@@ -155,6 +163,9 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
+  const reviewProfiles = new Map<string, { readonly directory: string }>();
+  const profileForSession = (sessionId: string, fallback: string) =>
+    reviewProfiles.get(sessionId)?.directory ?? fallback;
   const antigravityClientFileRoots = (cwd: string | null) =>
     cwd === null ? [options.host.paths.attachmentsDir] : [cwd, options.host.paths.attachmentsDir];
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
@@ -165,6 +176,9 @@ export function makeAntigravityAcpAdapterFlavor(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
             ...input,
+            ...(input.runtimePolicy.subscriptionReview
+              ? { subscriptionReview: true as const }
+              : {}),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
           }),
@@ -210,13 +224,30 @@ export function makeAntigravityAcpAdapterFlavor(
         },
         start: () =>
           runtime.start().pipe(
-            Effect.tap(
-              (started) =>
-                options.onSessionStarted?.(started, input.cwd, {
-                  resumed:
-                    input.resumeSessionId !== undefined &&
-                    started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
+            Effect.tap(({ sessionId }) => {
+              const directory = runtime.reviewProfileDirectory;
+              if (directory === undefined) return Effect.void;
+              const profile = { directory };
+              return Effect.sync(() => reviewProfiles.set(sessionId, profile)).pipe(
+                Effect.andThen(
+                  Scope.addFinalizer(
+                    scope,
+                    Effect.sync(() => {
+                      if (reviewProfiles.get(sessionId) === profile)
+                        reviewProfiles.delete(sessionId);
+                    }),
+                  ),
+                ),
+              );
+            }),
+            Effect.tap((started) =>
+              input.reviewThreadId === undefined
+                ? (options.onSessionStarted?.(started, input.cwd, {
+                    resumed:
+                      input.resumeSessionId !== undefined &&
+                      started.sessionId === input.resumeSessionId,
+                  }) ?? Effect.void)
+                : Effect.void,
             ),
           ),
       } satisfies typeof runtime;
@@ -322,10 +353,13 @@ export function makeAntigravityAcpAdapterFlavor(
       ? {}
       : {
           watchPromptOutcome: (sessionId: string) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId),
+            watchAntigravityPromptOutcome(
+              profileForSession(sessionId, profileDirectory),
+              sessionId,
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
             readAntigravityChildrenAtWork({
-              profileDirectory,
+              profileDirectory: profileForSession(sessionId, profileDirectory),
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
             }),
@@ -338,7 +372,7 @@ export function makeAntigravityAcpAdapterFlavor(
             finalize,
           }) =>
             readAntigravitySubagentTranscript({
-              profileDirectory,
+              profileDirectory: profileForSession(sessionId, profileDirectory),
               rootSessionId: sessionId,
               nativeTaskId,
               childSessionId,
@@ -348,11 +382,14 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
-              profileDirectory,
+              profileDirectory: profileForSession(sessionId, profileDirectory),
               sessionId,
             }),
           executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+            readAntigravityExecutedModel({
+              profileDirectory: profileForSession(sessionId, profileDirectory),
+              sessionId,
+            }),
         }),
   };
 }

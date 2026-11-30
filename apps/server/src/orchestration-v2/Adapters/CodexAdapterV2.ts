@@ -27,6 +27,7 @@ import {
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
+  withCodexAppServerClient,
 } from "../../provider/CodexProvider.ts";
 import {
   codexRateLimitsToUpdate,
@@ -140,7 +141,15 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
+import {
+  codexExecLaunchArgs,
+  codexMcpListLaunchArgs,
+  resolveCodexLaunchArgs,
+} from "../../provider/codexLaunchArgs.ts";
+import {
+  hasSubscriptionReviewEnvironmentOverride,
+  isCodexSubscriptionType,
+} from "../../provider/SubscriptionReviewEligibility.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -906,6 +915,62 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+const CODEX_REVIEW_PERMISSIONS = "t3_review";
+const CODEX_REVIEW_DISABLED_FEATURES = [
+  "multi_agent_v2",
+  "apps",
+  "browser_use",
+  "browser_use_full_cdp_access",
+  "browser_use_external",
+  "computer_use",
+  "goals",
+  "hooks",
+  "plugins",
+  "remote_plugin",
+  "memories",
+  "skill_mcp_dependency_install",
+] as const;
+
+function codexReviewConfig(snapshotPath: string): ReadonlyArray<string> {
+  const filesystem = `{":minimal"="read",${JSON.stringify(snapshotPath)}="read"}`;
+  return [
+    `default_permissions=${JSON.stringify(CODEX_REVIEW_PERMISSIONS)}`,
+    `permissions.${CODEX_REVIEW_PERMISSIONS}.filesystem=${filesystem}`,
+    `permissions.${CODEX_REVIEW_PERMISSIONS}.network.enabled=false`,
+    'approval_policy="never"',
+    'shell_environment_policy.inherit="none"',
+    'web_search="disabled"',
+    "project_doc_max_bytes=0",
+    "project_root_markers=[]",
+    "agents.enabled=false",
+    ...CODEX_REVIEW_DISABLED_FEATURES.map((name) => `features.${name}=false`),
+    "features.skip_host_skill_discovery=true",
+  ].flatMap((setting) => ["-c", setting]);
+}
+
+const prepareCodexReviewHome = Effect.fn("CodexAdapterV2.prepareCodexReviewHome")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly path: Path.Path;
+    readonly reviewHome: string;
+    readonly authHome: string;
+  }) {
+    const { fileSystem, path, reviewHome, authHome } = input;
+    yield* fileSystem.makeDirectory(reviewHome, { recursive: true, mode: 0o700 });
+    // Codex 0.172 follows the auth link when it refreshes tokens. Share the lock so refresh
+    // operations in the review process and the normal process use the same credential generation.
+    for (const name of ["auth.json", "auth.lock"]) {
+      const source = path.join(authHome, name);
+      const destination = path.join(reviewHome, name);
+      const created = yield* Effect.result(fileSystem.symlink(source, destination));
+      if (created._tag === "Failure") {
+        const existing = yield* fileSystem.readLink(destination).pipe(Effect.option);
+        if (!Option.contains(existing, source)) return yield* created.failure;
+      }
+    }
+  },
+);
+
 const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2TurnStartParams__CyberAccessProgram);
 
 function codexCyberAccess(
@@ -936,12 +1001,16 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
   }) {
     const runtimeModeDefaults = codexRuntimeModeTurnDefaults(input.runtimePolicy.runtimeMode);
-    const approvalPolicy =
-      input.runtimePolicy.approvalPolicy === undefined
+    const review = input.runtimePolicy.reviewSnapshotPath !== undefined;
+    const approvalPolicy = review
+      ? "never"
+      : input.runtimePolicy.approvalPolicy === undefined
         ? runtimeModeDefaults.approvalPolicy
         : yield* decodeTurnApprovalPolicy(input.runtimePolicy.approvalPolicy);
-    const baseSandboxPolicy =
-      input.runtimePolicy.sandboxPolicy === undefined
+    // A legacy turn sandbox overrides the thread's named permissions and allows global reads.
+    const baseSandboxPolicy = review
+      ? undefined
+      : input.runtimePolicy.sandboxPolicy === undefined
         ? runtimeModeDefaults.sandboxPolicy
         : yield* decodeTurnSandboxPolicy(input.runtimePolicy.sandboxPolicy);
     const extraRoots = input.runtimePolicy.workspace?.extraRoots ?? [];
@@ -974,13 +1043,13 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
           ].find(isCodexCyberAccessProgram);
     // MCP-written app context must be quoted user input, not developer instructions.
     const appContext = Object.fromEntries(
-      (input.appContext ?? []).map((entry) => [
+      (review ? [] : (input.appContext ?? [])).map((entry) => [
         entry.key,
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
     const t3Context =
-      input.hasT3Mcp === true
+      !review && input.hasT3Mcp === true
         ? buildCodexAdditionalContext(
             {
               model: input.modelSelection.model,
@@ -1669,6 +1738,7 @@ export interface CodexAppServerClientFactoryShape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly settings: CodexSettings;
     readonly environment: NodeJS.ProcessEnv;
+    readonly reviewAuthHome?: string | undefined;
   }) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"],
     ProviderAdapter.ProviderAdapterOpenSessionError,
@@ -1841,6 +1911,134 @@ function readCodexProtocolPath(value: unknown, ...path: ReadonlyArray<string>): 
   return current;
 }
 
+const codexReviewConfigurationError = () =>
+  new ProviderAdapter.ProviderAdapterProtocolError({
+    driver: CODEX_PROVIDER,
+    detail:
+      "Codex did not confirm the read-only review configuration. A supported Codex app-server is required",
+  });
+
+const codexReviewSourceConfigError = (instanceId: ProviderInstanceId, detail: string) =>
+  new ProviderSetupError({ instanceId, operation: "runtime", detail });
+
+export const verifyCodexReviewSourceConfig = Effect.fn("verifyCodexReviewSourceConfig")(function (
+  response: unknown,
+  instanceId: ProviderInstanceId,
+): Effect.Effect<void, ProviderSetupError> {
+  const config = readCodexProtocolPath(response, "config");
+  if (config === null || typeof config !== "object" || Array.isArray(config)) {
+    return Effect.fail(
+      codexReviewSourceConfigError(instanceId, "Could not read the Codex source configuration."),
+    );
+  }
+  const provider = readCodexProtocolPath(config, "model_provider");
+  const openaiEndpoint = readCodexProtocolPath(config, "openai_base_url");
+  const chatgptEndpoint = readCodexProtocolPath(config, "chatgpt_base_url");
+  if (
+    (provider != null && provider !== "openai") ||
+    (openaiEndpoint != null &&
+      openaiEndpoint !== "https://api.openai.com/v1" &&
+      openaiEndpoint !== "https://api.openai.com/v1/") ||
+    (chatgptEndpoint != null &&
+      chatgptEndpoint !== "https://chatgpt.com/backend-api" &&
+      chatgptEndpoint !== "https://chatgpt.com/backend-api/")
+  ) {
+    return Effect.fail(
+      codexReviewSourceConfigError(
+        instanceId,
+        "Native Codex reviews require the default OpenAI model provider and endpoints.",
+      ),
+    );
+  }
+  const authStore = readCodexProtocolPath(config, "cli_auth_credentials_store");
+  if (
+    (authStore != null && authStore !== "file") ||
+    readCodexProtocolPath(config, "forced_login_method") != null ||
+    readCodexProtocolPath(config, "forced_chatgpt_workspace_id") != null
+  ) {
+    return Effect.fail(
+      codexReviewSourceConfigError(
+        instanceId,
+        "Native Codex reviews require file-based sign-in without a forced login method or workspace.",
+      ),
+    );
+  }
+  return Effect.void;
+});
+
+function codexReviewSourceLaunchArgs(launchArgs: string): string {
+  // Keep config and profile overrides. This probe must not run server-management flags.
+  const isFeatureFlag = (arg: string | undefined) => arg === "--enable" || arg === "--disable";
+  const args = codexMcpListLaunchArgs(launchArgs).filter(
+    (arg, index, all) =>
+      !isFeatureFlag(arg) &&
+      !isFeatureFlag(all[index - 1]) &&
+      !arg.startsWith("--enable=") &&
+      !arg.startsWith("--disable="),
+  );
+  return [
+    ...args,
+    ...CODEX_REVIEW_DISABLED_FEATURES.flatMap((name) => ["-c", `features.${name}=false`]),
+  ]
+    .map((arg) => `"${arg.replace(/["\\]/g, "\\$&")}"`)
+    .join(" ");
+}
+
+export function verifyCodexReviewThread(response: unknown, snapshotPath: string) {
+  const sources = readCodexProtocolPath(response, "instructionSources");
+  return readCodexProtocolPath(response, "cwd") === snapshotPath &&
+    readCodexProtocolPath(response, "activePermissionProfile", "id") === CODEX_REVIEW_PERMISSIONS &&
+    readCodexProtocolPath(response, "activePermissionProfile", "extends") === null &&
+    readCodexProtocolPath(response, "approvalPolicy") === "never" &&
+    readCodexProtocolPath(response, "sandbox", "type") === "readOnly" &&
+    readCodexProtocolPath(response, "sandbox", "networkAccess") === false &&
+    Array.isArray(sources) &&
+    sources.length === 0
+    ? Effect.void
+    : Effect.fail(codexReviewConfigurationError());
+}
+
+const isEmptyConfig = (value: unknown) =>
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  Object.keys(value).length === 0;
+
+export function verifyCodexReviewConfig(response: unknown, snapshotPath: string) {
+  const config = readCodexProtocolPath(response, "config");
+  const profile = readCodexProtocolPath(config, "permissions", CODEX_REVIEW_PERMISSIONS);
+  const filesystem = readCodexProtocolPath(profile, "filesystem");
+  if (
+    readCodexProtocolPath(config, "default_permissions") !== CODEX_REVIEW_PERMISSIONS ||
+    readCodexProtocolPath(config, "approval_policy") !== "never" ||
+    readCodexProtocolPath(config, "project_doc_max_bytes") !== 0 ||
+    readCodexProtocolPath(config, "web_search") !== "disabled" ||
+    readCodexProtocolPath(config, "agents", "enabled") !== false ||
+    !isEmptyConfig(readCodexProtocolPath(config, "mcp_servers")) ||
+    !isEmptyConfig(readCodexProtocolPath(config, "plugins")) ||
+    readCodexProtocolPath(config, "features", "skip_host_skill_discovery") !== true ||
+    CODEX_REVIEW_DISABLED_FEATURES.some(
+      (name) => readCodexProtocolPath(config, "features", name) !== false,
+    ) ||
+    readCodexProtocolPath(config, "shell_environment_policy", "inherit") !== "none" ||
+    readCodexProtocolPath(config, "shell_environment_policy", "set") != null ||
+    readCodexProtocolPath(config, "shell_environment_policy", "filters") != null ||
+    readCodexProtocolPath(profile, "extends") !== null ||
+    readCodexProtocolPath(profile, "workspace_roots") !== null ||
+    readCodexProtocolPath(profile, "network", "enabled") !== false ||
+    filesystem === null ||
+    typeof filesystem !== "object" ||
+    readCodexProtocolPath(filesystem, ":minimal") !== "read" ||
+    readCodexProtocolPath(filesystem, snapshotPath) !== "read" ||
+    Object.keys(filesystem).some(
+      (name) => name !== ":minimal" && name !== snapshotPath && name !== "glob_scan_max_depth",
+    )
+  ) {
+    return Effect.fail(codexReviewConfigurationError());
+  }
+  return Effect.void;
+}
+
 /** Codex sets this on every command it starts, to that command's item id. */
 const CODEX_COMMAND_ITEM_ENV = "CODEX_TOOL_CALL_ID";
 const CODEX_THREAD_ENV_CONFIG_KEY = `shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`;
@@ -2003,15 +2201,90 @@ export const layerAppServerClientFactory: Layer.Layer<
           ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
         };
         const binaryPath = input.settings.binaryPath || "codex";
+        const reviewSnapshotPath = input.runtimePolicy.reviewSnapshotPath;
+        if (
+          input.runtimePolicy.subscriptionReview &&
+          (reviewSnapshotPath === undefined ||
+            input.settings.setupMode === "managed" ||
+            hasSubscriptionReviewEnvironmentOverride(CODEX_PROVIDER, input.environment))
+        ) {
+          return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: CODEX_PROVIDER,
+            providerSessionId: input.providerSessionId,
+            cause: codexReviewSourceConfigError(
+              input.instanceId,
+              "Native Codex subscription reviews require a local ChatGPT login without credential overrides.",
+            ),
+          });
+        }
+        if (reviewSnapshotPath !== undefined && input.settings.setupMode !== "managed") {
+          const sourceLaunchArgs = resolveCodexLaunchArgs(
+            input.settings.launchArgs,
+            input.environment,
+          );
+          yield* Effect.gen(function* () {
+            if (
+              codexExecLaunchArgs(sourceLaunchArgs).some(
+                (arg) =>
+                  arg === "--oss" ||
+                  arg === "--local-provider" ||
+                  arg.startsWith("--local-provider="),
+              )
+            ) {
+              return yield* codexReviewSourceConfigError(
+                input.instanceId,
+                "Native Codex reviews require the default OpenAI provider. Remove --oss or --local-provider.",
+              );
+            }
+            const { client } = yield* withCodexAppServerClient({
+              binaryPath,
+              homePath: input.reviewAuthHome,
+              launchArgs: codexReviewSourceLaunchArgs(sourceLaunchArgs),
+              cwd: yield* HostProcess.WorkingDirectory,
+              environment: input.environment,
+            });
+            return yield* client.raw.request("config/read", { includeLayers: false });
+          }).pipe(
+            Effect.scoped,
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.timeout(CODEX_INITIALIZE_TIMEOUT),
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderSetupError"
+                ? cause
+                : codexReviewSourceConfigError(
+                    input.instanceId,
+                    "Codex did not report its model provider and sign-in configuration.",
+                  ),
+            ),
+            Effect.flatMap((response) => verifyCodexReviewSourceConfig(response, input.instanceId)),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
+          );
+        }
         const args = yield* resolveCodexAppServerArgs({
           binaryPath,
-          launchArgs: resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+          launchArgs:
+            reviewSnapshotPath === undefined
+              ? resolveCodexLaunchArgs(input.settings.launchArgs, input.environment)
+              : input.settings.setupMode === "managed"
+                ? input.settings.launchArgs
+                : "",
           cwd: yield* HostProcess.WorkingDirectory,
           environment,
         }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
         const command = yield* makeCodexAppServerSpawnCommand({
           command: binaryPath,
-          args,
+          args:
+            reviewSnapshotPath === undefined
+              ? args
+              : [...args, ...codexReviewConfig(reviewSnapshotPath)],
+          ...(reviewSnapshotPath === undefined ? {} : { cwd: reviewSnapshotPath }),
           env: environment,
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
@@ -2145,8 +2418,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
-  const readMcpSession = (threadId: ThreadId | null) =>
-    threadId === null ? Effect.undefined : mcpSessions.read(threadId);
+  const path = yield* Path.Path;
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
@@ -2166,6 +2438,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;
+        const reviewSnapshotPath = input.runtimePolicy.reviewSnapshotPath;
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
             ? undefined
@@ -2179,13 +2452,55 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+        const settings = resolvedRuntime?.config ?? adapterOptions.settings;
+        const environment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        let effectiveSettings = settings;
+        let reviewAuthHome: string | undefined;
+        if (reviewSnapshotPath !== undefined) {
+          const key = yield* digest.digestHex(
+            Digest.sha256,
+            new TextEncoder().encode(
+              `${adapterOptions.instanceId.length}:${adapterOptions.instanceId}${input.threadId}`,
+            ),
+          );
+          const homePath = path.join(serverConfig.stateDir, "codex-review", key);
+          const homeDirectory = yield* HostProcess.HomeDirectory;
+          const authHome = path.resolve(
+            expandHomePath(
+              settings.homePath || environment.CODEX_HOME || path.join(homeDirectory, ".codex"),
+              homeDirectory,
+            ),
+          );
+          reviewAuthHome = authHome;
+          yield* prepareCodexReviewHome({
+            fileSystem,
+            path,
+            reviewHome: homePath,
+            authHome,
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
+          );
+          effectiveSettings = { ...settings, homePath };
+        }
+        const readMcpSession = (threadId: ThreadId | null) =>
+          reviewSnapshotPath !== undefined || threadId === null
+            ? Effect.undefined
+            : mcpSessions.read(threadId);
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          settings: effectiveSettings,
+          environment,
+          reviewAuthHome,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
@@ -2340,21 +2655,76 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
         // Read per thread: a workspace's project config can add its own servers.
         const readStdioMcpServers = (cwd: string | null | undefined) =>
-          ensureInitialized.pipe(
-            Effect.andThen(
-              client.request("config/read", {
-                ...(cwd == null ? {} : { cwd }),
-                includeLayers: false,
-              }),
-            ),
-            Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
-            Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
+          reviewSnapshotPath === undefined
+            ? ensureInitialized.pipe(
+                Effect.andThen(
+                  client.request("config/read", {
+                    ...(cwd == null ? {} : { cwd }),
+                    includeLayers: false,
+                  }),
+                ),
+                Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
+                Effect.catch(() =>
+                  Effect.logDebug("Codex config read failed.").pipe(
+                    Effect.as<ReadonlyArray<string>>([]),
+                  ),
+                ),
+                withAppServerDeadline("config/read"),
+              )
+            : ensureInitialized.pipe(
+                Effect.andThen(
+                  client.raw.request("config/read", {
+                    cwd: reviewSnapshotPath,
+                    includeLayers: false,
+                  }),
+                ),
+                Effect.tap((response) => verifyCodexReviewConfig(response, reviewSnapshotPath)),
                 Effect.as<ReadonlyArray<string>>([]),
+                withAppServerDeadline("config/read"),
+              );
+        if (input.runtimePolicy.subscriptionReview) {
+          yield* ensureInitialized.pipe(
+            Effect.andThen(
+              Effect.all(
+                [
+                  client.request("account/read", {}).pipe(withAppServerDeadline("account/read")),
+                  client
+                    .request("account/rateLimits/read", null)
+                    .pipe(withAppServerDeadline("account/rateLimits/read")),
+                ],
+                { concurrency: 2 },
               ),
             ),
-            withAppServerDeadline("config/read"),
+            Effect.flatMap(([account, usage]) =>
+              account.requiresOpenaiAuth &&
+              account.account?.type === "chatgpt" &&
+              isCodexSubscriptionType(usage.rateLimits.planType ?? undefined)
+                ? Effect.void
+                : Effect.fail(
+                    codexReviewSourceConfigError(
+                      input.modelSelection.instanceId,
+                      "The private Codex profile has no confirmed eligible ChatGPT subscription.",
+                    ),
+                  ),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver: CODEX_PROVIDER,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+            ),
           );
+        }
+        const reviewThreadParams =
+          reviewSnapshotPath === undefined
+            ? undefined
+            : ({
+                cwd: reviewSnapshotPath,
+                permissions: CODEX_REVIEW_PERMISSIONS,
+                approvalPolicy: "never",
+              } as const);
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -7139,7 +7509,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               event.status === "completed" &&
               nativeThreadId != null
             ) {
-              const hasPendingWake = (yield* mcpSessions.read(input.context.input.threadId))
+              const hasPendingWake = (yield* readMcpSession(input.context.input.threadId))
                 ?.hasPendingWake;
               // Decided under the permit before the hold exists, so no continuation can adopt it first.
               const waitsForWake = hasPendingWake === undefined ? false : yield* hasPendingWake;
@@ -8118,7 +8488,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           stdioMcpServers: ReadonlyArray<string>,
           params: Record<string, unknown>,
         ) {
-          const resume = client.raw.request("thread/resume", { threadId, ...params });
+          const resume = client.raw.request("thread/resume", {
+            threadId,
+            ...params,
+            ...(reviewThreadParams === undefined ? {} : { ...reviewThreadParams, config: {} }),
+          });
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
@@ -8138,6 +8512,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return Effect.fail(cause);
               },
             }),
+            Effect.tap((response) =>
+              reviewSnapshotPath === undefined
+                ? Effect.void
+                : verifyCodexReviewThread(response, reviewSnapshotPath),
+            ),
             Effect.tap(() => Effect.sync(() => pinStdioMcpServers(threadId, stdioMcpServers))),
           );
         });
@@ -8174,17 +8553,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               appThreadByNativeThread.set(threadId, turnInput.threadId);
               yield* reportStartupPhase();
             }
-            const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            const mcpSession = yield* readMcpSession(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const config = yield* client
-              .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
-              .pipe(
-                Effect.map((response) => response.config),
-                Effect.catch(() =>
-                  Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-                ),
-                withAppServerDeadline("config/read"),
-              );
+            const config =
+              reviewSnapshotPath === undefined
+                ? yield* client
+                    .request("config/read", {
+                      cwd: turnInput.runtimePolicy.cwd,
+                      includeLayers: false,
+                    })
+                    .pipe(
+                      Effect.map((response) => response.config),
+                      Effect.catch(() =>
+                        Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+                      ),
+                      withAppServerDeadline("config/read"),
+                    )
+                : yield* readStdioMcpServers(reviewSnapshotPath).pipe(Effect.as(undefined));
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const stdioMcpServers =
               config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
@@ -8617,31 +9002,55 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
-                  mcpSessions.read(threadInput.threadId),
+                  readMcpSession(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers]) =>
-                client
-                  .request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      stdioMcpServers,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                    }),
-                    // Codex tags the child's MCP calls with thread_source "subagent".
-                    ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? { threadSource: "subagent" }
-                      : {}),
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => pinStdioMcpServers(response.thread.id, stdioMcpServers)),
-                    ),
+              Effect.flatMap(([mcpSession, stdioMcpServers]) => {
+                if (
+                  threadInput.runtimePolicy.reviewSnapshotPath !== reviewSnapshotPath ||
+                  (reviewSnapshotPath !== undefined &&
+                    (threadInput.runtimePolicy.cwd !== reviewSnapshotPath ||
+                      threadInput.threadId !== input.threadId))
+                ) {
+                  return Effect.fail(codexReviewConfigurationError());
+                }
+                const params = {
+                  ...codexThreadRuntimeParams({
+                    threadId: threadInput.threadId,
+                    mcpSession,
+                    stdioMcpServers,
+                    modelSelection: threadInput.modelSelection,
+                    runtimePolicy: threadInput.runtimePolicy,
+                  }),
+                  // Codex tags the child's MCP calls with thread_source "subagent".
+                  ...(IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                    ? { threadSource: "subagent" as const }
+                    : {}),
+                };
+                const request =
+                  reviewSnapshotPath === undefined
+                    ? client.request("thread/start", params)
+                    : client.raw
+                        .request("thread/start", {
+                          ...reviewThreadParams,
+                          model: threadInput.modelSelection.model,
+                          threadSource: "subagent",
+                        })
+                        .pipe(
+                          Effect.tap((response) =>
+                            verifyCodexReviewThread(response, reviewSnapshotPath),
+                          ),
+                          Effect.flatMap(
+                            Schema.decodeUnknownEffect(CodexSchema.V2ThreadStartResponse),
+                          ),
+                        );
+                return request.pipe(
+                  Effect.tap((response) =>
+                    Effect.sync(() => pinStdioMcpServers(response.thread.id, stdioMcpServers)),
                   ),
-              ),
+                );
+              }),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
                 return reportStartupPhase();
@@ -8671,6 +9080,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* rejectIfRetired;
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
+              if (
+                (reviewSnapshotPath !== undefined && appThreadId !== input.threadId) ||
+                (threadInput.runtimePolicy !== undefined &&
+                  threadInput.runtimePolicy.reviewSnapshotPath !== reviewSnapshotPath)
+              ) {
+                return yield* codexReviewConfigurationError();
+              }
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
@@ -8799,45 +9215,74 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           ),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
-          startTurn: (turnInput) => {
-            const continuation =
-              turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
-            if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
-            const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
-            return Effect.gen(function* () {
-              yield* rejectIfRetired;
+          startTurn: Effect.fn("CodexAdapterV2.startTurn")(
+            (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) => {
               if (
-                !continuation &&
-                nativeThreadId != null &&
-                goalsPausedForWake.has(nativeThreadId) &&
-                goalsByNativeThread.get(nativeThreadId)?.status === "paused"
+                turnInput.appThread.reviewSnapshotPath !== reviewSnapshotPath ||
+                turnInput.runtimePolicy.reviewSnapshotPath !== reviewSnapshotPath ||
+                (reviewSnapshotPath !== undefined &&
+                  (turnInput.runtimePolicy.cwd !== reviewSnapshotPath ||
+                    turnInput.threadId !== input.threadId ||
+                    turnInput.message.attachments.length > 0))
               ) {
-                return yield* activateGoal(turnInput, nativeThreadId, toCodexInput(turnInput));
-              }
-              // Not in startNativeTurn: a capacity retry would replay its captured, possibly stale title.
-              if (nativeThreadId != null) {
-                yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
-              }
-              yield* startNativeTurn(
-                turnInput,
-                !continuation ? yield* toCodexInput(turnInput) : [],
-              );
-            }).pipe(
-              Effect.mapError(
-                (cause) =>
+                return Effect.fail(
                   new ProviderAdapter.ProviderAdapterTurnStartError({
                     driver: CODEX_PROVIDER,
                     threadId: turnInput.threadId,
                     providerThreadId: turnInput.providerThread.id,
                     runId: turnInput.runId,
-                    cause,
+                    cause: codexReviewConfigurationError(),
                   }),
-              ),
-            );
-          },
+                );
+              }
+              const continuation =
+                turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
+              const goalCommand =
+                !continuation && reviewSnapshotPath === undefined
+                  ? parseGoalCommand(turnInput.message)
+                  : null;
+              if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
+              const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
+              return Effect.gen(function* () {
+                yield* rejectIfRetired;
+                if (
+                  !continuation &&
+                  nativeThreadId != null &&
+                  goalsPausedForWake.has(nativeThreadId) &&
+                  goalsByNativeThread.get(nativeThreadId)?.status === "paused"
+                ) {
+                  return yield* activateGoal(turnInput, nativeThreadId, toCodexInput(turnInput));
+                }
+                // Not in startNativeTurn: a capacity retry would replay its captured, possibly stale title.
+                if (nativeThreadId != null) {
+                  yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
+                }
+                yield* startNativeTurn(
+                  turnInput,
+                  !continuation ? yield* toCodexInput(turnInput) : [],
+                );
+              }).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: CODEX_PROVIDER,
+                      threadId: turnInput.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      runId: turnInput.runId,
+                      cause,
+                    }),
+                ),
+              );
+            },
+          ),
           steerTurn: Effect.fn("CodexAdapterV2.steerTurn")(
             function* (turnInput) {
+              if (reviewSnapshotPath !== undefined) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerRunUnsupportedError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: turnInput.providerThread.id,
+                });
+              }
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               const latestTurnId = latestRunTurnId(turnInput.providerTurnId);
               const held = heldGoalTurn(turnInput.providerThread, latestTurnId);
@@ -9744,6 +10189,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ),
           forkThread: Effect.fn("CodexAdapterV2.forkThread")(
             function* (threadInput) {
+              if (
+                reviewSnapshotPath !== undefined ||
+                threadInput.runtimePolicy?.reviewSnapshotPath !== undefined
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: threadInput.sourceProviderThread.id,
+                  cause: codexReviewConfigurationError(),
+                });
+              }
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
@@ -9753,7 +10208,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   threadId: threadInput.targetThreadId,
-                  mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
+                  mcpSession: yield* readMcpSession(threadInput.targetThreadId),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined
                     ? {}

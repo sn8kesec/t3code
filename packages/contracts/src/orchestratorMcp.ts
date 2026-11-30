@@ -195,13 +195,18 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   executionTimeoutMs: Schema.optional(
     DelegatedTaskExecutionTimeoutMs.annotate({
       description:
-        "Stop a local child after this many milliseconds, including checkout preparation. Applies in both async and wait modes.",
+        "Stop a local child after this many milliseconds, including checkout setup. For async and wait.",
     }),
   ),
   reviewSnapshotPath: Schema.optional(
     TrimmedNonEmptyString.annotate({
+      description: "Local review only. Absolute path to a prepared, sanitized read-only snapshot.",
+    }),
+  ),
+  subscriptionReview: Schema.optional(
+    Schema.Literal(true).annotate({
       description:
-        "Local Claude review only. Absolute path to a prepared, sanitized read-only snapshot.",
+        "Local subscription review. Requires role review, a snapshot, a timeout, and an explicit provider instance and model.",
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
@@ -690,6 +695,7 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
+  eligibleSubscriptionReview: Schema.optional(Schema.Literal(true)),
   constraints: Schema.Array(Schema.String),
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
@@ -731,6 +737,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     threadManagement: Schema.Boolean,
     incrementalThreadRead: Schema.Boolean,
     scheduledTasks: Schema.Boolean,
+    localSubscriptionReviews: Schema.optional(Schema.Literal(true)),
     maxBatchThreads: Schema.Number,
   }),
 });

@@ -31,6 +31,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1625,6 +1626,9 @@ describe("OrchestratorMcpService provider resolution", () => {
           instanceIds.includes(instanceId)
             ? Effect.succeed({
                 instanceId,
+                ...(instanceId === codexInstanceId
+                  ? { driver: ProviderDriverKind.make("codex") }
+                  : {}),
               } as unknown as ProviderAdapter.ProviderAdapterV2["Service"])
             : Effect.fail(
                 new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
@@ -1916,17 +1920,40 @@ describe("OrchestratorMcpService provider resolution", () => {
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const budget = scenario.timeoutMs === undefined ? {} : { timeoutMs: scenario.timeoutMs };
-        const unsupported = yield* service
+        const incompatibleIsolation = yield* service
           .delegateTask(scope, {
             task: "Review the change.",
             role: "review",
             reviewSnapshotPath: "/sanitized/snapshot",
+            isolation: "worktree",
           })
           .pipe(Effect.flip);
-        assert.include(unsupported, {
+        assert.include(incompatibleIsolation, {
           code: "invalid_request",
-          message: "Only the Claude provider supports read-only review snapshots.",
+          message:
+            "A prepared review snapshot requires role 'review' and cannot use worktree isolation.",
         });
+        const missingSubscriptionDeadline = yield* service
+          .delegateTask(scope, {
+            task: "Review the change.",
+            role: "review",
+            reviewSnapshotPath: "/sanitized/snapshot",
+            subscriptionReview: true,
+            target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(missingSubscriptionDeadline.code, "invalid_request");
+        const unverifiedSubscription = yield* service
+          .delegateTask(scope, {
+            task: "Review the change.",
+            role: "review",
+            reviewSnapshotPath: "/sanitized/snapshot",
+            executionTimeoutMs: 420_000,
+            subscriptionReview: true,
+            target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(unverifiedSubscription.code, "provider_unavailable");
         const waiting = yield* service
           .delegateTask(scope, {
             task: "Review the change.",
@@ -2182,11 +2209,14 @@ describe("OrchestratorMcpService provider resolution", () => {
           checkedAt: "2026-09-13T00:00:00.000Z",
         });
         let providers: ReadonlyArray<ServerProvider> = [
-          providerSnapshot({
-            instanceId: codexInstanceId,
-            driver: ProviderDriverKind.make("codex"),
-            model: "gpt-5.4",
-          }),
+          {
+            ...providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+            auth: { status: "authenticated", type: "chatgpt", codexPlanType: "plus" },
+          },
           providerSnapshot({
             instanceId: ProviderInstanceId.make("claudeAgent"),
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -2274,10 +2304,18 @@ describe("OrchestratorMcpService provider resolution", () => {
 
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          const capabilities = yield* service.capabilities(scope);
+          const capabilities = yield* service
+            .capabilities(scope)
+            .pipe(
+              Effect.provideService(HostProcess.Platform, "darwin"),
+              Effect.provideService(HostProcess.Environment, {}),
+            );
           const byId = new Map(
             capabilities.providers.map((provider) => [provider.providerInstanceId, provider]),
           );
+          assert.isTrue(capabilities.features.localSubscriptionReviews);
+          assert.isTrue(byId.get(codexInstanceId)?.eligibleSubscriptionReview);
+          assert.isUndefined(byId.get(antigravityInstanceId)?.eligibleSubscriptionReview);
           for (const provider of providers) {
             assert.deepEqual(
               byId.get(provider.instanceId)?.models.map((model) => model.id),

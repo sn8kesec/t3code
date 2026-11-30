@@ -118,6 +118,7 @@ import {
   mergeAcpChangedPaths,
   type AcpPermissionDisposition,
   makeAcpClientPolicyGrants,
+  resolveAcpReviewReadPath,
   unknownRecord,
 } from "./clientPolicy.ts";
 import {
@@ -136,6 +137,7 @@ import {
   flattenSelectChoices,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
+import { startReviewSnapshotMcp } from "./reviewSnapshotMcp.ts";
 import {
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
@@ -265,6 +267,7 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
 export interface AcpAdapterV2RuntimeInput {
   readonly cwd: string;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly reviewThreadId?: ThreadId;
   readonly extraRoots?: ReadonlyArray<string>;
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -482,6 +485,7 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
+  readonly reviewSnapshotMcp?: boolean;
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
@@ -1906,6 +1910,7 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
+  hasAssistantText: boolean;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -2561,6 +2566,46 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     openSession: Effect.fn("AcpAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
+        const reviewSnapshotPath = input.runtimePolicy.reviewSnapshotPath;
+        if (reviewSnapshotPath !== undefined && reviewSnapshotPath !== input.runtimePolicy.cwd) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver,
+            detail: "A read-only review must start in its validated snapshot.",
+          });
+        }
+        const matchesReviewSession = (
+          threadId: ThreadId | null,
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+        ) =>
+          policy.reviewSnapshotPath === reviewSnapshotPath &&
+          (reviewSnapshotPath === undefined ||
+            (threadId === input.threadId && policy.cwd === reviewSnapshotPath));
+        const wrongReviewSession = () =>
+          new ProviderAdapter.ProviderAdapterProtocolError({
+            driver,
+            detail: "The ACP session does not match the review thread and snapshot.",
+          });
+        const reviewMcp =
+          reviewSnapshotPath !== undefined && flavor.reviewSnapshotMcp === true
+            ? yield* startReviewSnapshotMcp(reviewSnapshotPath).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "Could not start the read-only review tools.",
+                      payload: cause,
+                    }),
+                ),
+              )
+            : undefined;
+        const readSessionMcpContext = (threadId: ThreadId | null) =>
+          reviewMcp === undefined
+            ? readMcpContext(reviewSnapshotPath === undefined ? threadId : null)
+            : Effect.succeed<AcpMcpContext>({
+                servers: [reviewMcp],
+                acpServers: [],
+                httpServers: [reviewMcp],
+              });
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
@@ -2600,7 +2645,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           readonly sessionId: string | null;
         }
         let pendingTerminalEnvironment: PendingTerminalEnvironment | null = {
-          environment: (yield* readMcpContext(input.threadId)).processEnvironment,
+          environment: (yield* readSessionMcpContext(input.threadId)).processEnvironment,
           claimUnknownSession: input.initialNativeThreadId === undefined,
           sessionId: input.initialNativeThreadId ?? null,
         };
@@ -3523,6 +3568,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
+            ...(reviewSnapshotPath === undefined ? {} : { reviewThreadId: input.threadId }),
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
@@ -3537,10 +3583,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             clientCapabilities: {
               fs: {
                 readTextFile: flavor.clientFileSystem !== undefined,
-                writeTextFile: flavor.clientFileSystem?.writeTextFile !== undefined,
+                writeTextFile:
+                  reviewSnapshotPath === undefined &&
+                  flavor.clientFileSystem?.writeTextFile !== undefined,
               },
-              terminal: clientTerminals !== undefined,
-              elicitation: { form: {}, ...(flavor.onUrlElicitation ? { url: {} } : {}) },
+              terminal: reviewSnapshotPath === undefined && clientTerminals !== undefined,
+              ...(reviewSnapshotPath === undefined
+                ? { elicitation: { form: {}, ...(flavor.onUrlElicitation ? { url: {} } : {}) } }
+                : {}),
               ...(flavor.clientCapabilitiesMeta ? { _meta: flavor.clientCapabilitiesMeta } : {}),
             },
             clientInfo: { name: "t3-code", version: "0.0.0" },
@@ -4126,6 +4176,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment.sourceMessageId = sourceMessageId;
           }
           segment.text += text;
+          if (kind === "assistant" && !context.hasAssistantText && text.trim() !== "") {
+            context.hasAssistantText = true;
+          }
           yield* publishTextSegment(context, kind);
         });
 
@@ -4144,6 +4197,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment = yield* openTextSegment(context, kind, messageId);
           }
           segment.text = text;
+          if (kind === "assistant" && !context.hasAssistantText && text.trim() !== "") {
+            context.hasAssistantText = true;
+          }
           yield* publishTextSegment(context, kind);
         });
 
@@ -8281,7 +8337,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   return updated;
                 });
-                yield* flavor.onAvailableCommandsUpdate?.(advertisedCommands) ?? Effect.void;
+                if (reviewSnapshotPath === undefined) {
+                  yield* flavor.onAvailableCommandsUpdate?.(advertisedCommands) ?? Effect.void;
+                }
               }
               if (
                 notification.update.sessionUpdate === "config_option_update" ||
@@ -8453,8 +8511,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           return Effect.void;
                         })
                       : Effect.void,
-                  flavor.onSessionEvent?.(event, input.runtimePolicy.cwd ?? process.cwd()) ??
-                    Effect.void,
+                  reviewSnapshotPath === undefined
+                    ? (flavor.onSessionEvent?.(event, input.runtimePolicy.cwd ?? process.cwd()) ??
+                        Effect.void)
+                    : Effect.void,
                 ),
               ).pipe(Effect.asVoid);
             }),
@@ -8473,11 +8533,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (clientFileSystem !== undefined) {
             yield* targetRuntime.handleReadTextFile((request) =>
               clientPolicyContext.pipe(
-                Effect.flatMap(({ policy }) => clientFileSystem.readTextFile(request, policy.cwd)),
+                Effect.flatMap(({ policy }) => {
+                  if (reviewSnapshotPath === undefined) {
+                    return clientFileSystem.readTextFile(request, policy.cwd);
+                  }
+                  const path = resolveAcpReviewReadPath(reviewSnapshotPath, request.path);
+                  return path === undefined
+                    ? Effect.fail(
+                        EffectAcpErrors.AcpRequestError.invalidParams(
+                          "Read-only reviews can only read files inside the snapshot.",
+                        ),
+                      )
+                    : clientFileSystem.readTextFile({ ...request, path }, reviewSnapshotPath);
+                }),
               ),
             );
             const writeTextFile = clientFileSystem.writeTextFile;
-            if (writeTextFile !== undefined) {
+            if (reviewSnapshotPath === undefined && writeTextFile !== undefined) {
               yield* targetRuntime.handleWriteTextFile((request) =>
                 clientPolicyContext.pipe(
                   Effect.flatMap(({ policy }) => writeTextFile(request, policy.cwd)),
@@ -8485,10 +8557,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               );
             }
           }
-          if (handlerOptions.mcp !== false) {
+          if (reviewSnapshotPath === undefined && handlerOptions.mcp !== false) {
             yield* wireAcpRuntimeMcpHandlers(targetRuntime, runtimeMcpBridge);
           }
-          if (handlerOptions.terminals !== false) {
+          if (reviewSnapshotPath === undefined && handlerOptions.terminals !== false) {
             yield* wireAcpRuntimeTerminalHandlers(targetRuntime);
           }
           if (handlerOptions.sessionUpdates !== false) {
@@ -8498,6 +8570,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           yield* targetRuntime.handleRequestPermission((nativeParams, requestContext) =>
             Effect.gen(function* () {
+              if (reviewSnapshotPath !== undefined) {
+                const admitted = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const allow =
+                      nativeParams.sessionId === (yield* Ref.get(activeSessionId)) &&
+                      acpPermissionDisposition(input.runtimePolicy, nativeParams) === "allow";
+                    return nativeParams.options.find(
+                      (option) => option.kind === (allow ? "allow_once" : "reject_once"),
+                    )?.optionId;
+                  }),
+                );
+                if (Option.isNone(admitted)) return yield* Effect.never;
+                const optionId = admitted.value;
+                return optionId === undefined
+                  ? { outcome: { outcome: "cancelled" } as const }
+                  : { outcome: { outcome: "selected", optionId } as const };
+              }
               if (
                 postSettleContinuationEnabled &&
                 flavor.wakeOnDetachedRequest &&
@@ -8699,6 +8789,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
             Effect.gen(function* () {
+              if (reviewSnapshotPath !== undefined) return { action: "decline" } as const;
               const transportRequestId = requestContext.requestId;
               if (
                 params.mode === "form" &&
@@ -8948,7 +9039,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Scope.close(runtimeScope, Exit.void);
           }
           runtimeScope = yield* Scope.make();
-          const mcpContext = yield* readMcpContext(threadId);
+          const mcpContext = yield* readSessionMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           openAgentRequests = new Set();
@@ -9028,7 +9119,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           let replacementMcpBridge: AcpMcpOverAcpBridge | undefined;
           const startup = Effect.gen(function* () {
-            const mcpContext = yield* readMcpContext(threadId);
+            const mcpContext = yield* readSessionMcpContext(threadId);
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
             const replacementRuntime = yield* flavor
               .makeRuntime(
@@ -9050,7 +9141,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* replacementRuntime.handleSessionUpdate((notification) =>
               Effect.suspend(() => handleCandidateSessionUpdate(notification)),
             );
-            yield* wireAcpRuntimeMcpHandlers(replacementRuntime, replacementMcpBridge);
+            if (reviewSnapshotPath === undefined) {
+              yield* wireAcpRuntimeMcpHandlers(replacementRuntime, replacementMcpBridge);
+            }
             const started = yield* replacementRuntime.start();
             return { replacementRuntime, started };
           });
@@ -9101,10 +9194,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
                   prepareTerminalEnvironment(
-                    yield* readMcpContext(threadId),
+                    yield* readSessionMcpContext(threadId),
                     replacementExit.value.started.sessionId,
                   );
-                  yield* wireAcpRuntimeTerminalHandlers(replacementExit.value.replacementRuntime);
+                  if (reviewSnapshotPath === undefined) {
+                    yield* wireAcpRuntimeTerminalHandlers(replacementExit.value.replacementRuntime);
+                  }
                   yield* commitSessionState(replacementExit.value.started);
                   while (true) {
                     const buffered = stagedSessionUpdates.splice(0, stagedSessionUpdates.length);
@@ -9162,7 +9257,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             threadId: ThreadId | null,
             candidate: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           ) {
-            rememberTerminalEnvironment(candidate.sessionId, yield* readMcpContext(threadId));
+            rememberTerminalEnvironment(
+              candidate.sessionId,
+              yield* readSessionMcpContext(threadId),
+            );
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
@@ -9226,13 +9324,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               });
               itemIdentityVersion = 2;
               yield* Ref.set(runtimeRestartRequired, false);
-              prepareClaimableTerminalEnvironment(yield* readMcpContext(input.threadId));
+              prepareClaimableTerminalEnvironment(yield* readSessionMcpContext(input.threadId));
               return yield* startAcpRuntime(input.threadId);
             });
         yield* Ref.set(activeSessionId, started.sessionId);
         yield* Ref.set(loadingSessionId, null);
         yield* setActiveSessionSetup(started);
-        rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
+        rememberTerminalEnvironment(
+          started.sessionId,
+          yield* readSessionMcpContext(input.threadId),
+        );
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
         const capabilities = negotiatedCapabilities(
@@ -9261,7 +9362,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (initialFailure !== undefined) {
             return yield* initialFailure;
           }
-          const mcpContext = yield* readMcpContext(threadId);
+          const mcpContext = yield* readSessionMcpContext(threadId);
           const activationOptions = acpMcpActivation(mcpContext);
           prepareTerminalEnvironment(mcpContext, sessionId);
           yield* Ref.set(loadingSessionId, sessionId);
@@ -9280,7 +9381,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             Effect.onError(() => Ref.set(loadingSessionId, null)),
             Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
           );
-          rememberTerminalEnvironment(activated.sessionId, yield* readMcpContext(threadId));
+          rememberTerminalEnvironment(activated.sessionId, yield* readSessionMcpContext(threadId));
           return activated;
         });
 
@@ -9840,7 +9941,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
-          const settledStatus = context.interrupted ? "interrupted" : status;
+          const missingReviewReport =
+            reviewSnapshotPath !== undefined && status === "completed" && !context.hasAssistantText;
+          const settledStatus = context.interrupted
+            ? "interrupted"
+            : missingReviewReport
+              ? "failed"
+              : status;
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
           context.finalized = true;
@@ -9866,6 +9973,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           if (settledStatus === "completed") {
             yield* terminalizeOpenForegroundTools(context);
+          } else if (missingReviewReport && settledStatus === "failed") {
+            yield* terminalizeOpenForegroundTools(context, "failed");
           } else if (settledStatus === "interrupted") {
             yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
@@ -9997,7 +10106,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   ),
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
-                  failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  failure:
+                    failure ??
+                    makeProviderFailure({
+                      class: "provider_error",
+                      ...(missingReviewReport
+                        ? { message: "The read-only reviewer ended without a report." }
+                        : {}),
+                    }),
                   ...(context.providerRetry === undefined
                     ? {}
                     : {
@@ -10307,6 +10423,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           sessionId: string,
         ) {
+          if (reviewSnapshotPath !== undefined) {
+            if (turnInput.message.attachments.length > 0 || turnInput.message.text.trim() === "") {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: "A read-only review requires a text prompt without attachments.",
+              });
+            }
+            return {
+              prompt: [
+                {
+                  type: "text" as const,
+                  text: `Review the supplied read-only snapshot and return a written report.\n\n${turnInput.message.text}`,
+                },
+              ],
+              instructionState: undefined,
+              runtimeInstructions: undefined,
+              appContextEntries: [],
+              compactionMarker: undefined,
+            };
+          }
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
           const instructionState = {
@@ -10737,6 +10873,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const startTurnUnlocked = Effect.fn("AcpAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
+            if (
+              !matchesReviewSession(turnInput.threadId, turnInput.runtimePolicy) ||
+              turnInput.appThread.reviewSnapshotPath !== reviewSnapshotPath ||
+              (reviewSnapshotPath !== undefined &&
+                turnInput.providerThread.appThreadId !== input.threadId)
+            ) {
+              return yield* wrongReviewSession();
+            }
             yield* awaitRuntimeTeardown();
             const existing = yield* Ref.get(activeTurn);
             if (existing !== null) {
@@ -10902,6 +11046,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
+              hasAssistantText: false,
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
@@ -11220,7 +11365,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.appContextOffered ??
                     (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
                   const appContextEntries = unsentAcpAppContext(
-                    turnInput.appContext,
+                    reviewSnapshotPath === undefined ? turnInput.appContext : undefined,
                     seenAppContext,
                     isNativeSlashCommand,
                   );
@@ -11450,6 +11595,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 ),
           ensureThread: Effect.fn("AcpAdapterV2.ensureThread")(
             function* (threadInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput) {
+              if (!matchesReviewSession(threadInput.threadId, threadInput.runtimePolicy)) {
+                return yield* wrongReviewSession();
+              }
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
                   if (threadInput.forceNewNativeThread) {
@@ -11466,7 +11614,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* awaitRuntimeTeardown();
                     const previousItemIdentityVersion = itemIdentityVersion;
                     itemIdentityVersion = 2;
-                    prepareTerminalEnvironment(yield* readMcpContext(threadInput.threadId));
+                    prepareTerminalEnvironment(yield* readSessionMcpContext(threadInput.threadId));
                     yield* startReplacementAcpRuntime(threadInput.threadId, (candidate) =>
                       commitReplacementSession(threadInput.threadId, candidate),
                     ).pipe(
@@ -11534,6 +11682,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               readonly modelSelection?: ModelSelection;
               readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
             }) {
+              if (
+                !matchesReviewSession(
+                  threadInput.providerThread.appThreadId,
+                  threadInput.runtimePolicy ?? input.runtimePolicy,
+                )
+              ) {
+                return yield* wrongReviewSession();
+              }
               if (threadInput.providerThread.status === "error") {
                 // A broken turn left this native history unusable; the caller recovers in a fresh session.
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -11592,7 +11748,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
           ),
           startTurn,
-          ...(compactsContext
+          ...(compactsContext && reviewSnapshotPath === undefined
             ? {
                 compactThread: Effect.fn("AcpAdapterV2.compactThread")(function* (
                   turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -11606,6 +11762,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             : {}),
           steerTurn: Effect.fn("AcpAdapterV2.steerTurn")(
             function* (turnInput) {
+              if (
+                reviewSnapshotPath !== undefined &&
+                (turnInput.threadId !== input.threadId ||
+                  turnInput.providerThread.appThreadId !== input.threadId)
+              ) {
+                return yield* wrongReviewSession();
+              }
+              if (reviewSnapshotPath !== undefined && turnInput.message.attachments.length > 0) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "A read-only review cannot receive attachments.",
+                });
+              }
               if (steersWithPrompt) return yield* steerWithPrompt(turnInput);
               const steering = flavor.steering;
               // A text-only steer leaves attachments to the orchestrator's restart.
@@ -11652,7 +11821,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.appContextOffered ??
                 (yield* Ref.get(deliveredAppContext)).get(context.nativeThreadId);
               const appContextEntries = unsentAcpAppContext(
-                turnInput.appContext,
+                reviewSnapshotPath === undefined ? turnInput.appContext : undefined,
                 seenAppContext,
                 isNativeSlashCommand,
               );
@@ -12156,7 +12325,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       });
                     }
                     yield* Ref.set(snapshot, emptySnapshotState());
-                    const mcpContext = yield* readMcpContext(
+                    const mcpContext = yield* readSessionMcpContext(
                       snapshotInput.providerThread.appThreadId,
                     );
                     prepareTerminalEnvironment(mcpContext, sessionId);
@@ -12166,7 +12335,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       .pipe(Effect.onError(() => Ref.set(loadingSessionId, null)));
                     rememberTerminalEnvironment(
                       activated.sessionId,
-                      yield* readMcpContext(snapshotInput.providerThread.appThreadId),
+                      yield* readSessionMcpContext(snapshotInput.providerThread.appThreadId),
                     );
                     yield* Ref.set(activeSessionId, activated.sessionId);
                     yield* Ref.set(loadingSessionId, null);
@@ -12215,6 +12384,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             runtimeTransitionPermit
               .withPermit(
                 Effect.gen(function* () {
+                  if (reviewSnapshotPath !== undefined) {
+                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "A read-only review cannot be rolled back. Start a new review.",
+                    });
+                  }
                   const currentTurn = yield* Ref.get(activeTurn);
                   if (currentTurn !== null) {
                     return yield* new ProviderAdapter.ProviderAdapterProtocolError({
@@ -12225,7 +12400,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* awaitRuntimeTeardown();
                   itemIdentityVersion = 2;
                   prepareTerminalEnvironment(
-                    yield* readMcpContext(rollbackInput.providerThread.appThreadId),
+                    yield* readSessionMcpContext(rollbackInput.providerThread.appThreadId),
                   );
                   const replacement = yield* startReplacementAcpRuntime(
                     rollbackInput.providerThread.appThreadId,
@@ -12267,6 +12442,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
           forkThread: Effect.fn("AcpAdapterV2.forkThread")(
             function* (forkInput) {
+              if (
+                reviewSnapshotPath !== undefined ||
+                forkInput.runtimePolicy?.reviewSnapshotPath !== undefined
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "A read-only review cannot fork a provider session. Start a new review.",
+                });
+              }
               return yield* runtimeTransitionPermit.withPermit(
                 Effect.gen(function* () {
                   yield* awaitRuntimeTeardown();
@@ -12296,7 +12480,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     driver,
                     forkInput.sourceProviderThread,
                   );
-                  const mcpContext = yield* readMcpContext(forkInput.targetThreadId);
+                  const mcpContext = yield* readSessionMcpContext(forkInput.targetThreadId);
                   prepareTerminalEnvironment(mcpContext);
                   const forked = yield* runtime.forkSession(
                     sourceSessionId,
@@ -12305,7 +12489,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   );
                   rememberTerminalEnvironment(
                     forked.sessionId,
-                    yield* readMcpContext(forkInput.targetThreadId),
+                    yield* readSessionMcpContext(forkInput.targetThreadId),
                   );
                   yield* Ref.set(activeSessionId, forked.sessionId);
                   yield* setActiveSessionSetup(forked);

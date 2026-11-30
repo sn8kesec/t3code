@@ -91,7 +91,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import { validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  eligibleSubscriptionReview,
+  supportsLocalSubscriptionReviews,
+} from "../provider/SubscriptionReviewEligibility.ts";
+import { supportsReviewSnapshot, validateReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -173,6 +178,7 @@ const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
+  readonly provider: ServerProvider;
 }
 
 type TerminalTaskStatus = Extract<
@@ -1877,6 +1883,7 @@ const make = Effect.gen(function* () {
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
+      provider,
     };
   });
 
@@ -2879,6 +2886,10 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
+      const localSubscriptionReviews = supportsLocalSubscriptionReviews(
+        yield* HostProcess.Platform,
+      );
+      const environment = yield* HostProcess.Environment;
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -2944,6 +2955,15 @@ const make = Effect.gen(function* () {
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
+            ...(localSubscriptionReviews &&
+            constraints.length === 0 &&
+            eligibleSubscriptionReview(
+              provider,
+              settings.providerInstances[provider.instanceId],
+              environment,
+            )
+              ? { eligibleSubscriptionReview: true as const }
+              : {}),
             constraints: [...constraints],
           };
         }),
@@ -2955,6 +2975,7 @@ const make = Effect.gen(function* () {
           threadManagement: true,
           incrementalThreadRead: true,
           scheduledTasks: true,
+          ...(localSubscriptionReviews ? { localSubscriptionReviews: true as const } : {}),
           maxBatchThreads: 20,
         },
       };
@@ -2965,6 +2986,21 @@ const make = Effect.gen(function* () {
         input.target === undefined
           ? undefined
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
+      if (
+        input.subscriptionReview &&
+        (environmentId !== undefined ||
+          input.role !== "review" ||
+          input.isolation === "worktree" ||
+          input.target?.providerInstanceId === undefined ||
+          input.target.model === undefined ||
+          input.reviewSnapshotPath === undefined ||
+          input.executionTimeoutMs === undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "A subscription review requires a local review task, an explicit provider and model, a read-only snapshot and an execution deadline.",
+        );
+      }
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
@@ -3037,11 +3073,34 @@ const make = Effect.gen(function* () {
         const adapter = yield* providerAdapters
           .get(target.modelSelection.instanceId)
           .pipe(Effect.option);
-        if (Option.getOrUndefined(adapter)?.driver !== "claudeAgent") {
+        if (!supportsReviewSnapshot(Option.getOrUndefined(adapter)?.driver)) {
           return yield* failure(
             "invalid_request",
-            "Only the Claude provider supports read-only review snapshots.",
+            "The selected provider does not support read-only review snapshots.",
           );
+        }
+        if (input.subscriptionReview) {
+          const settings = yield* serverSettings.getSettings.pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read server settings."),
+            ),
+          );
+          const environment = yield* HostProcess.Environment;
+          const provider = target.provider;
+          if (
+            !supportsLocalSubscriptionReviews(yield* HostProcess.Platform) ||
+            provider.instanceId !== input.target?.providerInstanceId ||
+            !eligibleSubscriptionReview(
+              provider,
+              settings.providerInstances[provider.instanceId],
+              environment,
+            )
+          ) {
+            return yield* failure(
+              "provider_unavailable",
+              "The selected provider has no eligible local subscription for native reviews.",
+            );
+          }
         }
         reviewSnapshotPath = yield* validateReviewSnapshot(input.reviewSnapshotPath).pipe(
           Effect.mapError((cause) => failure("invalid_request", errorMessage(cause))),
@@ -3132,6 +3191,9 @@ const make = Effect.gen(function* () {
               interactionMode,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(reviewSnapshotPath === undefined ? {} : { reviewSnapshotPath }),
+              ...(input.subscriptionReview === undefined
+                ? {}
+                : { subscriptionReview: input.subscriptionReview }),
               ...(input.executionTimeoutMs === undefined
                 ? {}
                 : { executionTimeoutMs: input.executionTimeoutMs }),

@@ -73,6 +73,7 @@ function makeThread(input: {
 
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
+const cursorInstanceId = ProviderInstanceId.make("cursor");
 const claudeReviewInstanceId = ProviderInstanceId.make("claude-review");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
@@ -81,10 +82,28 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
     driverKind: ProviderDriverKind.make(
-      instanceId === claudeReviewInstanceId ? "claudeAgent" : "codex",
+      instanceId === claudeReviewInstanceId
+        ? "claudeAgent"
+        : instanceId === antigravityInstanceId
+          ? "antigravity"
+          : instanceId === grokInstanceId
+            ? "grok"
+            : instanceId === cursorInstanceId
+              ? "cursor"
+              : "codex",
     ),
     snapshot: {
       getSnapshot: Effect.succeed({
+        ...(instanceId === providerInstanceId
+          ? {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated", type: "chatgpt", codexPlanType: "plus" },
+            }
+          : {}),
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
       } as ServerProvider),
     },
@@ -175,7 +194,34 @@ const layerTaskFolderPolicy = layerWithPolicy(
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
-  it.effect("revalidates a review snapshot before starting and rejects a provider switch", () =>
+  it.effect("blocks a subscription review if routing changes after delegation", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const fs = yield* FileSystem.FileSystem;
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const now = yield* DateTime.now;
+      const snapshot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-policy-" });
+      const reviewSnapshotPath = yield* fs.realPath(snapshot);
+      yield* fs.chmod(reviewSnapshotPath, 0o555);
+      const thread = {
+        ...makeThread({ now, worktreePath: null }),
+        reviewSnapshotPath,
+        subscriptionReview: true as const,
+      };
+      const resolve = policy.resolve({ thread, modelSelection });
+      const ready = yield* resolve.pipe(Effect.provideService(HostProcess.Environment, {}));
+      assert.isTrue(ready.subscriptionReview);
+      const rejected = yield* resolve.pipe(
+        Effect.provideService(HostProcess.Environment, {
+          OPENAI_BASE_URL: "https://gateway.example",
+        }),
+        Effect.flip,
+      );
+      assert.match(String(rejected.cause), /no eligible local subscription/);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("revalidates a review snapshot before starting and rejects unsupported providers", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const fs = yield* FileSystem.FileSystem;
@@ -188,6 +234,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       const claude = { instanceId: claudeReviewInstanceId, model: "claude-opus-5-5" };
       const result = yield* policy.resolve({ thread, modelSelection: claude });
       assert.equal(result.cwd, review);
+      assert.equal(result.reviewSnapshotPath, review);
       assert.equal(result.approvalPolicy, "never");
       assert.isUndefined(result.workspace);
       assert.deepEqual(result.sandboxPolicy, {
@@ -195,7 +242,14 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
         access: { type: "restricted", includePlatformDefaults: false, readableRoots: [review] },
         networkAccess: false,
       });
-      yield* policy.resolve({ thread, modelSelection }).pipe(Effect.flip);
+      const codex = yield* policy.resolve({ thread, modelSelection });
+      assert.deepEqual(codex, result);
+      yield* policy
+        .resolve({
+          thread,
+          modelSelection: { instanceId: cursorInstanceId, model: "test-model" },
+        })
+        .pipe(Effect.flip);
       yield* fs.chmod(review, 0o755);
       yield* policy.resolve({ thread, modelSelection: claude }).pipe(Effect.flip);
 

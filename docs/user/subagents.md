@@ -13,9 +13,9 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 ## Run a read-only review
 
-For a local Claude task, pass `role: "review"` and `reviewSnapshotPath` to `delegate_task`. The path must point to a prepared read-only snapshot on the server. Remove repository instructions and tool settings from the snapshot before launch. T3 rejects writable entries and links.
+For a local task, pass `role: "review"` and `reviewSnapshotPath` to `delegate_task`. The path must point to a prepared read-only snapshot on the server. Remove repository instructions and tool settings from the snapshot before launch. T3 rejects writable entries and links. Keep the prepared snapshot in place until the task settles.
 
-Claude can read and search inside the snapshot. The task requires a trusted Claude executable that supports `--restricted` and a host that allows Claude to start with an empty MCP configuration. Keep the prepared snapshot in place until the task settles.
+The read-only route supports Claude, Codex, Antigravity, and Grok Build. The provider must support its review policy. Claude uses `--restricted` and an empty MCP configuration. Codex uses a private app server and a named permissions profile. Antigravity uses a private agent with file reads that T3 approves one at a time. Provide relevant file paths for Antigravity. Grok uses private review tools to read, list, and search the snapshot. Start a new Grok review after the original private session closes.
 
 Use `executionTimeoutMs` to have the server stop an overdue local task, including an async task. `timeoutMs` controls how long the caller waits for a result.
 
