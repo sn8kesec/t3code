@@ -112,8 +112,8 @@ Traps that have broken multiple adapters:
 
 ## Sender notes
 
-A provider prompt must let the model tell a message the person typed from one an agent, a workflow, a scheduled task, or T3 Code itself sent. `withMessageSenderNote` in `packages/contracts` adds one bracketed line to every such message when the prompt is built (turn start, steer, and history handoff); the note is never stored. Any new path that feeds stored message text to a model must call it.
+A provider prompt must let the model tell a message the person typed from one an agent, a workflow, a scheduled task, or T3 Code itself sent. `withMessageSenderNote` in `packages/contracts` adds one bracketed line before every such message when the prompt is built (turn start, steer, and history handoff); the note is never stored.
 
-Providers parse a leading `/command` or `$skill` from a live prompt, so the note cannot always lead. A scheduled task's and T3 Code's own commands stay as sent. Another agent's slash text gets the note first and so arrives as prose: a trailing note would become the command's argument, and no note would leave it looking typed. An agent therefore cannot run a slash command in another thread.
+Providers parse a leading `/command` or `$skill` from a live prompt, and the server acts on some slash commands itself, so a live message that opens with one stays as sent and carries no note. A first word with a second slash is a path and gets the note. History handoff marks every message, since nothing runs there.
 
-An answer to a question or approval dialog is recorded as the person's unless an agent gave it through `t3_pending_request`, in which case it is recorded as that agent's.
+An agent that answers a pending question through `t3_pending_request` is recorded as the sender when the answer is delivered as a message. When the provider is blocked waiting on the question, the answer returns through the provider's own request channel and carries no sender. The side-chat and merge-back summaries in `ContextHandoffService` also label every user-role message "User".

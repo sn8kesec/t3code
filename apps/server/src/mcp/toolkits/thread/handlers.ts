@@ -287,7 +287,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threadId: input.threadId,
           requestId,
         });
-        const { caller } = yield* readCaller();
+        const { caller, scope } = yield* readCaller();
+        const linkedSender = scope.client?.senderThread;
         const result = yield* threads
           .dispatch({
             type: "runtime-request.respond",
@@ -295,7 +296,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             commandId: yield* newCommandId(),
             requestId,
             answers,
-            answeredByAgent: caller === undefined ? {} : { senderThreadId: caller.id },
+            // A linked environment's agent has no thread here; the link names it.
+            answeredByAgent:
+              caller !== undefined
+                ? { senderThreadId: caller.id }
+                : linkedSender === undefined
+                  ? {}
+                  : { linkedSender },
           })
           .pipe(Effect.mapError(dispatchFailure));
         return { sequence: result.sequence };

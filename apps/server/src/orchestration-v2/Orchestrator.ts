@@ -12145,6 +12145,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ...(command.answeredByAgent.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: command.answeredByAgent.senderThreadId }),
+                ...(command.answeredByAgent.linkedSender === undefined
+                  ? {}
+                  : { linkedSender: command.answeredByAgent.linkedSender }),
               }),
           dispatchMode,
         };

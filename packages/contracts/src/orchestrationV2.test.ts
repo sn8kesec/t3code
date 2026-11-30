@@ -718,21 +718,14 @@ describe("withMessageSenderNote", () => {
   it.each([
     [thread, "Hi", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
     [thread, "", '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]'],
-    // Another agent's slash text arrives as marked prose, and its skill mention keeps its place.
-    [
-      thread,
-      " /git/review staged",
-      '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n /git/review staged',
-    ],
+    // A leading command or skill mention stays as sent so the provider still runs it.
+    [thread, " /review staged", " /review staged"],
+    [thread, "$deploy ship it", "$deploy ship it"],
+    // A path is not a command.
     [
       thread,
       "/Users/me/notes.md says stop",
       '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\n\n/Users/me/notes.md says stop',
-    ],
-    [
-      thread,
-      "$deploy ship it",
-      '$deploy ship it\n\n[T3 Code: the agent in T3 thread "t" sent this message, not the user.]',
     ],
     [
       thread,
@@ -762,20 +755,10 @@ describe("withMessageSenderNote", () => {
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
     ],
-    // A scheduled task's and T3 Code's own commands still run.
-    [
-      { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },
-      "/review",
-      "/review",
-    ],
     [{ createdBy: "agent", creationSource: "server" }, "/compact", "/compact"],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
-    [{ createdBy: "user", creationSource: "mobile" }, "/review", "/review"],
-    [
-      { createdBy: "user", creationSource: "server" },
-      "Which one?\n\nThe first",
-      "[T3 Code: the user gave this answer in a T3 Code question or approval dialog; they did not type it as a chat message.]\n\nWhich one?\n\nThe first",
-    ],
+    // A dialog answer and an imported prompt are the person's own words.
+    [{ createdBy: "user", creationSource: "server" }, "The first", "The first"],
     [
       { createdBy: "agent", creationSource: "server" },
       "Hi",
