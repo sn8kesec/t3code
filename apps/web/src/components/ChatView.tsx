@@ -3406,10 +3406,12 @@ export default function ChatView(props: ChatViewProps) {
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
     const draftStore = useComposerDraftStore.getState();
+    // Keep the proposal actionable if dispatch fails after the server switches to Default.
     draftStore.setInteractionMode(composerDraftTarget, "plan");
     const settings = await persistThreadSettingsForNextTurn({
       threadId,
       createdAt,
+      ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
       runtimeMode,
       interactionMode: DEFAULT_INTERACTION_MODE,
     });

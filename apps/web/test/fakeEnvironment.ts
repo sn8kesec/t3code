@@ -722,6 +722,23 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
+export async function emitThreadInteractionMode(
+  threadId: ThreadId,
+  interactionMode: OrchestrationV2ThreadShell["interactionMode"],
+): Promise<void> {
+  const thread = threads.find((candidate) => candidate.id === threadId);
+  if (!thread || !shellSubscriber) throw new Error("No live shell subscription");
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread: { ...shellOf(thread), interactionMode },
+    }),
+  );
+}
+
 export async function emitThreadEvent(
   threadId: ThreadId,
   event: Pick<ThreadEvent, "type" | "payload">,

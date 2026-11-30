@@ -368,6 +368,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const planModeAvailable =
     offersNativePlanMode(selectedProviderStatus) &&
     props.canOperateThread &&
+    props.interactionLocked !== true &&
     !props.activeThreadBusy &&
     !props.queueHasPendingRuns &&
     props.queueCount === 0 &&

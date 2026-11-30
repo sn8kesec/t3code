@@ -352,20 +352,14 @@ export function useThreadComposerState(input: {
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
-  const localInteractionMode = threadDraftSettings.interactionMode;
   const serverInteractionMode = selectedThread?.interactionMode;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the local choice after the authoritative thread echoes it
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a server echo releases the local choice, while a new local choice awaits its echo
   useEffect(() => {
-    if (
-      selectedThreadKey === null ||
-      localInteractionMode === undefined ||
-      localInteractionMode !== serverInteractionMode
-    )
-      return;
-    if (getComposerDraftSnapshot(selectedThreadKey).interactionMode === localInteractionMode) {
+    if (selectedThreadKey === null || serverInteractionMode === undefined) return;
+    if (getComposerDraftSnapshot(selectedThreadKey).interactionMode === serverInteractionMode) {
       updateComposerDraftSettings(selectedThreadKey, { interactionMode: undefined });
     }
-  }, [selectedThreadKey, localInteractionMode, serverInteractionMode]);
+  }, [selectedThreadKey, serverInteractionMode]);
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
   const pendingHandoff = resolvePendingHandoff(

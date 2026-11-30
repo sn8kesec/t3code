@@ -260,6 +260,7 @@ export interface ThreadDetailScreenProps {
   readonly isCompacting: boolean;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: ThreadComposerProps["compactBeforeSend"];
+  readonly isImplementingPlan?: boolean;
   readonly onImplementPlan?: (() => void) | undefined;
   readonly queueHasPendingRuns?: boolean | undefined;
   readonly creationState:
@@ -1993,7 +1994,10 @@ function ThreadDetailBody(
                               ? gt("Starting the task…")
                               : null
                         }
-                        interactionLocked={props.draftMode?.interactionLocked}
+                        interactionLocked={
+                          props.isImplementingPlan === true ||
+                          props.draftMode?.interactionLocked === true
+                        }
                         draftKey={props.composerDraftKey ?? undefined}
                         followUpBehavior={
                           props.activePendingApprovals.length > 0 &&

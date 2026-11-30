@@ -1,5 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { buildPlanImplementationPrompt } from "@t3tools/shared/proposedPlanText";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
 import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -709,12 +711,21 @@ function ThreadRouteContent(
     });
   };
 
-  const implementingPlanRef = useRef(false);
+  const composerSubmissionInFlight = useRef(false);
+  const [isImplementingPlan, setIsImplementingPlan] = useState(false);
+  const submitFromComposer = async <A,>(submit: () => Promise<A>) => {
+    if (composerSubmissionInFlight.current) return null;
+    composerSubmissionInFlight.current = true;
+    return submit().finally(() => {
+      composerSubmissionInFlight.current = false;
+    });
+  };
   const proposedPlan = resolveActionableProposedPlan(selectedThreadDetail);
   const queueHasPendingRuns =
     selectedThreadDetail?.runs.some((run) => run.status === "queued") ?? false;
   const canImplementPlan =
     proposedPlan !== undefined &&
+    !isImplementingPlan &&
     routeConnectionState === "connected" &&
     canOperateThread &&
     !composer.activeThreadBusy &&
@@ -724,12 +735,15 @@ function ThreadRouteContent(
     requests.activePendingUserInput === null &&
     composer.queuedRunEdit === null;
   const handleImplementPlan = async () => {
-    if (!canImplementPlan || !selectedThread || implementingPlanRef.current) return;
+    if (!canImplementPlan || !selectedThread || composerSubmissionInFlight.current) return;
     const threadId = selectedThread.id;
     const environmentId = selectedThread.environmentId;
-    const createdAt = new Date().toISOString();
-    implementingPlanRef.current = true;
     const threadKey = scopedThreadKey(environmentId, threadId);
+    if (appAtomRegistry.get(queuedThreadKeysAtom).has(threadKey)) return;
+    const createdAt = new Date().toISOString();
+    composerSubmissionInFlight.current = true;
+    setIsImplementingPlan(true);
+    // Keep the proposal actionable if dispatch fails after the server switches to Default.
     updateComposerDraftSettings(threadKey, { interactionMode: "plan" });
     const runtimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
     const runtimeSettings =
@@ -762,6 +776,7 @@ function ThreadRouteContent(
                 text: buildPlanImplementationPrompt(proposedPlan.markdown),
                 attachments: [],
               },
+              creationSource: "mobile",
               sourceProposedPlan: { threadId, planId: proposedPlan.planId },
               runtimeMode,
               interactionMode: "default",
@@ -769,7 +784,8 @@ function ThreadRouteContent(
               createdAt,
             },
           });
-    implementingPlanRef.current = false;
+    composerSubmissionInFlight.current = false;
+    setIsImplementingPlan(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         Dialog.alert(
@@ -1220,9 +1236,10 @@ function ThreadRouteContent(
         onResumeQueue={composer.canResume ? handleResumeQueue : null}
         onImplementPlan={canImplementPlan ? handleImplementPlan : undefined}
         queueHasPendingRuns={queueHasPendingRuns}
-        onSendMessage={composer.onSendMessage}
+        isImplementingPlan={isImplementingPlan}
+        onSendMessage={(...args) => submitFromComposer(() => composer.onSendMessage(...args))}
         offersSideChat={composer.sideChatUnavailableReason === null}
-        onSendCommand={composer.onSendCommand}
+        onSendCommand={(text) => submitFromComposer(() => composer.onSendCommand(text))}
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}

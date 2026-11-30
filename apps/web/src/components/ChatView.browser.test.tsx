@@ -51,6 +51,7 @@ import {
   assistantItem,
   dispatchedCommands,
   emitThreadEvent,
+  emitThreadInteractionMode,
   hasPendingAssetUrl,
   installFakeEnvironment,
   rejectPendingCommand,
@@ -1365,7 +1366,20 @@ it("uses /plan to start a native planning turn and implements the resulting plan
   using _style = { [Symbol.dispose]: () => style.remove() };
   const thread = threadWithHistory("plan-workflow", 1);
   await page.viewport(1280, 900);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  let rejectFirstImplementation = true;
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => {
+      if (
+        command.type !== "message.dispatch" ||
+        !command.sourcePlanRef ||
+        !rejectFirstImplementation
+      )
+        return false;
+      rejectFirstImplementation = false;
+      return true;
+    },
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1440,9 +1454,27 @@ it("uses /plan to start a native planning turn and implements the resulting plan
     }),
   );
   await expect.element(page.getByRole("heading", { name: "Migration plan" })).toBeVisible();
-  await page.getByRole("button", { name: "Implement plan" }).click();
+  await act(() => emitThreadInteractionMode(thread.id, "plan"));
+  const draftTarget = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(draftTarget)?.interactionMode ?? null,
+    ).toBeNull(),
+  );
+  const implement = page.getByRole("button", { name: "Implement plan" });
+  const implementationCommands = () =>
+    dispatchedCommands().filter(
+      (command) => command.type === "message.dispatch" && command.sourcePlanRef,
+    );
+  await implement.click();
+  await vi.waitFor(() => expect(implementationCommands()).toHaveLength(1));
+  await act(() => emitThreadInteractionMode(thread.id, "default"));
+  await rejectPendingCommand("Implementation dispatch rejected");
+  await expect.element(page.getByText("Implementation dispatch rejected")).toBeVisible();
+  await expect.element(implement).toBeVisible();
+  await implement.click();
+  await vi.waitFor(() =>
+    expect(implementationCommands().slice(1)).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
         text: "PLEASE IMPLEMENT THIS PLAN:\n# Migration plan",

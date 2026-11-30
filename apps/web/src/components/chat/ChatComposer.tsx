@@ -1286,16 +1286,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           composerDraft.interactionMode ?? activeThread?.interactionMode,
         )
       : DEFAULT_PROVIDER_INTERACTION_MODE;
-  const draftInteractionMode = composerDraft.interactionMode;
   const serverInteractionMode = routeKind === "server" ? activeThread?.interactionMode : undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the local choice after the authoritative thread echoes it
-  useEffect(() => {
-    if (draftInteractionMode == null || draftInteractionMode !== serverInteractionMode) return;
+  const releaseEchoedInteractionMode = useEffectEvent((mode: ProviderInteractionMode) => {
     const store = useComposerDraftStore.getState();
-    if (store.getComposerDraft(composerDraftTarget)?.interactionMode === draftInteractionMode) {
+    if (store.getComposerDraft(composerDraftTarget)?.interactionMode === mode) {
       store.setInteractionMode(composerDraftTarget, null);
     }
-  }, [composerDraftTarget, draftInteractionMode, serverInteractionMode]);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a server echo releases the local choice, while a new local choice awaits its echo
+  useEffect(() => {
+    if (serverInteractionMode !== undefined) releaseEchoedInteractionMode(serverInteractionMode);
+  }, [composerDraftTargetKey, serverInteractionMode]);
   const togglePlanMode = () => {
     useComposerDraftStore
       .getState()
