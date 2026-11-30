@@ -232,27 +232,20 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 }
 
 function SidebarProviderIcon(props: {
-  thread: SidebarThreadSummary;
-  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  entry: SidebarProviderEntry | null;
+  showInstanceBadge: boolean;
 }) {
-  const currentEntry =
-    props.providerEntryByInstanceId.get(
-      props.thread.runtime?.providerInstanceId ?? props.thread.modelSelection.instanceId,
-    ) ?? null;
-  if (currentEntry === null) return null;
-  const showInstanceBadge = shouldShowInstanceBadge(
-    currentEntry,
-    props.providerEntryByInstanceId.values(),
-  );
+  const { entry } = props;
+  if (entry === null) return null;
   return (
-    <span className="inline-flex shrink-0 items-center">
+    <span aria-hidden className="inline-flex shrink-0 items-center">
       <ProviderInstanceIcon
-        driverKind={currentEntry.driverKind}
-        displayName={currentEntry.displayName}
-        accentColor={currentEntry.accentColor}
-        acpRegistryAgentId={currentEntry.acpRegistryAgentId}
-        acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
-        showBadge={showInstanceBadge}
+        driverKind={entry.driverKind}
+        displayName={entry.displayName}
+        accentColor={entry.accentColor}
+        acpRegistryAgentId={entry.acpRegistryAgentId}
+        acpRegistryIconUrl={entry.acpRegistryIconUrl}
+        showBadge={props.showInstanceBadge}
         size="compact"
         iconClassName="opacity-60"
       />
@@ -1109,47 +1102,55 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     isActive: props.isActive,
   });
 
-  const title = isRenaming ? (
-    <ThreadRenameInput
-      title={renamingTitle}
-      onTitleChange={onRenameTitleChange}
-      onCommit={() => onCommitRename(threadRef, renamingTitle)}
-      onCancel={onCancelRename}
-    />
-  ) : (
+  // The direction is on the wrapper so a right-to-left title keeps its side and the icon follows it.
+  const title = (
     <span
-      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-      className={cn(
-        "min-w-0 flex-1 text-start text-sm transition-opacity motion-reduce:transition-none",
-        shouldRecede ? "font-normal" : "font-medium",
-        isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
-          : variant !== "slim"
-            ? cn(
-                "truncate",
-                shouldRecede
-                  ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-foreground/95"
-                    : "text-foreground",
-              )
-            : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive || isWoke || status === "input" || status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
-              ),
-      )}
-      dir={textDirection(thread.title)}
+      className="flex min-w-0 flex-1 items-center gap-1.5"
+      dir={isRenaming ? undefined : textDirection(thread.title)}
     >
-      {thread.title}
-      {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-      ) : null}
+      {isRenaming ? (
+        <ThreadRenameInput
+          title={renamingTitle}
+          onTitleChange={onRenameTitleChange}
+          onCommit={() => onCommitRename(threadRef, renamingTitle)}
+          onCancel={onCancelRename}
+        />
+      ) : (
+        <span
+          ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+          className={cn(
+            "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+            shouldRecede ? "font-normal" : "font-medium",
+            isRegeneratingTitle
+              ? "relative truncate text-muted-foreground"
+              : variant !== "slim"
+                ? cn(
+                    "truncate",
+                    shouldRecede
+                      ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
+                      : status === "failed" && !isUnread && !isWoke
+                        ? "text-foreground/95"
+                        : "text-foreground",
+                  )
+                : cn(
+                    "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                    shouldRecede
+                      ? "text-secondary-label"
+                      : props.isActive || isWoke || status === "input" || status === "request"
+                        ? "text-foreground"
+                        : isUnread
+                          ? "text-muted-foreground"
+                          : "text-secondary-label/70",
+                  ),
+          )}
+        >
+          {thread.title}
+          {isRegeneratingTitle ? (
+            <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+          ) : null}
+        </span>
+      )}
+      <SidebarProviderIcon entry={providerEntry} showInstanceBadge={showInstanceBadge} />
     </span>
   );
 
@@ -1311,7 +1312,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
 
   const diff = latestRunDiff(thread);
-  // Only the trailing icons would remain, so the row moves them to the title line instead.
   const metaLineEmpty =
     props.environmentLabel === null &&
     prBadge === null &&
@@ -1341,25 +1341,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
         </span>
       ) : null}
-      <span
-        aria-hidden
-        className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
-      >
-        <SidebarProviderIcon
-          thread={thread}
-          providerEntryByInstanceId={props.providerEntryByInstanceId}
-        />
-      </span>
     </div>
   );
-  const titleLineIcons = metaLineEmpty ? (
-    <span aria-hidden className="inline-flex shrink-0 items-center gap-1">
-      <SidebarProviderIcon
-        thread={thread}
-        providerEntryByInstanceId={props.providerEntryByInstanceId}
-      />
-    </span>
-  ) : null;
 
   if (variant !== "card") {
     const multiline = variant === "folder-multiline";
@@ -1424,7 +1407,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {draftIndicator}
             {title}
-            {multiline ? titleLineIcons : null}
             {pinIndicator}
             {hostPressureIcon}
             {multiline ? null : terminalStatusIcon}
@@ -1790,7 +1772,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <T>Regenerating title</T>
               </span>
             ) : null}
-            {titleLineIcons}
           </div>
           {metaLine}
         </div>
@@ -1988,22 +1969,27 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2.5">
-            <span
-              ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-              className={cn(
-                "min-w-0 flex-1 truncate",
-                props.isSettled ? "font-normal" : "font-medium",
-                isRegeneratingTitle
-                  ? "relative text-muted-foreground"
-                  : props.isSettled && !props.isHighlighted && !props.isRouteActive
-                    ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
-                    : "text-foreground",
-              )}
-            >
-              {thread.title}
-              {isRegeneratingTitle ? (
-                <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-              ) : null}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span
+                ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+                className={cn(
+                  "min-w-0 truncate",
+                  props.isSettled ? "font-normal" : "font-medium",
+                  isRegeneratingTitle
+                    ? "relative text-muted-foreground"
+                    : props.isSettled && !props.isHighlighted && !props.isRouteActive
+                      ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
+                      : "text-foreground",
+                )}
+              >
+                {thread.title}
+                {isRegeneratingTitle ? (
+                  <ActivityShimmerOverlay className="truncate">
+                    {thread.title}
+                  </ActivityShimmerOverlay>
+                ) : null}
+              </span>
+              <SidebarProviderIcon entry={providerEntry} showInstanceBadge={showInstanceBadge} />
             </span>
             <span id={`${props.resultId}-pr`} className="contents">
               <ThreadSearchPullRequestNumber
