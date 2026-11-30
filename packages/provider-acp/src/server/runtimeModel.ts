@@ -1453,12 +1453,20 @@ export function withUnknownChangedPaths(
   return { ...(tracked ?? { toolCallId, data: {} }), changedPaths: "unknown" };
 }
 
-/** The command as agy sends it, under a generic title, untouched for the approval card. */
-function permissionCommandLine(rawInput: unknown): string | undefined {
-  if (!isRecord(rawInput)) return undefined;
-  return [rawInput.CommandLine, rawInput.command_line, rawInput.commandLine].find(
-    (value): value is string => typeof value === "string" && value.trim().length > 0,
-  );
+/**
+ * The command agy would run, untouched for the approval card. Other agents may send the generic
+ * `command_line` and `commandLine` beside the fields they run, so those only outrank a title.
+ */
+function permissionCommandLine(rawInput: unknown, kind: string): string | undefined {
+  if (kind !== "execute" || !isRecord(rawInput)) return undefined;
+  const native = normalizeCommandLine(rawInput.CommandLine);
+  if (native !== undefined) return native;
+  if (extractToolCallCommand(rawInput, undefined, kind, true) !== undefined) return undefined;
+  return normalizeCommandLine(rawInput.command_line) ?? normalizeCommandLine(rawInput.commandLine);
+}
+
+function normalizeCommandLine(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
 
 export function parsePermissionRequest(
@@ -1482,7 +1490,7 @@ export function parsePermissionRequest(
   // a trailing carriage return is part of what would run.
   const sentTitle = params.toolCall.title ?? undefined;
   const detail =
-    permissionCommandLine(params.toolCall.rawInput) ??
+    permissionCommandLine(params.toolCall.rawInput, kind) ??
     (toolCall?.command === undefined
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
