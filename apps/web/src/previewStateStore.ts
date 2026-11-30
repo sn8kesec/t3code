@@ -5,6 +5,7 @@ import {
   type DesktopPreviewFavicon,
   type PreviewEvent,
   type PreviewListResult,
+  type PreviewRenderedViewportSize,
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -25,6 +26,7 @@ export interface DesktopPreviewOverlay {
   audioMuted: boolean;
   audible: boolean;
   controller: "human" | "agent" | "none";
+  streamViewport?: PreviewRenderedViewportSize | null;
   favicon: DesktopPreviewFavicon | null;
 }
 
@@ -410,6 +412,8 @@ function isPreviewStateEqual(
       previous.audioMuted === next.audioMuted &&
       previous.audible === next.audible &&
       previous.controller === next.controller &&
+      previous.streamViewport?.width === next.streamViewport?.width &&
+      previous.streamViewport?.height === next.streamViewport?.height &&
       previous.favicon?.dataUrl === next.favicon?.dataUrl &&
       previous.favicon?.pageUrl === next.favicon?.pageUrl &&
       previous.favicon?.capturedAt === next.favicon?.capturedAt)

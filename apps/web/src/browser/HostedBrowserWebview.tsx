@@ -1,5 +1,6 @@
 import type {
   DesktopPreviewColorScheme,
+  PreviewRenderedViewportSize,
   PreviewViewportSetting,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -64,6 +65,7 @@ export function HostedBrowserWebview(props: {
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
   readonly profileId: string | undefined;
   readonly zoomFactor: number;
+  readonly streamViewport?: PreviewRenderedViewportSize | null;
   readonly serverDriven?: boolean;
   readonly serverRendering?: {
     readonly colorScheme: DesktopPreviewColorScheme;
@@ -78,6 +80,7 @@ export function HostedBrowserWebview(props: {
     viewport,
     pictureInPicture,
     zoomFactor,
+    streamViewport,
     profileId,
     serverDriven = false,
     serverRendering,
@@ -247,8 +250,12 @@ export function HostedBrowserWebview(props: {
   };
   const content = presentation.content;
   const windowSize = useViewportSize();
+  const streamLayout =
+    serverDriven && viewport._tag === "fill" && streamViewport
+      ? { _tag: "freeform" as const, ...streamViewport }
+      : null;
   const { width: hiddenWidth, height: hiddenHeight } = resolveHiddenBrowserViewportSize({
-    setting: viewport,
+    setting: streamLayout ?? viewport,
     zoomFactor: layoutZoomFactor,
     content,
     lastRect,
@@ -277,8 +284,10 @@ export function HostedBrowserWebview(props: {
     presentation.fitSourceContent && lastRect
       ? resolveFittedBrowserViewport(viewport, presentation.fittedSourceContent, layoutZoomFactor)
       : null;
-  const layout =
-    fittedSourceViewport && lastRect
+  const fittedViewport = streamLayout ?? fittedSourceViewport;
+  const layout = streamLayout
+    ? resolveBrowserViewportLayout(containerSize, streamLayout, layoutZoomFactor)
+    : fittedSourceViewport && lastRect
       ? resolveBrowserViewportLayout(lastRect, fittedSourceViewport, layoutZoomFactor)
       : viewportLayout;
 
@@ -416,15 +425,15 @@ export function HostedBrowserWebview(props: {
             data-preview-viewport-mode={effectiveViewport._tag}
             data-preview-viewport-key={browserViewportSettingKey(effectiveViewport)}
             data-preview-css-width={
-              fittedSourceViewport
-                ? fittedSourceViewport.width
+              fittedViewport
+                ? fittedViewport.width
                 : effectiveViewport._tag === "fill"
                   ? Math.max(1, Math.round(layout.viewportWidth / layoutZoomFactor))
                   : effectiveViewport.width
             }
             data-preview-css-height={
-              fittedSourceViewport
-                ? fittedSourceViewport.height
+              fittedViewport
+                ? fittedViewport.height
                 : effectiveViewport._tag === "fill"
                   ? Math.max(1, Math.round(layout.viewportHeight / layoutZoomFactor))
                   : effectiveViewport.height

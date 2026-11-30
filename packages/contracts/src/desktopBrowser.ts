@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { PreviewRenderedViewportSize } from "./preview.ts";
 
 const TabKey = {
   threadId: TrimmedNonEmptyString,
@@ -31,6 +32,11 @@ export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 export const DesktopBrowserCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("cdp"), ...TabKey, message: Schema.String }),
   Schema.Struct({ type: Schema.Literal("release"), ...TabKey }),
+  Schema.Struct({
+    type: Schema.Literal("streamViewport"),
+    ...TabKey,
+    size: Schema.NullOr(PreviewRenderedViewportSize),
+  }),
   Schema.Struct({
     type: Schema.Literal("pointer"),
     ...TabKey,

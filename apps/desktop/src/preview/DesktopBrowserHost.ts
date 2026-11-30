@@ -5,6 +5,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationLoadError,
+  type PreviewRenderedViewportSize,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
@@ -62,6 +63,7 @@ export interface DesktopBrowserTabDebugger {
   readonly cookiesCleared?: () => Promise<void>;
   /** Whether the person at this window is annotating the page, whose overlay is theirs alone. */
   readonly annotating?: () => boolean;
+  readonly streamViewport?: (size: PreviewRenderedViewportSize | null) => Effect.Effect<void>;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -812,27 +814,31 @@ export const make = Effect.gen(function* () {
   };
 
   const handleCommandLine = (line: string) =>
-    Effect.sync(() => {
+    Effect.suspend(() => {
       const command = decodeCommand(line);
-      if (Option.isNone(command)) return;
+      if (Option.isNone(command)) return Effect.void;
       if (command.value.type === "turn") {
         if (command.value.active) agentTurns.add(command.value.threadId);
         else endAgentTurn(command.value.threadId);
-        return;
+        return Effect.void;
       }
       const tab = tabs.get(keyOf(command.value));
-      if (!tab) return;
+      if (!tab) return Effect.void;
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
         runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
-        return;
+        return Effect.void;
+      }
+      if (command.value.type === "streamViewport") {
+        return tab.debuggee.streamViewport?.(command.value.size) ?? Effect.void;
       }
       if (command.value.type === "release") {
         dropRelay(tab);
-        return;
+        return tab.debuggee.streamViewport?.(null) ?? Effect.void;
       }
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
+      return Effect.void;
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {
@@ -853,9 +859,11 @@ export const make = Effect.gen(function* () {
       (tab) => {
         dropRelay(tab);
         // Announced once its first page is up.
-        if (tab.stopWaiting !== null) return Effect.void;
+        const resetViewport = tab.debuggee.streamViewport?.(null) ?? Effect.void;
+        if (tab.stopWaiting !== null) return resetViewport;
         const shown = shownTabs.get(keyOf(tab.key));
-        return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
+        return resetViewport.pipe(
+          Effect.andThen(PubSub.publish(outbox, { type: "attached", ...tab.key })),
           Effect.andThen(
             shown !== undefined
               ? PubSub.publish(outbox, { type: "shown", ...tab.key, shown })

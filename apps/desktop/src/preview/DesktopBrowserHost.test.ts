@@ -344,6 +344,29 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("sets the streamed viewport on its guest and resets it when the relay closes", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      const streamViewport = vi.fn(() => Effect.void);
+      const otherViewport = vi.fn(() => Effect.void);
+      host.attach(key, { ...makeDebuggee().tab, streamViewport });
+      host.attach(
+        { ...key, tabId: "tab-2" },
+        {
+          ...makeDebuggee().tab,
+          streamViewport: otherViewport,
+        },
+      );
+
+      const size = { width: 539, height: 710 };
+      yield* host.handleCommandLine(encodeJson({ type: "streamViewport", ...key, size }));
+      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+
+      expect(streamViewport.mock.calls).toEqual([[size], [null]]);
+      expect(otherViewport).not.toHaveBeenCalled();
+    }),
+  );
+
   it.effect("sends a page one screenshot at a time", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;

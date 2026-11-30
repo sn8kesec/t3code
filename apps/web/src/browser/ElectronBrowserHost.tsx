@@ -54,6 +54,7 @@ function hostedBrowserSessions(
             pictureInPicture:
               previewState.desktopByTabId[snapshot.tabId]?.pictureInPicture ?? false,
             zoomFactor: previewState.desktopByTabId[snapshot.tabId]?.zoomFactor ?? 1,
+            streamViewport: previewState.desktopByTabId[snapshot.tabId]?.streamViewport ?? null,
           }))
       : [];
   });
@@ -140,7 +141,8 @@ export function ElectronBrowserHost() {
   if (!isElectron) return null;
   return (
     <div className="contents" data-electron-browser-host>
-      {sessions.map(({ threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor }) => {
+      {sessions.map((session) => {
+        const { threadRef, snapshot, runtimeTabId, pictureInPicture, zoomFactor } = session;
         const url = snapshot.navStatus._tag === "Idle" ? null : snapshot.navStatus.url;
         return (
           <AuthorizedBrowserWebview
@@ -153,6 +155,7 @@ export function ElectronBrowserHost() {
             pictureInPicture={pictureInPicture}
             profileId={snapshot.profileId}
             zoomFactor={zoomFactor}
+            streamViewport={session.streamViewport}
             serverDriven={snapshot.runtime === "server"}
             {...(snapshot.runtime === "server"
               ? {

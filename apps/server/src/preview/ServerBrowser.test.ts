@@ -436,6 +436,9 @@ const shownDesktopTabs = new (class extends Set<string> {
 const releasedDesktopTabs: Array<string> = [];
 const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
 const desktopTurns = new NodeEvents.EventEmitter();
+const setDesktopStreamViewport = vi.fn<
+  DesktopChannel.DesktopBrowserChannel["Service"]["streamViewport"]
+>(() => Effect.void);
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
@@ -531,6 +534,7 @@ const dependencies = Layer.mergeAll(
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
     loadFailure: (key) => desktopLoadFailures.get(key.tabId),
+    streamViewport: setDesktopStreamViewport,
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
         Effect.sync(() => {
@@ -615,6 +619,7 @@ beforeEach(() => {
   desktopTabs.clear();
   shownDesktopTabs.clear();
   desktopLoadFailures.clear();
+  setDesktopStreamViewport.mockReset();
   desktopRendersNext = false;
   desktopAttachesLate = false;
   desktopAttachWaiting = Promise.withResolvers<void>();
@@ -3486,6 +3491,62 @@ it.effect(
         ]);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a controlling streamed viewer sizes a desktop tab in Fill", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser } = yield* ready;
+      const { tabId, viewer, resize } = yield* openDesktopViewer;
+      let nativeSize = { width: 1536, height: 960 };
+      yield* resize(1536, 960);
+      setDesktopStreamViewport.mockImplementation((_key, size) => {
+        const { width, height } = size ?? nativeSize;
+        return resize(width, height);
+      });
+
+      const status = broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const sized = (width: number, height: number) => ({ type: "resize", width, height });
+      yield* viewer.input(sized(539, 710));
+      expect(yield* status).toMatchObject({
+        control: { owner: "human" },
+        viewportSetting: { _tag: "fill" },
+        viewport: { width: 539, height: 710 },
+      });
+      expect(viewportSizes(yield* Queue.takeAll(viewer.output))).toContain("539x710");
+      yield* viewer.input(sized(919, 835));
+      expect((yield* status).viewport).toEqual({ width: 919, height: 835 });
+
+      const other = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* other.input(sized(462, 835));
+      expect((yield* status).viewport).toEqual({ width: 919, height: 835 });
+
+      const preset = { _tag: "preset", presetId: "iphone-se", width: 375, height: 667 };
+      yield* viewer.input({ type: "viewport", setting: preset });
+      yield* resize(preset.width, preset.height);
+      yield* viewer.input(sized(700, 750));
+      expect(yield* status).toMatchObject({
+        viewportSetting: preset,
+        viewport: { width: 375, height: 667 },
+      });
+      nativeSize = { width: 1100, height: 800 };
+      yield* viewer.input({ type: "viewport", setting: { _tag: "fill" } });
+      expect((yield* status).viewport).toEqual({ width: 700, height: 750 });
+
+      yield* viewer.input({ type: "releaseControl" });
+      expect((yield* status).viewport).toEqual(nativeSize);
+      yield* other.input({ type: "takeControl" });
+      yield* other.input(sized(462, 835));
+      expect((yield* status).viewport).toEqual({ width: 462, height: 835 });
+      yield* viewer.input(sized(919, 835));
+      expect((yield* status).viewport).toEqual({ width: 462, height: 835 });
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>

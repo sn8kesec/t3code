@@ -25,6 +25,7 @@ import type {
   DesktopPreviewTabDefaults,
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
+  PreviewRenderedViewportSize,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
@@ -120,6 +121,7 @@ export interface PreviewTabState {
   audible: boolean;
   controller: "human" | "agent" | "none";
   capturing: boolean;
+  streamViewport?: PreviewRenderedViewportSize | null;
   favicon?: DesktopPreviewFavicon;
   serverTab?: { readonly threadId: string; readonly tabId: string };
   updatedAt: string;
@@ -2079,7 +2081,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               return [Option.none<PreviewTabState>(), tabs] as const;
             }
             const { favicon: _favicon, ...currentWithoutFavicon } = current;
-            const next: PreviewTabState = { ...currentWithoutFavicon, webContentsId: null };
+            const next: PreviewTabState = {
+              ...currentWithoutFavicon,
+              webContentsId: null,
+              streamViewport: null,
+            };
             return [
               Option.some(next),
               replaceMap(tabs, (copy) => {
@@ -2588,6 +2594,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           debugger: control.debugger,
           cookiesCleared: () => runPromise(browserSession.cookiesCleared(wc.session)),
           annotating: () => Ref.getUnsafe(pickSessionsRef).has(tabId),
+          streamViewport: Effect.fn("PreviewManager.streamViewport")(function* (streamViewport) {
+            const current = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+            if (
+              current?.webContentsId !== wc.id ||
+              (current.streamViewport?.width === streamViewport?.width &&
+                current.streamViewport?.height === streamViewport?.height)
+            ) {
+              return;
+            }
+            yield* update(tabId, { streamViewport });
+          }),
         });
         // CDP cannot recover a failure that happened before it attached.
         const { navStatus } = afterAttach;
