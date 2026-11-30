@@ -18,7 +18,9 @@ import {
 } from "./AntigravityProtocol.ts";
 import {
   mergeToolCallState,
+  parsePermissionRequest,
   parseSessionUpdateEvent,
+  permissionRequestDetail,
 } from "@t3tools/provider-acp/server/runtimeModel";
 import { acpToolCallDiffPatch } from "@t3tools/provider-acp/server/adapter";
 import { acpChangedPathsOfToolCall } from "@t3tools/provider-acp/server/clientPolicy";
@@ -202,6 +204,24 @@ describe("Antigravity permissions and questions", () => {
       { optionId: "stop-this-command", name: "Deny", kind: "reject_once" },
     ],
   } satisfies EffectAcpSchema.RequestPermissionRequest;
+
+  it("shows the command line agy sends under a generic title on the approval card", () => {
+    const parsed = parsePermissionRequest({
+      ...permissionRequest,
+      toolCall: {
+        toolCallId: "command-2",
+        kind: "execute",
+        title: "Ran command",
+        status: "pending",
+        rawInput: { CommandLine: "xreview pr 17 --author-family gemini", Cwd: "/workspace" },
+      },
+    });
+
+    expect(parsed.detail).toBe("Ran command");
+    expect(permissionRequestDetail(parsed, normalizeAntigravityToolCall)).toBe(
+      "xreview pr 17 --author-family gemini",
+    );
+  });
 
   it("surfaces the agent's prompt injection warning on the remembered approval", () => {
     const risky = {

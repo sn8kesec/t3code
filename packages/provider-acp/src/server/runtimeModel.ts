@@ -1490,6 +1490,27 @@ export function parsePermissionRequest(
   };
 }
 
+/**
+ * The approval card text for a parsed request. Some agents name the command only in fields this
+ * module does not read (agy sends `rawInput.CommandLine` under the title "Ran command"), so the
+ * provider's own tool reading supplies it. Edits are skipped because that reading may load the file.
+ */
+export function permissionRequestDetail(
+  parsed: AcpPermissionRequest,
+  normalizeToolCall: ((toolCall: AcpToolCallState) => AcpToolCallState) | undefined,
+): string | undefined {
+  const toolCall = parsed.toolCall;
+  if (
+    toolCall === undefined ||
+    toolCall.command !== undefined ||
+    toolCall.kind === "edit" ||
+    normalizeToolCall === undefined
+  ) {
+    return parsed.detail;
+  }
+  return normalizeToolCall(toolCall).command ?? parsed.detail;
+}
+
 export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotification): boolean {
   const meta = params._meta;
   return isRecord(meta) && meta.isReplay === true;

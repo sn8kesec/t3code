@@ -12,6 +12,7 @@ import {
   MAX_UNREAD_TOOL_CALLS,
   mergeToolCallState,
   parsePermissionRequest,
+  permissionRequestDetail,
   parseSessionModeState,
   parseSessionUpdateEvent,
   sessionModelStateFromInitialize,
@@ -549,6 +550,43 @@ describe("AcpRuntimeModel", () => {
         command: "cat package.json",
       },
     });
+  });
+
+  it("asks the provider's tool reading for a command only when the request names none", () => {
+    const options = [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] as const;
+    const fromNative = (
+      toolCall: NonNullable<ReturnType<typeof parsePermissionRequest>["toolCall"]>,
+    ) => ({
+      ...toolCall,
+      command: "npm test",
+    });
+    const generic = parsePermissionRequest({
+      sessionId: "session-1",
+      options: [...options],
+      toolCall: {
+        toolCallId: "tool-1",
+        kind: "execute",
+        title: "Ran command",
+        rawInput: { Line: "npm test" },
+      },
+    });
+    expect(permissionRequestDetail(generic, undefined)).toBe("Ran command");
+    expect(permissionRequestDetail(generic, fromNative)).toBe("npm test");
+
+    const named = parsePermissionRequest({
+      sessionId: "session-1",
+      options: [...options],
+      toolCall: { toolCallId: "tool-2", kind: "execute", rawInput: { command: "git status" } },
+    });
+    expect(permissionRequestDetail(named, fromNative)).toBe("git status");
+
+    const edit = parsePermissionRequest({
+      sessionId: "session-1",
+      options: [...options],
+      toolCall: { toolCallId: "tool-3", kind: "edit", title: "Edit app.ts" },
+    });
+    expect(permissionRequestDetail(edit, fromNative)).toBe(edit.detail);
+    expect(edit.detail).not.toBe("npm test");
   });
 
   it("keeps an explicit permission request kind over the tracked tool call's kind", () => {
