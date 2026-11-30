@@ -40,7 +40,7 @@ Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybin
 
 ## Jump to the start of the latest reply
 
-`chat.jumpToReplyStart` (default `mod+alt+arrowup`) scrolls the open thread to the first line of the agent's latest reply, where the summary of a finished turn usually is. The **Start of reply** button above the composer does the same and appears whenever that line is off screen.
+`chat.jumpToReplyStart` (default `mod+alt+arrowup`) scrolls the open thread to the first line of the agent's latest reply, where the summary of a finished turn usually is. The **Start of reply** button above the composer does the same and appears whenever that line has scrolled above the view.
 
 ## Hardware keyboards on iPad and Android
 
