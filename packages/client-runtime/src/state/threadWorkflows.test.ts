@@ -5,6 +5,7 @@ import {
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
+  resolveActionableProposedPlan,
   resolveLatestMergeBackRun,
   threadCanSteer,
   threadSupportsProviderHandoff,
@@ -34,6 +35,27 @@ const capabilities = (input?: {
   }) as never;
 
 describe("thread workflows", () => {
+  it("does not implement a proposal after a later turn has started", () => {
+    const item = { type: "proposed_plan", runId: "planning", planId: "plan", streaming: false };
+    const projection = {
+      thread: { id: "thread" },
+      visibleTurnItems: [{ sourceThreadId: "thread", item }],
+      plans: [{ id: "plan", kind: "proposed_plan", status: "active" }],
+      runs: [{ id: "planning", ordinal: 1, startedAt: "2026-01-01T00:00:00Z" }],
+      messages: [],
+    };
+    expect(resolveActionableProposedPlan(projection as never)).toBe(item);
+    expect(
+      resolveActionableProposedPlan({
+        ...projection,
+        runs: [
+          ...projection.runs,
+          { id: "unrelated", ordinal: 2, startedAt: "2026-01-01T00:01:00Z" },
+        ],
+      } as never),
+    ).toBeUndefined();
+  });
+
   it.each([
     ["queue only", { queued: true }, false, false, false],
     ["session still attaching", undefined, false, false, true],

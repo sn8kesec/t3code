@@ -31,7 +31,6 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -104,6 +103,7 @@ import {
   setFreshSessionPending,
   useComposerDraft,
   useComposerDraftSettings,
+  updateComposerDraftSettings,
 } from "./use-composer-drafts";
 import {
   isClearComposerCommand,
@@ -352,6 +352,20 @@ export function useThreadComposerState(input: {
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
+  const localInteractionMode = threadDraftSettings.interactionMode;
+  const serverInteractionMode = selectedThread?.interactionMode;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the local choice after the authoritative thread echoes it
+  useEffect(() => {
+    if (
+      selectedThreadKey === null ||
+      localInteractionMode === undefined ||
+      localInteractionMode !== serverInteractionMode
+    )
+      return;
+    if (getComposerDraftSnapshot(selectedThreadKey).interactionMode === localInteractionMode) {
+      updateComposerDraftSettings(selectedThreadKey, { interactionMode: undefined });
+    }
+  }, [selectedThreadKey, localInteractionMode, serverInteractionMode]);
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
   const pendingHandoff = resolvePendingHandoff(
@@ -1031,7 +1045,7 @@ export function useThreadComposerState(input: {
       attachments: [],
       modelSelection,
       runtimeMode: thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: thread.interactionMode,
       createdAt: metadata.createdAt,
     });
     return messageId;

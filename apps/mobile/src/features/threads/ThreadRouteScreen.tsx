@@ -715,6 +715,7 @@ function ThreadRouteContent(
     selectedThreadDetail?.runs.some((run) => run.status === "queued") ?? false;
   const canImplementPlan =
     proposedPlan !== undefined &&
+    routeConnectionState === "connected" &&
     canOperateThread &&
     !composer.activeThreadBusy &&
     !queueHasPendingRuns &&

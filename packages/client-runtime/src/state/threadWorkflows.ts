@@ -163,13 +163,29 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 }
 
 export function resolveActionableProposedPlan(
-  projection: Pick<Projection, "thread" | "plans" | "visibleTurnItems"> | null | undefined,
+  projection:
+    | Pick<Projection, "thread" | "plans" | "visibleTurnItems" | "runs" | "messages">
+    | null
+    | undefined,
 ) {
   if (!projection) return undefined;
   const latest = projection.visibleTurnItems.findLast(
     (row) => row.sourceThreadId === projection.thread.id && row.item.type === "proposed_plan",
   )?.item;
   if (latest?.type !== "proposed_plan" || latest.streaming) return undefined;
+  const proposalRun = projection.runs.find((run) => run.id === latest.runId);
+  if (
+    !proposalRun ||
+    projection.runs.some(
+      (run) =>
+        run.ordinal > proposalRun.ordinal &&
+        run.startedAt !== null &&
+        !projection.messages.some(
+          (message) => message.id === run.userMessageId && isCompactionCommandMessage(message),
+        ),
+    )
+  )
+    return undefined;
   return projection.plans.some(
     (plan) =>
       plan.id === latest.planId && plan.kind === "proposed_plan" && plan.status === "active",
