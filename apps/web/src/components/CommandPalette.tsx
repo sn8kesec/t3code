@@ -88,7 +88,7 @@ import {
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { jumpToReplyStart } from "./chat/replyStartJump";
+import { canJumpToReplyStart, jumpToReplyStart } from "./chat/replyStartJump";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -1502,7 +1502,8 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThreadKey !== null) {
+  // Read when the palette renders: it mounts its items on open, after the timeline.
+  if (activeThreadKey !== null && canJumpToReplyStart()) {
     actionItems.push({
       kind: "action",
       value: "jump-to-reply-start",

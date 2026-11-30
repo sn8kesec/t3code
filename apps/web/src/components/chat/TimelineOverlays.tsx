@@ -21,8 +21,8 @@ export function WorkspaceFileDropOverlay() {
 }
 
 /**
- * Sits `bottom` pixels up, clear of the composer and its attached banners. The summary names
- * what waits at the end of the timeline, which is out of view while it shows.
+ * Sits `bottom` pixels up, clear of the composer and its attached banners. Each button shows
+ * only while its target is out of view; the summary names what waits at the end of the timeline.
  */
 export function TimelineJumpButtons(props: {
   readonly bottom: number;

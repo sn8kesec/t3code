@@ -1,14 +1,24 @@
 // The chat view owns the timeline's scroll; the command palette reaches it here.
-let activeJump: (() => boolean) | null = null;
+interface ReplyStartJump {
+  readonly hasReply: () => boolean;
+  /** False when the thread has no reply yet. */
+  readonly jump: () => boolean;
+}
 
-export function registerReplyStartJump(jump: () => boolean): () => void {
-  activeJump = jump;
+let active: ReplyStartJump | null = null;
+
+export function registerReplyStartJump(jump: ReplyStartJump): () => void {
+  active = jump;
   return () => {
-    if (activeJump === jump) activeJump = null;
+    if (active === jump) active = null;
   };
 }
 
-/** False when no chat view is mounted or its thread has no reply yet. */
+/** Whether a mounted chat view shows a reply to jump to. */
+export function canJumpToReplyStart(): boolean {
+  return active?.hasReply() ?? false;
+}
+
 export function jumpToReplyStart(): boolean {
-  return activeJump?.() ?? false;
+  return active?.jump() ?? false;
 }

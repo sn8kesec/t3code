@@ -147,6 +147,23 @@ function sameRunObservation(
   );
 }
 
+function latestReplyRowIndex(list: LegendListRef | null): number | null {
+  const rows = list?.getState().data as ReadonlyArray<MessagesTimelineRow> | undefined;
+  return rows ? resolveLatestReplyRowIndex(rows) : null;
+}
+
+/** Puts the first line of the latest reply at the top; false when the list shows no reply. */
+export function jumpListToLatestReply(list: LegendListRef | null): boolean {
+  const index = latestReplyRowIndex(list);
+  if (!list || index === null) return false;
+  void list.scrollToIndex({
+    index,
+    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+  });
+  return true;
+}
+
 interface TimelineFollowInput {
   readonly legendListRef: RefObject<LegendListRef | null>;
   readonly composerTimelineInset: number;
@@ -345,19 +362,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     });
   };
   const scrollToEndStable = useStableCallback(scrollToEnd);
-  /** Puts the first line of the latest reply at the top; false when there is no reply. */
+  const hasReply = () => latestReplyRowIndex(legendListRef.current) !== null;
   const jumpToReplyStart = () => {
-    const list = legendListRef.current;
-    const rows = list?.getState().data as ReadonlyArray<MessagesTimelineRow> | undefined;
-    const index = rows ? resolveLatestReplyRowIndex(rows) : null;
-    if (!list || index === null) return false;
+    if (!hasReply()) return false;
     viewportRef.current?.navigate({ releasesFollow: true });
-    void list.scrollToIndex({
-      index,
-      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-    });
-    return true;
+    return jumpListToLatestReply(legendListRef.current);
   };
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
@@ -569,6 +578,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onComposerPageScrollReleaseStable,
     scrollToEnd,
     showJumpToReplyStart,
+    hasReply,
     jumpToReplyStart,
     onReplyStartAboveChangeStable,
     onTimelineAnchorReadyStable,

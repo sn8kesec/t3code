@@ -40,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { jumpListToLatestReply } from "./useTimelineFollow";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -1088,6 +1089,13 @@ describe("MessagesTimeline messages", () => {
     viewport.scrollTop = 0;
     await vi.waitFor(() => expect(reports.at(-1)).toBe(false));
     expect(screen.text()).toContain("Paragraph 0.");
+  });
+
+  it("has nothing to jump to before the first reply", async () => {
+    setup();
+    const props = baseProps();
+    await using _screen = await renderTimeline([message("Question", {}, "user-1")], props);
+    expect(jumpListToLatestReply(props.listRef.current)).toBe(false);
   });
 
   it("keeps minimap marks apart in a thread with many user messages", async () => {

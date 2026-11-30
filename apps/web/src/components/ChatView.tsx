@@ -2293,6 +2293,7 @@ export default function ChatView(props: ChatViewProps) {
     onComposerPageScrollReleaseStable,
     scrollToEnd,
     showJumpToReplyStart,
+    hasReply,
     jumpToReplyStart,
     onReplyStartAboveChangeStable,
     onTimelineAnchorReadyStable,
@@ -2317,10 +2318,14 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
   const jumpToReplyStartStable = useStableCallback(jumpToReplyStart);
+  const hasReplyStable = useStableCallback(hasReply);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this chat view's scroll with the command palette's jump action
   useEffect(
-    () => (embedded ? undefined : registerReplyStartJump(jumpToReplyStartStable)),
-    [embedded, jumpToReplyStartStable],
+    () =>
+      embedded
+        ? undefined
+        : registerReplyStartJump({ hasReply: hasReplyStable, jump: jumpToReplyStartStable }),
+    [embedded, hasReplyStable, jumpToReplyStartStable],
   );
 
   useFocusComposerOnThreadOpen(
