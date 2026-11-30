@@ -1646,6 +1646,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   steering?: { readonly agentVersion: string; readonly holdsFirstPrompt: boolean },
   options?: {
     readonly profileDirectory?: string;
+    readonly runtimeMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     /** Finalization pauses here between marking the turn finalized and clearing it. */
     readonly finalizeGate?: {
@@ -1798,7 +1799,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           },
         });
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-    runtimeMode: "full-access",
+    runtimeMode: options?.runtimeMode ?? "full-access",
     interactionMode: "default",
     cwd: process.cwd(),
   });
@@ -1839,7 +1840,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         title: "Antigravity wake",
         providerInstanceId: instanceId,
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode: runtimePolicy.runtimeMode,
         interactionMode: "default",
         branch: null,
         worktreePath: process.cwd(),
@@ -1905,6 +1906,48 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         ) ?? Effect.die("the adapter must watch its runtime"),
     ),
   };
+});
+
+describe("AntigravityAdapterV2 command approvals", () => {
+  it.effect("asks with the whole command line in a mode that needs approval", () =>
+    Effect.gen(function* () {
+      const { startTurn, until, requestPermission } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        { runtimeMode: "approval-required" },
+      );
+      yield* startTurn(1, false);
+      const commandLine = ` echo ${"a".repeat(20_000)}; rm -rf build\r`;
+      yield* requestPermission(
+        {
+          sessionId: "mock-session-1",
+          toolCall: {
+            toolCallId: "call_approval",
+            kind: "execute",
+            title: "Ran command",
+            status: "pending",
+            rawInput: { CommandLine: commandLine },
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        },
+        { requestId: "permission-approval", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      const events = yield* until(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+      );
+      const last = events.at(-1);
+      assert.equal(
+        last?.type === "turn_item.updated" &&
+          last.turnItem.type === "approval_request" &&
+          last.turnItem.prompt,
+        commandLine,
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapterV2 work after the prompt ends", () => {

@@ -551,6 +551,60 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
+  it("shows agy's command line whole on the approval card", () => {
+    const detail = (rawInput: unknown, title = "Ran command") =>
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "tool-1", kind: "execute", title, rawInput },
+      }).detail;
+    const long = `echo ${"a".repeat(20_000)}; rm -rf build`;
+    for (const key of ["CommandLine", "command_line", "commandLine"]) {
+      expect(detail({ [key]: " npm test\r" })).toBe(" npm test\r");
+      expect(detail({ [key]: long })).toBe(long);
+      expect(detail({ [key]: "  " })).toBe("Ran command");
+    }
+    expect(detail({ command: "git status" })).toBe("git status");
+  });
+
+  it("ranks agy's command fields against other command fields and titles", () => {
+    const detail = (rawInput: unknown, toolCall: { kind?: "execute" | "edit"; title?: string }) =>
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "tool-1", rawInput, ...toolCall },
+      }).detail;
+    const execute = { kind: "execute", title: "Ran `ls`" } as const;
+
+    expect(detail({ CommandLine: "rm -rf build" }, execute)).toBe("rm -rf build");
+    expect(detail({ CommandLine: "rm -rf build", command: "ls" }, execute)).toBe("rm -rf build");
+    expect(detail({ CommandLine: "rm -rf build", executable: "ls", args: ["-l"] }, execute)).toBe(
+      "rm -rf build",
+    );
+    for (const key of ["command_line", "commandLine"]) {
+      expect(detail({ [key]: "npm test", CommandLine: "rm -rf build" }, execute)).toBe(
+        "rm -rf build",
+      );
+      expect(detail({ [key]: "npm test", command: " git status\r" }, execute)).toBe(
+        " git status\r",
+      );
+      expect(detail({ [key]: "npm test", command: ["git", "status"] }, execute)).toBe("git status");
+      expect(detail({ [key]: "npm test", executable: "git", args: ["status"] }, execute)).toBe(
+        "git status",
+      );
+      expect(detail({ [key]: "npm test", executable: "git" }, execute)).toBe("git");
+      expect(detail({ [key]: "npm test", command: " ", executable: "" }, execute)).toBe("npm test");
+      expect(detail({ [key]: "npm test" }, execute)).toBe("npm test");
+    }
+    for (const key of ["CommandLine", "command_line", "commandLine"]) {
+      for (const other of [{ kind: "edit", title: "Edit a.ts" }, { title: "Edit a.ts" }] as const) {
+        const shown = detail({}, other);
+        expect(shown).toBeDefined();
+        expect(detail({ [key]: "npm test" }, other)).toBe(shown);
+      }
+    }
+  });
+
   it("keeps an explicit permission request kind over the tracked tool call's kind", () => {
     const request = withTrackedPermissionToolCall(
       {
