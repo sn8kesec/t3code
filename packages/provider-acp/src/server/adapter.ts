@@ -99,7 +99,6 @@ import {
   mergeToolCallState,
   parsePermissionRequest,
   parseSessionUpdateEvent,
-  permissionRequestDetail,
   sessionUpdateIsReplay,
   toolCallVisibleOutputChanged,
   unreadToolCallUpdate,
@@ -7576,7 +7575,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
-          const detail = permissionRequestDetail(parsed, flavor.normalizeToolCall);
           const approvalOptions = flavor.approvalOptions?.(params);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -7651,7 +7649,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             type: "approval_request",
             requestId,
             requestKind,
-            ...(detail === undefined ? {} : { prompt: detail }),
+            ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {

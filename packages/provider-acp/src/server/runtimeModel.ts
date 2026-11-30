@@ -1453,6 +1453,14 @@ export function withUnknownChangedPaths(
   return { ...(tracked ?? { toolCallId, data: {} }), changedPaths: "unknown" };
 }
 
+/** The command as agy sends it, under a generic title, untouched for the approval card. */
+function permissionCommandLine(rawInput: unknown): string | undefined {
+  if (!isRecord(rawInput)) return undefined;
+  return [rawInput.CommandLine, rawInput.command_line, rawInput.commandLine].find(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+}
+
 export function parsePermissionRequest(
   params: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionRequest {
@@ -1474,6 +1482,7 @@ export function parsePermissionRequest(
   // a trailing carriage return is part of what would run.
   const sentTitle = params.toolCall.title ?? undefined;
   const detail =
+    permissionCommandLine(params.toolCall.rawInput) ??
     (toolCall?.command === undefined
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
@@ -1488,27 +1497,6 @@ export function parsePermissionRequest(
     ...(detail ? { detail } : {}),
     ...(toolCall ? { toolCall } : {}),
   };
-}
-
-/**
- * The approval card text for a parsed request. Some agents name the command only in fields this
- * module does not read (agy sends `rawInput.CommandLine` under the title "Ran command"), so the
- * provider's own tool reading supplies it. Edits are skipped because that reading may load the file.
- */
-export function permissionRequestDetail(
-  parsed: AcpPermissionRequest,
-  normalizeToolCall: ((toolCall: AcpToolCallState) => AcpToolCallState) | undefined,
-): string | undefined {
-  const toolCall = parsed.toolCall;
-  if (
-    toolCall === undefined ||
-    toolCall.command !== undefined ||
-    toolCall.kind === "edit" ||
-    normalizeToolCall === undefined
-  ) {
-    return parsed.detail;
-  }
-  return normalizeToolCall(toolCall).command ?? parsed.detail;
 }
 
 export function sessionUpdateIsReplay(params: EffectAcpSchema.SessionNotification): boolean {

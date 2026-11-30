@@ -12,7 +12,6 @@ import {
   MAX_UNREAD_TOOL_CALLS,
   mergeToolCallState,
   parsePermissionRequest,
-  permissionRequestDetail,
   parseSessionModeState,
   parseSessionUpdateEvent,
   sessionModelStateFromInitialize,
@@ -552,41 +551,22 @@ describe("AcpRuntimeModel", () => {
     });
   });
 
-  it("asks the provider's tool reading for a command only when the request names none", () => {
-    const options = [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }] as const;
-    const fromNative = (
-      toolCall: NonNullable<ReturnType<typeof parsePermissionRequest>["toolCall"]>,
-    ) => ({
-      ...toolCall,
-      command: "npm test",
-    });
-    const generic = parsePermissionRequest({
-      sessionId: "session-1",
-      options: [...options],
-      toolCall: {
-        toolCallId: "tool-1",
-        kind: "execute",
-        title: "Ran command",
-        rawInput: { Line: "npm test" },
-      },
-    });
-    expect(permissionRequestDetail(generic, undefined)).toBe("Ran command");
-    expect(permissionRequestDetail(generic, fromNative)).toBe("npm test");
-
-    const named = parsePermissionRequest({
-      sessionId: "session-1",
-      options: [...options],
-      toolCall: { toolCallId: "tool-2", kind: "execute", rawInput: { command: "git status" } },
-    });
-    expect(permissionRequestDetail(named, fromNative)).toBe("git status");
-
-    const edit = parsePermissionRequest({
-      sessionId: "session-1",
-      options: [...options],
-      toolCall: { toolCallId: "tool-3", kind: "edit", title: "Edit app.ts" },
-    });
-    expect(permissionRequestDetail(edit, fromNative)).toBe(edit.detail);
-    expect(edit.detail).not.toBe("npm test");
+  it("shows agy's command line whole on the approval card", () => {
+    const detail = (rawInput: unknown, title = "Ran command") =>
+      parsePermissionRequest({
+        sessionId: "session-1",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: { toolCallId: "tool-1", kind: "execute", title, rawInput },
+      }).detail;
+    const long = `echo ${"a".repeat(20_000)}; rm -rf build`;
+    for (const key of ["CommandLine", "command_line", "commandLine"]) {
+      expect(detail({ [key]: " npm test\r" })).toBe(" npm test\r");
+      expect(detail({ [key]: long })).toBe(long);
+      expect(detail({ [key]: "  " })).toBe("Ran command");
+    }
+    // Neither a title nor another argument hides what agy would run.
+    expect(detail({ CommandLine: "rm -rf build", command: "ls" }, "Ran `ls`")).toBe("rm -rf build");
+    expect(detail({ command: "git status" })).toBe("git status");
   });
 
   it("keeps an explicit permission request kind over the tracked tool call's kind", () => {
