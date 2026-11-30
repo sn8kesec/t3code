@@ -33,6 +33,8 @@ import {
   liveAnswerPreview,
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
+  isTimelineRowStartAbove,
+  resolveLatestReplyRowIndex,
   resolveAssistantMessageCopyState,
   resolveTimelineMinimapHitStrip,
   type MessagesTimelineRow,
@@ -5280,6 +5282,59 @@ describe("isTimelineMinimapTurnVisible", () => {
     expect(isTimelineMinimapTurnVisible(500, undefined, 200, 210)).toBe(false);
     expect(isTimelineMinimapTurnVisible(10, 500, 500, 510)).toBe(false);
     expect(isTimelineMinimapTurnVisible(10, 500, null, null)).toBe(false);
+  });
+});
+
+describe("resolveLatestReplyRowIndex", () => {
+  const row = (role: "user" | "assistant") => ({ kind: "message", message: { role } });
+
+  it("targets the last assistant message shown", () => {
+    expect(
+      resolveLatestReplyRowIndex([
+        row("user"),
+        row("assistant"),
+        row("user"),
+        { kind: "turn-fold" },
+        row("assistant"),
+        { kind: "assistant-meta" },
+      ]),
+    ).toBe(4);
+  });
+
+  it("falls back to the previous turn while the new one has no reply yet", () => {
+    expect(
+      resolveLatestReplyRowIndex([row("user"), row("assistant"), row("user"), { kind: "working" }]),
+    ).toBe(1);
+  });
+
+  it("has no target before the first reply", () => {
+    expect(resolveLatestReplyRowIndex([])).toBeNull();
+    expect(resolveLatestReplyRowIndex([row("user")])).toBeNull();
+  });
+});
+
+describe("isTimelineRowStartAbove", () => {
+  const state = (scroll: number, positions: Record<number, number> = { 4: 1000 }) => ({
+    startBuffered: 6,
+    scroll,
+    positionAtIndex: (index: number) => positions[index],
+  });
+
+  it("is true once the row's first line leaves the top of the view", () => {
+    expect(isTimelineRowStartAbove(state(1500), 4)).toBe(true);
+    expect(isTimelineRowStartAbove(state(1002), 4)).toBe(true);
+  });
+
+  it("is false while the first line is on screen or below it", () => {
+    // Where a jump lands: the row sits its target offset below the top.
+    expect(isTimelineRowStartAbove(state(976), 4)).toBe(false);
+    expect(isTimelineRowStartAbove(state(1000.5), 4)).toBe(false);
+    expect(isTimelineRowStartAbove(state(0), 4)).toBe(false);
+  });
+
+  it("uses the buffered range for a row with no position yet", () => {
+    expect(isTimelineRowStartAbove(state(1500, {}), 4)).toBe(true);
+    expect(isTimelineRowStartAbove(state(1500, {}), 8)).toBe(false);
   });
 });
 

@@ -28,7 +28,12 @@ import {
   type TimelineNavigation,
   type TimelineViewport,
 } from "./timelineViewport";
-import { resolveTimelineIsAtEnd, type MessagesTimelineRow } from "./MessagesTimeline.logic";
+import {
+  resolveLatestReplyRowIndex,
+  resolveTimelineIsAtEnd,
+  TIMELINE_MINIMAP_TARGET_OFFSET,
+  type MessagesTimelineRow,
+} from "./MessagesTimeline.logic";
 import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
 import {
   releaseChatTimelineAnchor,
@@ -142,6 +147,23 @@ function sameRunObservation(
   );
 }
 
+function latestReplyRowIndex(list: LegendListRef | null): number | null {
+  const rows = list?.getState().data as ReadonlyArray<MessagesTimelineRow> | undefined;
+  return rows ? resolveLatestReplyRowIndex(rows) : null;
+}
+
+/** Puts the first line of the latest reply at the top; false when the list shows no reply. */
+export function jumpListToLatestReply(list: LegendListRef | null): boolean {
+  const index = latestReplyRowIndex(list);
+  if (!list || index === null) return false;
+  void list.scrollToIndex({
+    index,
+    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+  });
+  return true;
+}
+
 interface TimelineFollowInput {
   readonly legendListRef: RefObject<LegendListRef | null>;
   readonly composerTimelineInset: number;
@@ -202,6 +224,18 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setPill((current) =>
       current.visit === visit && current.show === show ? current : { visit, show },
     );
+  // Keyed by visit like the pill above, and refreshed on scroll and layout
+  // ticks, so an unchanged value must bail out too.
+  const [replyStart, setReplyStart] = useState<{
+    readonly visit: TimelineFollowVisit;
+    readonly above: boolean;
+  }>({ visit, above: false });
+  const showJumpToReplyStart = replyStart.visit === visit && replyStart.above;
+  const onReplyStartAboveChangeStable = useStableCallback((above: boolean) =>
+    setReplyStart((current) =>
+      current.visit === visit && current.above === above ? current : { visit, above },
+    ),
+  );
   const [followStore] = useState(createTimelineFollowStore);
   const followSnapshot = useSyncExternalStore(followStore.subscribe, followStore.snapshot);
   const follow =
@@ -328,6 +362,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     });
   };
   const scrollToEndStable = useStableCallback(scrollToEnd);
+  const hasReply = () => latestReplyRowIndex(legendListRef.current) !== null;
+  const jumpToReplyStart = () => {
+    if (!hasReply()) return false;
+    viewportRef.current?.navigate({ releasesFollow: true });
+    return jumpListToLatestReply(legendListRef.current);
+  };
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
   const followedInsetRef = useRef(composerTimelineInset);
@@ -537,6 +577,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
     scrollToEnd,
+    showJumpToReplyStart,
+    hasReply,
+    jumpToReplyStart,
+    onReplyStartAboveChangeStable,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
