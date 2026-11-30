@@ -12,6 +12,7 @@ import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
   acpPermissionDisposition,
+  acpReviewPathIsMissing,
   makeAcpClientPolicyGrants,
   mergeAcpChangedPaths,
   type AcpRuntimePolicy,
@@ -127,6 +128,53 @@ describe("acpPermissionDisposition", () => {
           "allow",
         );
       }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("lets a review find out that a snapshot path is missing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-acp-review-" });
+      const parent = yield* fileSystem.realPath(directory);
+      const snapshot = NodePath.join(parent, "snapshot");
+      yield* fileSystem.makeDirectory(snapshot);
+      yield* fileSystem.symlink(parent, NodePath.join(snapshot, "escape"));
+      yield* fileSystem.symlink(
+        NodePath.join(parent, "absent.txt"),
+        NodePath.join(snapshot, "dangling"),
+      );
+      const disposition = (path: string, kind: "read" | "edit" = "read", root = snapshot) =>
+        acpPermissionDisposition(
+          { ...policy, cwd: root, reviewSnapshotPath: root },
+          permissionRequest(kind, [{ path }]),
+        );
+      for (const path of ["missing.md", "missing/config", NodePath.join(snapshot, "missing.md")]) {
+        assert.equal(disposition(path), "allow", path);
+      }
+      for (const path of [
+        "../missing.md",
+        "missing/../../missing.md",
+        "missing/../escape/missing.md",
+        "missing/../escape",
+        "escape/missing.md",
+        "dangling",
+        "dangling/",
+        NodePath.join(parent, "missing.md"),
+      ]) {
+        assert.equal(disposition(path), "deny", path);
+        assert.isFalse(acpReviewPathIsMissing(snapshot, path), path);
+      }
+      // A missing file is reported as not found; a file that exists is read normally.
+      assert.isTrue(acpReviewPathIsMissing(snapshot, "missing/config"));
+      // A "." segment cannot leave the snapshot.
+      assert.isTrue(acpReviewPathIsMissing(snapshot, "./missing.md"));
+      assert.equal(disposition("./missing.md"), "allow");
+      yield* fileSystem.writeFileString(NodePath.join(snapshot, "present.md"), "present");
+      assert.isFalse(acpReviewPathIsMissing(snapshot, "present.md"));
+      assert.equal(disposition("present.md"), "allow");
+      assert.equal(disposition("missing.md", "edit"), "deny");
+      const gone = NodePath.join(parent, "gone");
+      assert.equal(disposition("missing.md", "read", gone), "deny");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
