@@ -95,17 +95,62 @@ function acpCheckablePath(value: unknown): string | undefined {
   return value;
 }
 
+function acpReviewRootIsCanonical(root: string): boolean {
+  try {
+    return NodeFS.realpathSync.native(root) === root;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveAcpReviewReadPath(root: string, candidate: unknown): string | undefined {
   const path = acpCheckablePath(candidate);
   const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
   if (resolved === undefined) return undefined;
+  if (!acpReviewRootIsCanonical(root)) return undefined;
   try {
-    if (NodeFS.realpathSync.native(root) !== root) return undefined;
     const canonical = NodeFS.realpathSync.native(resolved);
     return acpPathIsWithinRoot(canonical, root) ? canonical : undefined;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether the path names nothing inside the snapshot. A review may then try the read and get
+ * "not found"; a denial makes Antigravity end its turn without a report. `..` segments and a
+ * trailing separator are refused, because after a missing segment they resolve lexically and could
+ * step through a symlink that leads outside. Windows accepts `/` as well as its own separator.
+ */
+export function acpReviewPathIsMissing(root: string, candidate: unknown): boolean {
+  const path = acpCheckablePath(candidate);
+  const resolved = path === undefined ? undefined : resolveAcpPermissionPath(path, root);
+  const separators = NodePath.sep === "\\" ? /[\\/]/ : NodePath.sep;
+  const segments = resolved?.split(separators);
+  if (
+    resolved === undefined ||
+    segments === undefined ||
+    segments.at(-1) === "" ||
+    segments.includes("..") ||
+    !acpReviewRootIsCanonical(root)
+  ) {
+    return false;
+  }
+  try {
+    NodeFS.lstatSync(resolved);
+    return false;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") return false;
+  }
+  const canonical = acpCanonicalPathForContainment(resolved);
+  return canonical !== undefined && acpPathIsWithinRoot(canonical, root);
+}
+
+function acpReviewReadAllowed(root: string, candidate: unknown): boolean {
+  return (
+    resolveAcpReviewReadPath(root, candidate) !== undefined ||
+    acpReviewPathIsMissing(root, candidate)
+  );
 }
 
 /** Both sets together; unknown stays unknown. */
@@ -347,7 +392,7 @@ export function acpPermissionDisposition(
     }
     return paths.length > 0 &&
       paths.length <= MAX_ACP_CHANGED_PATHS &&
-      paths.every((path) => resolveAcpReviewReadPath(root, path) !== undefined)
+      paths.every((path) => acpReviewReadAllowed(root, path))
       ? "allow"
       : "deny";
   }
