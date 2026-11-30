@@ -40,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { jumpListToLatestReply } from "./useTimelineFollow";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -1067,6 +1068,34 @@ describe("MessagesTimeline messages", () => {
       );
       expect(screen.button("Next turn")).not.toBeDisabled();
     });
+  });
+
+  it("reports when the latest reply's first line is above the view", async () => {
+    setup();
+    const props = baseProps();
+    const reports: boolean[] = [];
+    const longReply = Array.from({ length: 120 }, (_, index) => `Paragraph ${index}.`).join("\n\n");
+    await using screen = await renderTimeline(
+      [message("Question", {}, "user-1"), message(longReply, { role: "assistant" }, "assistant-1")],
+      { ...props, onReplyStartAboveChange: (above) => reports.push(above) },
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    // The thread opens at its end, below the reply's first line.
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(reports.at(-1)).toBe(true);
+    });
+
+    viewport.scrollTop = 0;
+    await vi.waitFor(() => expect(reports.at(-1)).toBe(false));
+    expect(screen.text()).toContain("Paragraph 0.");
+  });
+
+  it("has nothing to jump to before the first reply", async () => {
+    setup();
+    const props = baseProps();
+    await using _screen = await renderTimeline([message("Question", {}, "user-1")], props);
+    expect(jumpListToLatestReply(props.listRef.current)).toBe(false);
   });
 
   it("keeps minimap marks apart in a thread with many user messages", async () => {

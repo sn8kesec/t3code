@@ -63,6 +63,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  ArrowUpToLineIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -87,6 +88,7 @@ import {
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { canJumpToReplyStart, jumpToReplyStart } from "./chat/replyStartJump";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -1497,6 +1499,21 @@ function OpenCommandPaletteDialog(props: {
       description: gt("An agent investigates a T3 Code problem and helps file an issue"),
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
+    });
+  }
+
+  // Read when the palette renders: it mounts its items on open, after the timeline.
+  if (activeThreadKey !== null && canJumpToReplyStart()) {
+    actionItems.push({
+      kind: "action",
+      value: "jump-to-reply-start",
+      title: gt("Jump to start of latest reply"),
+      searchTerms: ["jump", "scroll", "top", "reply", "response", "summary", "message"],
+      icon: <ArrowUpToLineIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.jumpToReplyStart",
+      run: async () => {
+        jumpToReplyStart();
+      },
     });
   }
 
