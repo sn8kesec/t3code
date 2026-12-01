@@ -13163,5 +13163,11 @@
   "79a21371b8db96da": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
   "0012ba6345d4d23c": "Chat: Ir al inicio de la respuesta",
   "6dbdfbb2d41400ad": "Ir al inicio de la última respuesta",
-  "38ad9cbb4d5a177d": "Inicio de la respuesta"
+  "38ad9cbb4d5a177d": "Inicio de la respuesta",
+  "177128d4193ea54a": "No se pudo iniciar la implementación del plan.",
+  "1ef0ccbe5aa656ac": "Modo de planificación",
+  "f9c4627a36ab570f": "Salir del modo de planificación",
+  "b0a7a1902e8c29fe": "Implementar el plan",
+  "3bd1f95f0b24ee75": "Entrar en modo de planificación",
+  "760f231320988ef3": "El modo de planificación no se puede cambiar en este momento."
 }

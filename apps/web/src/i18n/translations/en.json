@@ -13176,5 +13176,11 @@
   "79a21371b8db96da": "Work waits for a free CPU or for the disk, so agents run slowly.",
   "0012ba6345d4d23c": "Chat: Jump to Reply Start",
   "6dbdfbb2d41400ad": "Jump to start of latest reply",
-  "38ad9cbb4d5a177d": "Start of reply"
+  "38ad9cbb4d5a177d": "Start of reply",
+  "177128d4193ea54a": "Could not start plan implementation.",
+  "1ef0ccbe5aa656ac": "Plan mode",
+  "f9c4627a36ab570f": "Exit Plan mode",
+  "b0a7a1902e8c29fe": "Implement plan",
+  "3bd1f95f0b24ee75": "Enter Plan mode",
+  "760f231320988ef3": "Plan mode cannot be changed right now."
 }

@@ -1,5 +1,15 @@
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+
+export const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
+
+export function buildPlanImplementationPrompt(markdown: string): string {
+  const prompt = PLAN_IMPLEMENTATION_PROMPT_PREFIX + markdown;
+  return prompt.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+    ? prompt
+    : "Implement the proposed plan.";
+}
 
 const planParser = unified().use(remarkParse).freeze();
 

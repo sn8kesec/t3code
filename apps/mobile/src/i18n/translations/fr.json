@@ -5769,5 +5769,11 @@
   "5d9bc70d1cb3b596": "{count} machines n’ont presque plus d’espace disque",
   "7bb6d3c4fe5cea0f": "{count} machines sont surchargées",
   "b48a4b390016a4f0": "Utilise {usage} alors que la mémoire ralentit les agents. L’arrêter aide les autres.",
-  "0d23483df1d6fc87": "Utilise {usage} alors que cette machine est surchargée. L’arrêter aide les autres."
+  "0d23483df1d6fc87": "Utilise {usage} alors que cette machine est surchargée. L’arrêter aide les autres.",
+  "bc690793b36437ba": "Mettre le plan en œuvre",
+  "f9c4627a36ab570f": "Quitter le mode planification",
+  "5f2880bcab957d87": "Mode planification",
+  "177128d4193ea54a": "Impossible de démarrer la mise en œuvre du plan.",
+  "3bd1f95f0b24ee75": "Activer le mode planification",
+  "760f231320988ef3": "Le mode planification ne peut pas être modifié pour le moment."
 }

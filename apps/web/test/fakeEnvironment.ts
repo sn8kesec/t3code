@@ -96,10 +96,13 @@ const readyProvider = (
   checkedAt: "2026-03-17T19:12:28.000Z",
   models: models.map((model) => ({ ...model, isCustom: false, capabilities: null })),
 });
-export const CODEX_PROVIDER = readyProvider(CODEX, "codex", [
-  { slug: "gpt-5.4", name: "GPT-5.4" },
-  { slug: "gpt-5.5", name: "GPT-5.5" },
-]);
+export const CODEX_PROVIDER = {
+  ...readyProvider(CODEX, "codex", [
+    { slug: "gpt-5.4", name: "GPT-5.4" },
+    { slug: "gpt-5.5", name: "GPT-5.5" },
+  ]),
+  showInteractionModeToggle: true,
+};
 export const CLAUDE_PROVIDER = {
   ...readyProvider("claudeAgent", "claudeAgent", [
     { slug: "claude-opus-4-6", name: "Claude Opus 4.6" },
@@ -716,6 +719,23 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
       else delete handlers[method];
     },
   };
+}
+
+export async function emitThreadInteractionMode(
+  threadId: ThreadId,
+  interactionMode: OrchestrationV2ThreadShell["interactionMode"],
+): Promise<void> {
+  const thread = threads.find((candidate) => candidate.id === threadId);
+  if (!thread || !shellSubscriber) throw new Error("No live shell subscription");
+  sequence += 1;
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "thread.updated",
+      sequence,
+      location: "active",
+      thread: { ...shellOf(thread), interactionMode },
+    }),
+  );
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */

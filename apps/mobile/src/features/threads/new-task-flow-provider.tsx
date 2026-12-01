@@ -1,3 +1,4 @@
+import { resolveComposerInteractionMode } from "@t3tools/shared/composerTrigger";
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
@@ -14,13 +15,7 @@ import type {
   RuntimeMode,
   ServerProvider,
 } from "@t3tools/contracts";
-import {
-  CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  MessageId,
-  repositoryGroupingKeyOf,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, repositoryGroupingKeyOf, ThreadId } from "@t3tools/contracts";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import * as Arr from "effect/Array";
@@ -831,7 +826,12 @@ export function NewTaskFlowProvider(
         defaultRuntimeMode,
         managedPolicy,
       ),
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: resolveComposerInteractionMode(
+        selectedEnvironmentServerConfig?.providers.find(
+          (provider) => provider.instanceId === draftModelSelection.instanceId,
+        ),
+        draft.interactionMode,
+      ),
       creation: {
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,

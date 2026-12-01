@@ -1,3 +1,4 @@
+import { buildPlanImplementationPrompt } from "@t3tools/shared/proposedPlanText";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
@@ -113,6 +114,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
+  resolveActionableProposedPlan,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -3382,6 +3384,81 @@ export default function ChatView(props: ChatViewProps) {
   const hasThreadNow =
     attentionNow !== null || workNow !== null || goalNow !== null || shownThreadSyncPhase !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
+  const proposedPlan = resolveActionableProposedPlan(serverProjection);
+  const canImplementPlan =
+    proposedPlan !== undefined &&
+    isServerThread &&
+    canOperateThread &&
+    !isSendBusy &&
+    phase !== "running" &&
+    phase !== "connecting" &&
+    !activeEnvironmentUnavailable &&
+    !isRevertingCheckpoint &&
+    !threadDetailLoading &&
+    pendingApprovals.length === 0 &&
+    activePendingUserInput === null &&
+    !queuedRunEdit.isEditing &&
+    queuedRunCount === 0;
+  const implementPlan = async () => {
+    if (!canImplementPlan || !activeThread || sendInFlightRef.current) return;
+    const context = composerRef.current?.getSendContext();
+    if (!context?.providerAvailable) return;
+    const threadId = activeThread.id;
+    const modelSelection = context.selectedModelSelection;
+    const interactionMode = context.interactionMode ?? activeThread.interactionMode;
+    const createdAt = new Date().toISOString();
+    sendInFlightRef.current = true;
+    beginLocalDispatch();
+    setThreadError(threadId, null);
+    const draftStore = useComposerDraftStore.getState();
+    const settings = await persistThreadSettingsForNextTurn({
+      threadId,
+      createdAt,
+      ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
+      runtimeMode,
+      interactionMode,
+    });
+    if (
+      settings._tag !== "Failure" &&
+      draftStore.getComposerDraft(composerDraftTarget)?.interactionMode === interactionMode
+    ) {
+      draftStore.setInteractionMode(composerDraftTarget, null);
+    }
+    const result =
+      settings._tag === "Failure"
+        ? settings
+        : await startThreadTurn({
+            environmentId,
+            input: {
+              threadId,
+              ...(modelSelection === undefined ? {} : { modelSelection }),
+              message: {
+                messageId: newMessageId(),
+                role: "user",
+                text: buildPlanImplementationPrompt(proposedPlan.markdown),
+                attachments: [],
+              },
+              sourceProposedPlan: { threadId, planId: proposedPlan.planId },
+              runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              dispatchMode: "implement_plan",
+              createdAt,
+            },
+          });
+    sendInFlightRef.current = false;
+    if (result._tag === "Failure") {
+      if (currentRouteThreadKeyRef.current === routeThreadKey) resetLocalDispatch();
+      if (!isAtomCommandInterrupted(result)) {
+        setThreadError(
+          threadId,
+          thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+            gt("Could not start plan implementation."),
+        );
+      }
+      return;
+    }
+  };
+  const implementPlanStable = useStableCallback(implementPlan);
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =
@@ -3971,6 +4048,8 @@ export default function ChatView(props: ChatViewProps) {
                                               : projectCloneSendBlockReason
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
+                                queueHasPendingRuns={queuedRunCount > 0}
+                                onImplementPlan={canImplementPlan ? implementPlanStable : undefined}
                                 bannerItems={
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS

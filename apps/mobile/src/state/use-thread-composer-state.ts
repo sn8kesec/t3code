@@ -31,7 +31,6 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   CommandId,
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -104,8 +103,13 @@ import {
   setFreshSessionPending,
   useComposerDraft,
   useComposerDraftSettings,
+  updateComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  resolveComposerInteractionMode,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -348,6 +352,14 @@ export function useThreadComposerState(input: {
   const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
+  const serverInteractionMode = selectedThread?.interactionMode;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a server echo releases the local choice, while a new local choice awaits its echo
+  useEffect(() => {
+    if (selectedThreadKey === null || serverInteractionMode === undefined) return;
+    if (getComposerDraftSnapshot(selectedThreadKey).interactionMode === serverInteractionMode) {
+      updateComposerDraftSettings(selectedThreadKey, { interactionMode: undefined });
+    }
+  }, [selectedThreadKey, serverInteractionMode]);
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
   const pendingHandoff = resolvePendingHandoff(
@@ -358,8 +370,14 @@ export function useThreadComposerState(input: {
     serverConfig?.providers ?? [],
   );
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
-  // Plan mode is not offered to users; every send runs in build mode.
-  const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
+  const interactionMode = selectedThread
+    ? resolveComposerInteractionMode(
+        serverConfig?.providers.find(
+          (provider) => provider.instanceId === modelSelection?.instanceId,
+        ),
+        threadDraftSettings.interactionMode ?? selectedThread.interactionMode,
+      )
+    : null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
@@ -912,7 +930,12 @@ export function useThreadComposerState(input: {
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: resolveComposerInteractionMode(
+        serverConfig?.providers.find(
+          (provider) => provider.instanceId === modelSelection.instanceId,
+        ),
+        draft.interactionMode ?? thread.interactionMode,
+      ),
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null
@@ -1016,7 +1039,7 @@ export function useThreadComposerState(input: {
       attachments: [],
       modelSelection,
       runtimeMode: thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      interactionMode: thread.interactionMode,
       createdAt: metadata.createdAt,
     });
     return messageId;
