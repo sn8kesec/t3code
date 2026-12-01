@@ -82,6 +82,7 @@ import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests
 import {
   legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
+  pullRequestPredatesThread,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
@@ -3946,8 +3947,9 @@ const make = Effect.gen(function* () {
           }
           const projectRoot = () =>
             requireProject(thread.projectId).pipe(Effect.map((project) => project.workspaceRoot));
-          let worktree = thread.worktreePath;
-          if (worktree !== null) {
+          const workerCheckout = Effect.fn("OrchestratorMcpService.workerCheckout")(function* () {
+            const worktree = thread.worktreePath;
+            if (worktree === null) return null;
             if (Option.isNone(fileSystem) || Option.isNone(path)) {
               return yield* failure(
                 "orchestration_error",
@@ -3957,9 +3959,7 @@ const make = Effect.gen(function* () {
             const hasGit = yield* fileSystem.value
               .exists(path.value.join(worktree, ".git"))
               .pipe(Effect.orElseSucceed(() => true));
-            if (!hasGit) worktree = null;
-          }
-          if (worktree !== null) {
+            if (!hasGit) return null;
             const actual = yield* gitDriver.readCurrentBranch(worktree).pipe(
               Effect.catchIf(
                 (error) => error.reason === "not_a_repository",
@@ -3969,14 +3969,16 @@ const make = Effect.gen(function* () {
                 failure("orchestration_error", "Could not verify the worker's checkout branch."),
               ),
             );
-            if (actual === undefined) worktree = null;
-            else if (actual !== branch) {
+            if (actual === undefined) return null;
+            if (actual !== branch) {
               return yield* failure(
                 "invalid_request",
                 "The worker's worktree is on a different branch. Update its branch before completing it.",
               );
             }
-          }
+            return worktree;
+          });
+          const worktree = yield* workerCheckout();
           const git = gitManager.value;
           const lookup = (cwd: string) =>
             git.branchPullRequest({ cwd, branch }, { refresh: true, verifyRemote: true }).pipe(
@@ -3992,15 +3994,28 @@ const make = Effect.gen(function* () {
               ),
             );
           const worktreePr = worktree === null ? undefined : yield* lookup(worktree);
-          const branchPr =
-            worktreePr === undefined ? yield* lookup(yield* projectRoot()) : worktreePr;
+          const lookupCwd =
+            worktree === null || worktreePr === undefined ? yield* projectRoot() : worktree;
+          const branchPr = worktreePr === undefined ? yield* lookup(lookupCwd) : worktreePr;
           if (branchPr === undefined) {
             return yield* failure(
               "orchestration_error",
               "The worker's branch could not be checked from a Git checkout.",
             );
           }
-          if (branchPr !== null) yield* checkState(branchPr);
+          if (
+            branchPr !== null &&
+            (!pullRequestPredatesThread(branchPr, thread.createdAt) ||
+              (yield* git.checkedOutPullRequest({ cwd: lookupCwd, branch, url: branchPr.url })))
+          ) {
+            yield* checkState(branchPr);
+          }
+          if ((yield* workerCheckout()) !== worktree) {
+            return yield* failure(
+              "invalid_request",
+              "The worker's checkout changed while checking its pull requests. Retry completion.",
+            );
+          }
         }
       }
       const dispatched = yield* threadManagement

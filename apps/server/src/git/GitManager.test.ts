@@ -3252,6 +3252,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               state: "open",
             },
           ],
+          "feature/fork-open": [
+            {
+              ...forkPullRequest,
+              number: 225,
+              title: "Earlier PR to upstream",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/225",
+              headRefName: "feature/fork-open",
+              state: "closed",
+            },
+          ],
         },
       });
       const { manager } = yield* makeManager({
@@ -3300,7 +3310,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           { cwd: repoDir, branch: "feature/fork-open" },
           { refresh: true, includeHeadRepository: true },
         ),
-      ).toBeNull();
+      ).toMatchObject({ number: 225, state: "closed" });
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-open" },
+          { refresh: true, verifyRemote: true },
+        ),
+      ).toMatchObject({
+        number: 13,
+        state: "open",
+        repositoryKey: "github.com/contributor/codething-mvp",
+      });
     }),
   );
 

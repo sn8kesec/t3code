@@ -191,7 +191,7 @@ export class GitManager extends Context.Service<
         readonly refresh?: boolean;
         readonly freshGitState?: boolean;
         readonly confirmTerminal?: boolean;
-        /** Query the forge even when local refs suggest the branch is unpublished. */
+        /** Check the forge, including open PRs targeting the branch's own fork. */
         readonly verifyRemote?: boolean;
         /** Also accept a pull request merged inside a fork when the host searched upstream. */
         readonly includeHeadRepository?: boolean;
@@ -1617,7 +1617,25 @@ export const make = Effect.gen(function* () {
           if (isActivePrLookupGitReads(shared, cwd)) {
             shared.queriedProvider = true;
           }
-          const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          let latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          if (
+            verifyRemote === "1" &&
+            latest?.state !== "open" &&
+            headContext.isCrossRepository &&
+            headContext.headRepositoryNameWithOwner !== null
+          ) {
+            const forkPr = yield* findOpenPr(
+              cwd,
+              {
+                ...headContext,
+                headSelectors: [headContext.headBranch],
+                isCrossRepository: false,
+              },
+              undefined,
+              headContext.headRepositoryNameWithOwner,
+            );
+            latest = forkPr ?? latest;
+          }
           if (latest !== null) yield* noteLookupState(latest);
           return { latest, headContext };
         }),
@@ -2334,6 +2352,7 @@ export const make = Effect.gen(function* () {
       | "isCrossRepository"
     >,
     ownerHeadSelector?: string,
+    repository?: string,
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2343,6 +2362,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "open",
         limit: probe.limit,
+        ...(repository === undefined ? {} : { repository }),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 

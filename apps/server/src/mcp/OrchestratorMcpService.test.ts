@@ -148,17 +148,23 @@ describe("OrchestratorMcpService worker completion", () => {
     "shared",
     "failed_setup",
     "branch_changed",
+    "branch_changed_during_lookup",
+    "closed_before_launch",
+    "checked_out_closed_before_launch",
+    "closed_after_launch",
   ] as const;
   it.effect.each(outcomes)("settles only after checking the worker's own branch (%s)", (outcome) =>
     Effect.gen(function* () {
       const lookups: Array<string> = [];
       const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const checkoutAvailable =
+        outcome === "branch_changed" || outcome === "branch_changed_during_lookup";
       const dependencies = Layer.mergeAll(
         NodePath.layer,
         FileSystem.layerNoop({
           exists: (path) => {
             assert.equal(path, worktreePath + "/.git");
-            return Effect.succeed(outcome === "branch_changed");
+            return Effect.succeed(checkoutAvailable);
           },
         }),
         NodeCrypto.layer,
@@ -238,11 +244,25 @@ describe("OrchestratorMcpService worker completion", () => {
             ]),
         }),
         Layer.mock(GitManager.GitManager)({
+          checkedOutPullRequest: () =>
+            Effect.succeed(outcome === "checked_out_closed_before_launch"),
           branchPullRequest: ({ cwd, branch: resolvedBranch }, options) => {
             lookups.push(cwd);
             assert.equal(resolvedBranch, branch);
             assert.equal(options?.refresh, true);
             assert.equal(options?.verifyRemote, true);
+            if (
+              outcome === "closed_before_launch" ||
+              outcome === "checked_out_closed_before_launch" ||
+              outcome === "closed_after_launch"
+            ) {
+              const delta = outcome === "closed_after_launch" ? 60_000 : -60_000;
+              return Effect.succeed({
+                ...branchPr,
+                state: "closed" as const,
+                closedAt: new Date(DateTime.toEpochMillis(worker.createdAt) + delta).toISOString(),
+              });
+            }
             return outcome === "not_a_repository" || outcome === "remote_unreachable"
               ? Effect.fail(
                   new GitCommandError({
@@ -273,8 +293,10 @@ describe("OrchestratorMcpService worker completion", () => {
               Layer.mock(GitVcsDriver.GitVcsDriver)({
                 readCurrentBranch: (cwd) => {
                   assert.equal(cwd, worktreePath);
-                  assert.equal(outcome, "branch_changed");
-                  return Effect.succeed("other-branch");
+                  assert.isTrue(checkoutAvailable);
+                  return Effect.succeed(
+                    outcome === "branch_changed" || lookups.length > 0 ? "other-branch" : branch,
+                  );
                 },
               }),
             ),
@@ -286,9 +308,9 @@ describe("OrchestratorMcpService worker completion", () => {
         lookups,
         outcome === "shared" || outcome === "failed_setup" || outcome === "branch_changed"
           ? []
-          : [workspaceRoot],
+          : [checkoutAvailable ? worktreePath : workspaceRoot],
       );
-      if (outcome === "failed_setup" || outcome === "clean") {
+      if (outcome === "failed_setup" || outcome === "clean" || outcome === "closed_before_launch") {
         assert.deepEqual(result, Result.succeed({ threadId: workerId, settled: true }));
         assert.equal(dispatched[0]?.type, "thread.settle");
       } else {
@@ -299,11 +321,13 @@ describe("OrchestratorMcpService worker completion", () => {
             ? "Could not check"
             : outcome === "not_a_repository"
               ? "could not be checked"
-              : outcome === "branch_changed"
+              : checkoutAvailable
                 ? "different branch"
                 : outcome === "shared"
                   ? "in its own worktree"
-                  : "still open",
+                  : outcome === "open"
+                    ? "still open"
+                    : "closed without merging",
         );
         assert.lengthOf(dispatched, 0);
       }
