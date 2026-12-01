@@ -669,6 +669,33 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 
   it.each([
+    ["same checkout", "/scratch/guest", "notes/example.md"],
+    ["different checkout", "/scratch/host", "/scratch/guest/notes/example.md"],
+    ["unloaded host", undefined, "/scratch/guest/notes/example.md"],
+  ])("opens a hosted markdown file link with a %s", async (label, hostRoot, expectedPath) => {
+    setup();
+    const host = { ...threadRef, threadId: ThreadId.make(`file-host-${label}`) };
+    const guest = { ...threadRef, threadId: ThreadId.make(`file-guest-${label}`) };
+    threadWorktrees.set(guest.threadId, "/scratch/guest");
+    if (hostRoot !== undefined) threadWorktrees.set(host.threadId, hostRoot);
+    using _hosted = { [Symbol.dispose]: hostRightPanel(guest, host) };
+    filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
+    await using screen = await renderText("[Example](notes/example.md:4)", {
+      cwd: "/scratch/guest",
+      threadRef: guest,
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    const { byThreadKey } = useRightPanelStore.getState();
+    expect(selectActiveRightPanelSurface(byThreadKey, guest)).toBeNull();
+    expect(selectActiveRightPanelSurface(byThreadKey, host)).toMatchObject({
+      kind: "file",
+      relativePath: expectedPath,
+      revealLine: 4,
+    });
+  });
+
+  it.each([
     ["its own panel", "thread-own-panel", false],
     ["its parent's panel from a side chat", "thread-side-chat", true],
   ])(
@@ -708,6 +735,7 @@ describe("ChatMarkdown workspace file opens", () => {
     const host = { ...threadRef, threadId: ThreadId.make(`${scope}-host`) };
     const guest = { ...threadRef, threadId: ThreadId.make(`${scope}-guest`) };
     const other = { ...threadRef, threadId: ThreadId.make(`${scope}-other`) };
+    threadWorktrees.set(host.threadId, "/repo");
     const unhost = hostRightPanel(guest, host);
     using _hosted = { [Symbol.dispose]: unhost };
     const result = AsyncResult.success({

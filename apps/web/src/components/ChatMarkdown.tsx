@@ -967,24 +967,25 @@ function useChatMarkdownState(
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
-    // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
-    // checkout of its repository, which can be another folder.
-    const shell = readThreadShell(threadRef);
-    const panelRoot =
-      shell?.worktreePath ??
-      projects.find(
-        (project) => project.environmentId === environmentId && project.id === shell?.projectId,
-      )?.workspaceRoot;
-    const openAt = (path: string) =>
+    const panelRef = rightPanelHostRef(threadRef);
+    const openAt = (path: string) => {
+      // Relative paths resolve in the panel's checkout, which can differ from the source.
+      const shell = readThreadShell(panelRef);
+      const panelRoot =
+        shell?.worktreePath ??
+        projects.find(
+          (project) =>
+            project.environmentId === panelRef.environmentId && project.id === shell?.projectId,
+        )?.workspaceRoot ??
+        (panelRef === threadRef ? cwd : undefined);
       useRightPanelStore
         .getState()
         .openFile(
           threadRef,
-          cwd && panelRoot !== undefined && cwd !== panelRoot
-            ? resolveWorkspaceFilePath(path, cwd)
-            : path,
+          cwd && cwd !== panelRoot ? resolveWorkspaceFilePath(path, cwd) : path,
           fileLinkMeta.line,
         );
+    };
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -994,7 +995,6 @@ function useChatMarkdownState(
       return;
     }
     // Anything the user opens in this panel meanwhile, such as a file from the picker, wins.
-    const panelRef = rightPanelHostRef(threadRef);
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
     void (async () => {
