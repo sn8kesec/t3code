@@ -46,8 +46,7 @@ export default Effect.gen(function* () {
       position INTEGER PRIMARY KEY,
       project_id TEXT NOT NULL,
       thread_id TEXT NOT NULL UNIQUE,
-      launched_by_thread_id TEXT NOT NULL,
-      inherited_branch TEXT
+      launched_by_thread_id TEXT NOT NULL
     )
   `;
   yield* sql`

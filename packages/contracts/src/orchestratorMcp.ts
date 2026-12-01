@@ -402,19 +402,6 @@ export const OrchestratorMcpListWorkersInput = Schema.Struct({
 });
 export type OrchestratorMcpListWorkersInput = typeof OrchestratorMcpListWorkersInput.Type;
 
-export const OrchestratorMcpCompleteWorkerInput = Schema.Struct({
-  threadId: ThreadId,
-  acknowledgeClosedUnmerged: Schema.optional(Schema.Boolean),
-  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
-});
-export type OrchestratorMcpCompleteWorkerInput = typeof OrchestratorMcpCompleteWorkerInput.Type;
-
-export const OrchestratorMcpCompleteWorkerResult = Schema.Struct({
-  threadId: ThreadId,
-  settled: Schema.Literal(true),
-});
-export type OrchestratorMcpCompleteWorkerResult = typeof OrchestratorMcpCompleteWorkerResult.Type;
-
 /** state is null until the host is read. */
 export const OrchestratorMcpThreadPullRequest = Schema.Struct({
   ...ThreadPullRequestKey.fields,

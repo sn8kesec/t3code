@@ -197,14 +197,12 @@ export class ProjectService extends Context.Service<
     readonly listLeadWorkers: (input: {
       readonly projectId: ProjectId;
       readonly leadThreadId: ThreadId;
-      readonly threadId?: ThreadId;
       readonly after: number;
       readonly limit: number;
     }) => Effect.Effect<
       ReadonlyArray<{
         readonly threadId: ThreadId;
         readonly position: number;
-        readonly inheritedBranch: string | null;
       }>,
       ProjectServiceError
     >;
@@ -1133,13 +1131,12 @@ export const make = Effect.gen(function* () {
 
   const listLeadWorkers: ProjectService["Service"]["listLeadWorkers"] = Effect.fn(
     "ProjectService.listLeadWorkers",
-  )(({ projectId, leadThreadId, threadId, after, limit }) =>
+  )(({ projectId, leadThreadId, after, limit }) =>
     sql<{
       readonly threadId: ThreadId;
       readonly position: number;
-      readonly inheritedBranch: string | null;
     }>`
-      SELECT worker.thread_id AS "threadId", worker.position, worker.inherited_branch AS "inheritedBranch"
+      SELECT worker.thread_id AS "threadId", worker.position
       FROM project_lead_workers worker
       JOIN project_leads lead USING (project_id)
       JOIN projection_projects project USING (project_id)
@@ -1147,7 +1144,6 @@ export const make = Effect.gen(function* () {
       WHERE worker.project_id = ${projectId} AND lead.lead_thread_id = ${leadThreadId}
         AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
         AND thread.project_id = worker.project_id AND worker.position > ${after}
-        AND (${threadId ?? null} IS NULL OR worker.thread_id = ${threadId ?? null})
       ORDER BY worker.position
       LIMIT ${limit}
     `.pipe(Effect.mapError(leadError(projectId, "read-lead"))),

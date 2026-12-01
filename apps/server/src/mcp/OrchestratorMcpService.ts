@@ -14,8 +14,6 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
-  type PullRequestState,
-  type ThreadPullRequestKey,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
@@ -23,8 +21,6 @@ import {
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
-  type OrchestratorMcpCompleteWorkerInput,
-  type OrchestratorMcpCompleteWorkerResult,
   type OrchestratorMcpListWorkersInput,
   type OrchestratorMcpListWorkersResult,
   type OrchestratorMcpDelegateTaskInput,
@@ -80,9 +76,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
-  legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
-  threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Clock from "effect/Clock";
@@ -92,10 +86,8 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -117,7 +109,6 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
   DispatchModeLimit,
-  exceededDispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import type {
@@ -135,7 +126,6 @@ import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTit
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as GitManager from "../git/GitManager.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -143,7 +133,6 @@ import {
   CurrentLeadWorkerCommand,
   type ProjectLeadWorkerAuthority,
 } from "../orchestration-v2/ProjectLeads.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -228,10 +217,6 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpListWorkersInput,
   ) => Effect.Effect<OrchestratorMcpListWorkersResult, OrchestratorMcpFailure>;
-  readonly completeWorker: (
-    scope: McpInvocationScope,
-    input: OrchestratorMcpCompleteWorkerInput,
-  ) => Effect.Effect<OrchestratorMcpCompleteWorkerResult, OrchestratorMcpFailure>;
   readonly scheduleTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpScheduleTaskInput,
@@ -1428,10 +1413,6 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
-  const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
-  const gitManager = yield* Effect.serviceOption(GitManager.GitManager);
-  const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
-  const path = yield* Effect.serviceOption(Path.Path);
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -1749,15 +1730,6 @@ const make = Effect.gen(function* () {
           ),
           Effect.orElseSucceed(() => undefined),
         );
-
-  const readCheckoutBranch = (cwd: string) =>
-    gitDriver.readCurrentBranch(cwd).pipe(
-      Effect.catchIf(
-        (error) => error.reason === "not_a_repository",
-        () => Effect.succeed(null),
-      ),
-      Effect.mapError(() => failure("orchestration_error", "Could not read the checkout branch.")),
-    );
 
   const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string) =>
     projects
@@ -3623,14 +3595,6 @@ const make = Effect.gen(function* () {
                   })
                   .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
               }
-              const inheritedBranch =
-                workerAuthority !== undefined &&
-                workspaceStrategy === undefined &&
-                !isRetryOfAcceptedCreation
-                  ? yield* readCheckoutBranch(
-                      cwd ?? (yield* requireProject(parent.thread.projectId)).workspaceRoot,
-                    )
-                  : null;
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
@@ -3697,12 +3661,7 @@ const make = Effect.gen(function* () {
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
-                  Effect.provideService(
-                    CurrentLeadWorkerCommand,
-                    workerAuthority === undefined
-                      ? undefined
-                      : { ...workerAuthority, type: "launch", inheritedBranch },
-                  ),
+                  Effect.provideService(CurrentLeadWorkerCommand, workerAuthority),
                   Effect.tap((result) => {
                     if (workerAuthority === undefined) return Effect.void;
                     const run = result.storedEvents.find(
@@ -3855,163 +3814,6 @@ const make = Effect.gen(function* () {
         threads: threads.flat(),
         nextCursor: rows.length > limit ? (page.at(-1)?.position ?? null) : null,
       };
-    }),
-    completeWorker: Effect.fn("OrchestratorMcpService.completeWorker")(function* (caller, input) {
-      const { scope, parent } = yield* loadThreadCaller(caller, "t3_complete_worker");
-      const authority = yield* requireLead(scope, parent);
-      const { threadId } = input;
-      const associated = yield* projects
-        .listLeadWorkers({
-          ...authority,
-          threadId,
-          after: 0,
-          limit: 1,
-        })
-        .pipe(Effect.mapError((cause) => failure("orchestration_error", cause.message)));
-      const [worker] = associated;
-      if (worker === undefined) {
-        return yield* failure(
-          "capability_denied",
-          "This thread is not a worker in the Lead's project.",
-        );
-      }
-      const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({
-        scope: { ...scope, requestNamespace: `project-lead:${authority.leadThreadId}` },
-        requestKey: key,
-        operation: `complete-worker:${threadId}`,
-      });
-      const targetSequence = yield* threadManagement
-        .getThreadEventSequence(threadId)
-        .pipe(Effect.mapError((cause) => failure("orchestration_error", cause.message)));
-      const { thread } = yield* loadTargetThread(scope, threadId);
-      if (
-        thread.projectId !== authority.projectId ||
-        exceededDispatchModeLimit(parent.thread, thread) !== undefined
-      ) {
-        return yield* failure("capability_denied", "The Lead cannot settle this worker.");
-      }
-      const checkedAt = yield* Clock.currentTimeMillis;
-      if (!(yield* threadManagement.hasReceipt(commandId, "accepted"))) {
-        const checkState = (request: { readonly url: string; readonly state: PullRequestState }) =>
-          request.state === "open" ||
-          (request.state === "closed" && input.acknowledgeClosedUnmerged !== true)
-            ? Effect.fail(
-                failure(
-                  "invalid_request",
-                  request.state === "open"
-                    ? `Pull request ${request.url} is still open.`
-                    : `Pull request ${request.url} closed without merging. Acknowledge it to complete the worker.`,
-                ),
-              )
-            : Effect.void;
-        const checkLink = Effect.fn("OrchestratorMcpService.checkWorkerPullRequest")(function* (
-          link: ThreadPullRequestKey & { readonly url: string },
-          ignoreBranch?: string,
-        ) {
-          if (Option.isNone(pullRequests)) {
-            return yield* failure("orchestration_error", "Pull request status is unavailable.");
-          }
-          const state = yield* pullRequests.value
-            .summary(
-              {
-                ...normalizeThreadPullRequestKey(link),
-                projectId: authority.projectId,
-              },
-              { bypassCache: true },
-            )
-            .pipe(
-              Effect.mapError(() =>
-                failure("orchestration_error", `Could not check pull request ${link.url}.`),
-              ),
-            );
-          if (state.headBranch !== ignoreBranch)
-            yield* checkState({ url: link.url, state: state.state });
-        });
-        const visible = visibleThreadPullRequests(threadPullRequestsOf(thread));
-        yield* Effect.forEach(visible, (link) => checkLink(link), {
-          concurrency: 4,
-          discard: true,
-        });
-        const savedBranchPr = thread.branchPullRequest;
-        if (savedBranchPr != null && !visible.some((link) => link.url === savedBranchPr.url)) {
-          yield* checkLink(
-            {
-              ...legacyThreadPullRequestKey(savedBranchPr),
-              url: savedBranchPr.url,
-            },
-            worker.inheritedBranch ?? undefined,
-          );
-        }
-        const projectRoot = () =>
-          requireProject(thread.projectId).pipe(Effect.map((project) => project.workspaceRoot));
-        let worktree = thread.worktreePath;
-        if (worktree !== null) {
-          if (Option.isNone(fileSystem) || Option.isNone(path)) {
-            return yield* failure(
-              "orchestration_error",
-              "The worker's checkout could not be checked.",
-            );
-          }
-          const hasGit = yield* fileSystem.value
-            .exists(path.value.join(worktree, ".git"))
-            .pipe(Effect.orElseSucceed(() => true));
-          if (!hasGit) worktree = null;
-        }
-        const branch =
-          thread.branch === null || thread.branch === worker.inheritedBranch
-            ? yield* readCheckoutBranch(worktree ?? (yield* projectRoot()))
-            : thread.branch;
-        if (branch !== null && branch !== worker.inheritedBranch) {
-          if (Option.isNone(gitManager)) {
-            return yield* failure(
-              "orchestration_error",
-              "Pull request status for the worker's branch is unavailable.",
-            );
-          }
-          const git = gitManager.value;
-          const lookup = (cwd: string) =>
-            git.branchPullRequest({ cwd, branch }, { refresh: true, verifyRemote: true }).pipe(
-              Effect.catchIf(
-                (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
-                () => Effect.undefined,
-              ),
-              Effect.mapError(() =>
-                failure(
-                  "orchestration_error",
-                  "Could not check the worker's branch for a pull request.",
-                ),
-              ),
-            );
-          const worktreePr = worktree === null ? undefined : yield* lookup(worktree);
-          const branchPr =
-            worktreePr === undefined ? yield* lookup(yield* projectRoot()) : worktreePr;
-          if (branchPr != null) yield* checkState(branchPr);
-        }
-      }
-      const dispatched = yield* threadManagement
-        .dispatch({ type: "thread.settle", commandId, threadId })
-        .pipe(
-          Effect.provideService(CurrentLeadWorkerCommand, {
-            ...authority,
-            type: "complete",
-            targetSequence,
-            checkedAt,
-          }),
-          Effect.mapError((cause) =>
-            failure("orchestration_error", userFacingDispatchErrorMessage(cause) ?? cause.message),
-          ),
-        );
-      if (dispatched.replayed === true) {
-        const { thread: current } = yield* loadTargetThread(scope, threadId);
-        if (current.settledOverride !== "settled") {
-          return yield* failure(
-            "invalid_request",
-            "This worker was reopened. Use a new request ID to complete it again.",
-          );
-        }
-      }
-      return { threadId, settled: true };
     }),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);

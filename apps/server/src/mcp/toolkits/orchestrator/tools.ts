@@ -9,8 +9,6 @@ import {
   OrchestratorMcpEnvironmentUnlinkResult,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
-  OrchestratorMcpCompleteWorkerInput,
-  OrchestratorMcpCompleteWorkerResult,
   OrchestratorMcpListWorkersInput,
   OrchestratorMcpListWorkersResult,
   OrchestratorMcpDelegateTaskInput,
@@ -268,19 +266,6 @@ const ListWorkersTool = Tool.make("t3_project_workers", {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const CompleteWorkerTool = Tool.make("t3_complete_worker", {
-  description:
-    "Settle a project worker after its task and pull request follow-up finish. Only the current Lead can call this. Open or unavailable pull requests block settlement. Acknowledge a closed unmerged pull request only after checking its outcome. The conversation stays readable by link.",
-  parameters: OrchestratorMcpCompleteWorkerInput,
-  success: OrchestratorMcpCompleteWorkerResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-  dependencies,
-})
-  .annotate(Tool.Title, "Complete a project worker")
-  .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
     "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
@@ -408,7 +393,6 @@ export const OrchestratorToolkit = Toolkit.make(
   CreateThreadsTool,
   ThreadListTool,
   ListWorkersTool,
-  CompleteWorkerTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,

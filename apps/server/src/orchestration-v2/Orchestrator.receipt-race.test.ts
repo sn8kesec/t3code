@@ -2,15 +2,12 @@ import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,7 +18,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { CurrentLeadWorkerCommand } from "./ProjectLeads.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -47,57 +43,6 @@ const layerTest = Layer.mergeAll(
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
   ),
-);
-
-it.effect("a busy worker settlement leaves its completion ID available for retry", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projectId = ProjectId.make("project:busy-worker");
-    const threadId = ThreadId.make("thread:busy-worker");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create:busy-worker"),
-      threadId,
-      projectId,
-      title: "Busy worker",
-      modelSelection,
-      runtimeMode: "approval-required",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "agent",
-      creationSource: "mcp",
-      initialMessage: {
-        messageId: MessageId.make("message:busy-worker"),
-        text: "Run the task.",
-        attachments: [],
-      },
-    });
-    const complete = orchestrator
-      .dispatch({
-        type: "thread.settle",
-        commandId: CommandId.make("complete:busy-worker"),
-        threadId,
-      })
-      .pipe(
-        Effect.provideService(CurrentLeadWorkerCommand, {
-          type: "complete",
-          projectId,
-          leadThreadId: ThreadId.make("thread:lead"),
-          revision: 1,
-          providerInstanceId: instanceId,
-          runId: RunId.make("run:lead"),
-          targetSequence: 0,
-          checkedAt: yield* Clock.currentTimeMillis,
-        }),
-        Effect.flip,
-      );
-    for (const error of yield* Effect.all([complete, complete])) {
-      assert.equal(error._tag, "OrchestratorDispatchError");
-      if (error._tag === "OrchestratorDispatchError")
-        assert.include(String(error.cause), "still running");
-    }
-  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a command id reused concurrently for two threads succeeds for only one", () =>

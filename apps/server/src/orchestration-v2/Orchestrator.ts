@@ -16985,7 +16985,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const workerCommand = yield* CurrentLeadWorkerCommand;
-    const workerSettlement = command.type === "thread.settle" && workerCommand?.type === "complete";
     const plan = yield* dispatchOnce(command, sideChatIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
@@ -17014,7 +17013,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.gen(function* () {
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
-            workerSettlement ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
           ) {
@@ -17112,11 +17110,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const projectLeadWorker =
-      (command.type === "thread.create" && workerCommand?.type === "launch") ||
-      (command.type === "thread.settle" && workerCommand?.type === "complete")
-        ? workerCommand
-        : undefined;
     const deleteEvent =
       command.type === "thread.delete" && command.onlyIfUnused !== true
         ? plan.events.find(
@@ -17171,7 +17164,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }).pipe(mapDispatchError(command)),
               ],
         effects: plan.effects,
-        ...(projectLeadWorker === undefined ? {} : { projectLeadWorker }),
+        ...(command.type === "thread.create" && workerCommand !== undefined
+          ? { projectLeadWorker: workerCommand }
+          : {}),
         ...(provisioned === undefined ? {} : { replaceProjectLead: provisioned }),
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
@@ -17285,7 +17280,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchWithReceiptEffect(command),
     );
     const workerCommand = yield* CurrentLeadWorkerCommand;
-    if (command.type === "thread.create" && workerCommand?.type === "launch") {
+    if (command.type === "thread.create" && workerCommand !== undefined) {
       return yield* threadDispatch.withProjectLock(workerCommand.projectId, dispatch);
     }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {

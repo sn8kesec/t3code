@@ -43,10 +43,9 @@ import {
   backupProjectLeadDecision,
   readProjectLead,
   transitionProjectLead,
-  type ProjectLeadWorkerCommand,
+  type ProjectLeadWorkerAuthority,
 } from "./ProjectLeads.ts";
 import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import * as Clock from "effect/Clock";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -226,7 +225,7 @@ export interface EventSinkV2Shape {
       readonly revision: number;
       readonly replacementId: ThreadId;
     };
-    readonly projectLeadWorker?: ProjectLeadWorkerCommand;
+    readonly projectLeadWorker?: ProjectLeadWorkerAuthority;
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
@@ -842,60 +841,20 @@ const layerBase: Layer.Layer<
             ) {
               return yield* Effect.fail("The project Lead can no longer act for this project.");
             }
-            if (workerCommand.type === "launch") {
-              const created = input.events.find((event) => event.type === "thread.created");
-              if (
-                created?.type !== "thread.created" ||
-                created.threadId !== input.threadId ||
-                created.payload.projectId !== projectId ||
-                exceededDispatchModeLimit(source, created.payload) !== undefined
-              ) {
-                return yield* Effect.fail(
-                  "The worker launch exceeds the current Lead's authority.",
-                );
-              }
-              yield* sql`
-                INSERT INTO project_lead_workers (project_id, thread_id, launched_by_thread_id, inherited_branch)
-                VALUES (${projectId}, ${input.threadId}, ${leadThreadId}, ${workerCommand.inheritedBranch})
-              `;
-            } else {
-              const target = yield* projectionStore.findThread(input.threadId);
-              const [worker] = yield* sql<{ readonly busy: 0 | 1 }>`
-                SELECT (
-                  EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
-                    WHERE thread_id = worker.thread_id
-                    AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))
-                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests
-                    WHERE thread_id = worker.thread_id AND status = 'pending')
-                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents
-                    WHERE thread_id = worker.thread_id AND status IN ('pending', 'running', 'waiting'))
-                ) AS busy
-                FROM project_lead_workers worker
-                WHERE worker.thread_id = ${input.threadId} AND worker.project_id = ${projectId}
-              `;
-              if (
-                input.commandType !== "thread.settle" ||
-                target?.projectId !== projectId ||
-                target.deletedAt !== null ||
-                target.archivedAt !== null ||
-                worker === undefined ||
-                exceededDispatchModeLimit(source, target) !== undefined
-              ) {
-                return yield* Effect.fail("The Lead cannot settle this worker.");
-              }
-              const sequence = yield* eventStore.latestSequence({ threadId: input.threadId });
-              const now = yield* Clock.currentTimeMillis;
-              if (now - workerCommand.checkedAt > 30_000) {
-                return yield* Effect.fail(
-                  "The pull request checks expired. Try completing the worker again.",
-                );
-              }
-              if (worker.busy === 1 || sequence !== workerCommand.targetSequence) {
-                return yield* Effect.fail(
-                  "The worker changed during completion. Check its status and try again.",
-                );
-              }
+            const created = input.events.find((event) => event.type === "thread.created");
+            if (
+              input.commandType !== "thread.create" ||
+              created?.type !== "thread.created" ||
+              created.threadId !== input.threadId ||
+              created.payload.projectId !== projectId ||
+              exceededDispatchModeLimit(source, created.payload) !== undefined
+            ) {
+              return yield* Effect.fail("The worker launch exceeds the current Lead's authority.");
             }
+            yield* sql`
+              INSERT INTO project_lead_workers (project_id, thread_id, launched_by_thread_id)
+              VALUES (${projectId}, ${input.threadId}, ${leadThreadId})
+            `;
           }
 
           let events = input.events;

@@ -1996,18 +1996,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                   headRepositoryOwnerLogin: "contributor",
                 },
               ],
-              "feature/verify-remote": [
-                {
-                  number: 411,
-                  title: "PR with no local tracking ref",
-                  url: "https://github.com/pingdotgg/t3code/pull/411",
-                  baseRefName: "main",
-                  headRefName: "feature/verify-remote",
-                  state: "open",
-                  headRepositoryNameWithOwner: "pingdotgg/t3code",
-                  headRepositoryOwnerLogin: "pingdotgg",
-                },
-              ],
               "feature/fork-no-upstream": [
                 {
                   number: 410,
@@ -2054,14 +2042,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ).toBe(1);
         expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(1);
         expect(gitCommands.length).toBeLessThanOrEqual(9);
-
-        yield* runGit(repoDir, ["branch", "feature/verify-remote"]);
-        expect(
-          yield* manager.branchPullRequest(
-            { cwd: repoDir, branch: "feature/verify-remote" },
-            { refresh: true, verifyRemote: true },
-          ),
-        ).toMatchObject({ number: 411, state: "open" });
 
         // External remote added while remembered remotes TTL (<5m) is still warm must still be seen
         // by the loader on a default (!freshGitState) lookup for another branch, with one git remote.
