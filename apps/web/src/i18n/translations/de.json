@@ -8176,8 +8176,6 @@
   "23f769dd2971059d": "Jetzt erneut versuchen",
   "0d67a123a8dd869d": "Diagnosedaten kopieren",
   "6d8afa770f773281": "Direkte Route hinzufügen",
-  "90aadd4da681521f": "Aktiviere den Netzwerkzugriff, um Tailscale zu erkennen.",
-  "2ed13ae3a2e16654": "Starte Tailscale, um HTTPS-Zugriff über MagicDNS einzurichten.",
   "bfd23dab48cdc7a8": "Update {version} wird heruntergeladen",
   "aa3172300d041a08": "Update {version} heruntergeladen",
   "32ed25345c0b469c": "Update {version} verfügbar",
@@ -8232,7 +8230,6 @@
   "6d0078b22dd48e5e": "Nur WSL",
   "e3729d401c68961e": "Nur das WSL-Backend ausführen. T3 Code startet neu, wenn sich dies ändert.",
   "2436c98b544eff80": "Nur WSL ausführen",
-  "f060774ce36f44fb": "Tailscale Serve verwenden, um dieses Backend über eine MagicDNS-HTTPS-URL freizugeben.",
   "ec43c3fd73a863f3": "Tailscale HTTPS aktivieren",
   "1d87b96f13c2dfd7": "Erreichbar unter {url}",
   "035a3c35d77332ef": "Auf allen Schnittstellen freigegeben. Kopplungslinks verwenden {host}.",
@@ -13174,5 +13171,9 @@
   "f9c4627a36ab570f": "Planungsmodus verlassen",
   "b0a7a1902e8c29fe": "Plan umsetzen",
   "3bd1f95f0b24ee75": "Planungsmodus aktivieren",
-  "760f231320988ef3": "Der Planungsmodus kann derzeit nicht geändert werden."
+  "760f231320988ef3": "Der Planungsmodus kann derzeit nicht geändert werden.",
+  "cacbe20645f2ad2b": "Tailscale Serve ist aktiv. T3 Code konnte die HTTPS-Adresse nicht prüfen.",
+  "a412636059265be1": "Starte Tailscale auf diesem Rechner und aktiviere Tailscale Serve hier.",
+  "fd437f00b75d8a24": "Aktiviere Tailscale HTTPS in der T3 Code Desktop-App auf dem Host oder führe auf einem CLI-Host {command} aus. Verwende zum Verknüpfen die ausgegebene HTTPS-Adresse.",
+  "a054a05aa2f3120a": "MagicDNS und HTTPS-Zertifikate einrichten"
 }

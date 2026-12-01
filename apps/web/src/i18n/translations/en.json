@@ -8182,8 +8182,6 @@
   "23f769dd2971059d": "Retry now",
   "0d67a123a8dd869d": "Copy diagnostics",
   "6d8afa770f773281": "Add direct route",
-  "90aadd4da681521f": "Turn on Network access to detect Tailscale.",
-  "2ed13ae3a2e16654": "Start Tailscale to set up HTTPS access through MagicDNS.",
   "bfd23dab48cdc7a8": "Downloading update {version}",
   "aa3172300d041a08": "Update {version} downloaded",
   "32ed25345c0b469c": "Update {version} available",
@@ -8238,7 +8236,6 @@
   "6d0078b22dd48e5e": "WSL only",
   "e3729d401c68961e": "Run only the WSL backend. T3 Code restarts when this changes.",
   "2436c98b544eff80": "Run WSL only",
-  "f060774ce36f44fb": "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.",
   "ec43c3fd73a863f3": "Enable Tailscale HTTPS",
   "1d87b96f13c2dfd7": "Reachable at {url}",
   "035a3c35d77332ef": "Exposed on all interfaces. Pairing links use {host}.",
@@ -13182,5 +13179,9 @@
   "f9c4627a36ab570f": "Exit Plan mode",
   "b0a7a1902e8c29fe": "Implement plan",
   "3bd1f95f0b24ee75": "Enter Plan mode",
-  "760f231320988ef3": "Plan mode cannot be changed right now."
+  "760f231320988ef3": "Plan mode cannot be changed right now.",
+  "cacbe20645f2ad2b": "Tailscale Serve is on. T3 Code could not verify its HTTPS address.",
+  "a412636059265be1": "Start Tailscale on this machine, then turn on Tailscale Serve here.",
+  "fd437f00b75d8a24": "On the host, open T3 Code desktop to enable Tailscale HTTPS, or run {command} on a CLI host. Use the resulting HTTPS address when linking.",
+  "a054a05aa2f3120a": "Set up MagicDNS and HTTPS certificates"
 }

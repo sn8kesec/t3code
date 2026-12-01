@@ -8182,8 +8182,6 @@
   "23f769dd2971059d": "Ponów teraz",
   "0d67a123a8dd869d": "Skopiuj diagnostykę",
   "6d8afa770f773281": "Dodaj trasę bezpośrednią",
-  "90aadd4da681521f": "Włącz dostęp do sieci, aby wykryć Tailscale.",
-  "2ed13ae3a2e16654": "Uruchom Tailscale, aby skonfigurować dostęp HTTPS przez MagicDNS.",
   "bfd23dab48cdc7a8": "Pobieranie aktualizacji {version}",
   "aa3172300d041a08": "Pobrano aktualizację {version}",
   "32ed25345c0b469c": "Dostępna aktualizacja {version}",
@@ -8238,7 +8236,6 @@
   "6d0078b22dd48e5e": "Tylko WSL",
   "e3729d401c68961e": "Uruchamia tylko backend WSL. T3 Code uruchamia się ponownie po zmianie.",
   "2436c98b544eff80": "Uruchamiaj tylko WSL",
-  "f060774ce36f44fb": "Użyj Tailscale Serve, aby udostępnić ten backend przez adres URL HTTPS MagicDNS.",
   "ec43c3fd73a863f3": "Włącz Tailscale HTTPS",
   "1d87b96f13c2dfd7": "Osiągalne pod {url}",
   "035a3c35d77332ef": "Udostępnione na wszystkich interfejsach. Linki parowania używają {host}.",
@@ -13182,5 +13179,9 @@
   "f9c4627a36ab570f": "Opuść tryb planowania",
   "b0a7a1902e8c29fe": "Wdróż plan",
   "3bd1f95f0b24ee75": "Włącz tryb planowania",
-  "760f231320988ef3": "Nie można teraz zmienić trybu planowania."
+  "760f231320988ef3": "Nie można teraz zmienić trybu planowania.",
+  "cacbe20645f2ad2b": "Tailscale Serve jest włączony. T3 Code nie mógł zweryfikować jego adresu HTTPS.",
+  "a412636059265be1": "Uruchom Tailscale na tym komputerze, a następnie włącz tutaj Tailscale Serve.",
+  "fd437f00b75d8a24": "Otwórz T3 Code na komputerze hosta i włącz Tailscale HTTPS albo uruchom {command} na hoście z CLI. Użyj otrzymanego adresu HTTPS do połączenia.",
+  "a054a05aa2f3120a": "Skonfiguruj MagicDNS i certyfikaty HTTPS"
 }

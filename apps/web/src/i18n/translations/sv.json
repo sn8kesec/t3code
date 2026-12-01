@@ -8181,8 +8181,6 @@
   "23f769dd2971059d": "Försök igen nu",
   "0d67a123a8dd869d": "Kopiera diagnostik",
   "6d8afa770f773281": "Lägg till direkt rutt",
-  "90aadd4da681521f": "Aktivera Nätverksåtkomst för att identifiera Tailscale.",
-  "2ed13ae3a2e16654": "Starta Tailscale för att konfigurera HTTPS-åtkomst via MagicDNS.",
   "bfd23dab48cdc7a8": "Laddar ned uppdateringen {version}",
   "aa3172300d041a08": "Uppdateringen {version} har laddats ned",
   "32ed25345c0b469c": "Uppdateringen {version} är tillgänglig",
@@ -8237,7 +8235,6 @@
   "6d0078b22dd48e5e": "Endast WSL",
   "e3729d401c68961e": "Kör bara WSL-backenden. T3 Code startar om när detta ändras.",
   "2436c98b544eff80": "Kör endast WSL",
-  "f060774ce36f44fb": "Använd Tailscale Serve för att exponera den här backenden via en HTTPS-URL i MagicDNS.",
   "ec43c3fd73a863f3": "Aktivera Tailscale HTTPS",
   "1d87b96f13c2dfd7": "Nås på {url}",
   "035a3c35d77332ef": "Exponerad på alla gränssnitt. Parkopplingslänkar använder {host}.",
@@ -13181,5 +13178,9 @@
   "f9c4627a36ab570f": "Avsluta planeringsläget",
   "b0a7a1902e8c29fe": "Genomför planen",
   "3bd1f95f0b24ee75": "Aktivera planeringsläget",
-  "760f231320988ef3": "Planeringsläget kan inte ändras just nu."
+  "760f231320988ef3": "Planeringsläget kan inte ändras just nu.",
+  "cacbe20645f2ad2b": "Tailscale Serve är på. T3 Code kunde inte verifiera HTTPS-adressen.",
+  "a412636059265be1": "Starta Tailscale på den här datorn och slå sedan på Tailscale Serve här.",
+  "fd437f00b75d8a24": "Öppna T3 Codes skrivbordsapp på värden för att aktivera Tailscale HTTPS, eller kör {command} på en CLI-värd. Använd HTTPS-adressen som visas när du länkar.",
+  "a054a05aa2f3120a": "Konfigurera MagicDNS och HTTPS-certifikat"
 }

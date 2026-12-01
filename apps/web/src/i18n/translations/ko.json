@@ -8137,8 +8137,6 @@
   "23f769dd2971059d": "지금 다시 시도",
   "0d67a123a8dd869d": "진단 정보 복사",
   "6d8afa770f773281": "직접 경로 추가",
-  "90aadd4da681521f": "Tailscale을 감지하려면 네트워크 액세스를 켜세요.",
-  "2ed13ae3a2e16654": "MagicDNS를 통한 HTTPS 액세스를 설정하려면 Tailscale을 시작하세요.",
   "bfd23dab48cdc7a8": "업데이트 {version} 다운로드 중",
   "aa3172300d041a08": "업데이트 {version} 다운로드됨",
   "32ed25345c0b469c": "업데이트 {version} 사용 가능",
@@ -8193,7 +8191,6 @@
   "6d0078b22dd48e5e": "WSL만",
   "e3729d401c68961e": "WSL 백엔드만 실행합니다. 이 설정을 바꾸면 T3 Code가 다시 시작됩니다.",
   "2436c98b544eff80": "WSL만 실행",
-  "f060774ce36f44fb": "Tailscale Serve를 사용해 MagicDNS HTTPS URL로 이 백엔드를 노출합니다.",
   "ec43c3fd73a863f3": "Tailscale HTTPS 켜기",
   "1d87b96f13c2dfd7": "{url}에서 접근 가능",
   "035a3c35d77332ef": "모든 인터페이스에 노출됩니다. 페어링 링크는 {host}을(를) 사용합니다.",
@@ -13107,5 +13104,9 @@
   "f9c4627a36ab570f": "계획 모드 종료",
   "b0a7a1902e8c29fe": "계획 실행",
   "3bd1f95f0b24ee75": "계획 모드 시작",
-  "760f231320988ef3": "지금은 계획 모드를 변경할 수 없습니다."
+  "760f231320988ef3": "지금은 계획 모드를 변경할 수 없습니다.",
+  "cacbe20645f2ad2b": "Tailscale Serve가 켜져 있습니다. T3 Code에서 HTTPS 주소를 확인하지 못했습니다.",
+  "a412636059265be1": "이 컴퓨터에서 Tailscale을 시작한 후 여기에서 Tailscale Serve를 켜세요.",
+  "fd437f00b75d8a24": "호스트에서 T3 Code 데스크톱을 열어 Tailscale HTTPS를 켜거나 CLI 호스트에서 {command}를 실행하세요. 연결할 때 표시된 HTTPS 주소를 사용하세요.",
+  "a054a05aa2f3120a": "MagicDNS 및 HTTPS 인증서 설정"
 }

@@ -8193,8 +8193,6 @@
   "23f769dd2971059d": "立即重试",
   "0d67a123a8dd869d": "复制诊断信息",
   "6d8afa770f773281": "添加直连线路",
-  "90aadd4da681521f": "开启网络访问后即可检测 Tailscale。",
-  "2ed13ae3a2e16654": "启动 Tailscale，通过 MagicDNS 设置 HTTPS 访问。",
   "bfd23dab48cdc7a8": "正在下载更新 {version}",
   "aa3172300d041a08": "已下载更新 {version}",
   "32ed25345c0b469c": "有可用更新 {version}",
@@ -8249,7 +8247,6 @@
   "6d0078b22dd48e5e": "仅 WSL",
   "e3729d401c68961e": "仅运行 WSL 后端。更改后 T3 Code 会重启。",
   "2436c98b544eff80": "仅运行 WSL",
-  "f060774ce36f44fb": "通过 Tailscale Serve，让其他设备使用 MagicDNS HTTPS URL 访问此后端。",
   "ec43c3fd73a863f3": "启用 Tailscale HTTPS",
   "1d87b96f13c2dfd7": "访问地址：{url}",
   "035a3c35d77332ef": "已向所有网络接口开放。配对链接使用 {host}。",
@@ -13188,5 +13185,9 @@
   "f9c4627a36ab570f": "退出计划模式",
   "b0a7a1902e8c29fe": "实施计划",
   "3bd1f95f0b24ee75": "进入计划模式",
-  "760f231320988ef3": "目前无法切换计划模式。"
+  "760f231320988ef3": "目前无法切换计划模式。",
+  "cacbe20645f2ad2b": "Tailscale Serve 已启用。T3 Code 无法验证其 HTTPS 地址。",
+  "a412636059265be1": "在这台计算机上启动 Tailscale，然后在此开启 Tailscale Serve。",
+  "fd437f00b75d8a24": "在主机上打开 T3 Code 桌面应用并启用 Tailscale HTTPS，或在 CLI 主机上运行 {command}。链接环境时使用生成的 HTTPS 地址。",
+  "a054a05aa2f3120a": "设置 MagicDNS 和 HTTPS 证书"
 }
