@@ -372,8 +372,8 @@ describe("project organization", () => {
 
 describe("project Lead adoption", () => {
   it.each([1, 2])(
-    "requires a complete candidate list when the last page has revision %i",
-    async (revision) => {
+    "requires a complete candidate list when the last page has version %i",
+    async (version) => {
       setup();
       await grant(
         primaryId,
@@ -395,7 +395,8 @@ describe("project Lead adoption", () => {
           projectId,
           ownerEnvironmentId: primaryId,
           version: 1,
-          revision: input.after === undefined ? 1 : revision,
+          revision: 1,
+          candidateVersion: String(input.after === undefined ? 1 : version),
           candidates: [],
           nextAfter: input.after === undefined ? after : null,
         }),
@@ -408,7 +409,7 @@ describe("project Lead adoption", () => {
       await expect.element(confirm).toBeDisabled();
       await page.getByRole("button", { name: "Load more" }).click();
       await expect.element(open).toBeEnabled();
-      if (revision === 1) {
+      if (version === 1) {
         await expect.element(confirm).toBeEnabled();
       } else {
         await expect.element(confirm).not.toBeInTheDocument();

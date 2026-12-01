@@ -191,6 +191,8 @@ export class GitManager extends Context.Service<
         readonly refresh?: boolean;
         readonly freshGitState?: boolean;
         readonly confirmTerminal?: boolean;
+        /** Query the forge even when local refs suggest the branch is unpublished. */
+        readonly verifyRemote?: boolean;
         /** Also accept a pull request merged inside a fork when the host searched upstream. */
         readonly includeHeadRepository?: boolean;
       },
@@ -1523,6 +1525,7 @@ export const make = Effect.gen(function* () {
       defaultBranch: string | null;
       localBranchExists?: boolean;
       remoteName?: string | null;
+      verifyRemote?: boolean;
     },
   ) =>
     [
@@ -1533,6 +1536,7 @@ export const make = Effect.gen(function* () {
       details.localBranchExists === false ? "0" : "1",
       details.remoteName ?? "",
       String(prLookupEpoch(cwd)),
+      details.verifyRemote === true ? "1" : "0",
     ].join("\u0000");
   const prLookupFailureStreakByKey = new Map<string, number>();
   const nextPrLookupFailureTtl = (key: string) => {
@@ -1581,6 +1585,8 @@ export const make = Effect.gen(function* () {
         defaultBranch = "",
         branchExists = "1",
         remoteName = "",
+        ,
+        verifyRemote = "0",
       ] = key.split("\u0000");
       const details = {
         branch,
@@ -1592,11 +1598,15 @@ export const make = Effect.gen(function* () {
       return withActivePrLookupGitReads(
         cwd,
         Effect.gen(function* () {
-          const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
+          const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, {
+            ...details,
+            verifyRemote: verifyRemote === "1",
+          });
           if (!lookup) {
             return { latest: null, headContext };
           }
           if (
+            verifyRemote !== "1" &&
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
             (yield* isUnpublishedBranch(cwd, headContext))
@@ -2224,6 +2234,7 @@ export const make = Effect.gen(function* () {
       upstreamRef: string | null;
       defaultBranch: string | null;
       remoteName?: string;
+      verifyRemote?: boolean;
     },
   ) {
     const headContext = yield* resolveBranchHeadContext(cwd, details);
@@ -2260,13 +2271,17 @@ export const make = Effect.gen(function* () {
       details.branch,
       headContext.remoteName,
     ).pipe(Effect.orElseSucceed(() => null));
-    if (remoteName === null) {
+    if (remoteName === null && details.verifyRemote !== true) {
       return { headContext, lookup: false };
     }
     const ownNameContext = yield* resolveBranchHeadContext(cwd, {
       branch: details.branch,
       upstreamRef: null,
-      remoteName,
+      ...(remoteName === null
+        ? headContext.remoteName === null
+          ? {}
+          : { remoteName: headContext.remoteName }
+        : { remoteName }),
     });
     return { headContext: ownNameContext, lookup: true };
   });
@@ -3453,6 +3468,7 @@ export const make = Effect.gen(function* () {
       readonly refresh: boolean;
       readonly freshGitState: boolean;
       readonly includeHeadRepository?: boolean | undefined;
+      readonly verifyRemote?: boolean | undefined;
     },
   ) {
     const remember = <E>(key: string, read: Effect.Effect<string | null, E>) =>
@@ -3536,6 +3552,7 @@ export const make = Effect.gen(function* () {
       upstreamRef,
       defaultBranch,
       localBranchExists,
+      verifyRemote: options.verifyRemote === true,
       ...(localBranchExists ? {} : { remoteName }),
     });
     if (options.refresh) {
@@ -3628,6 +3645,7 @@ export const make = Effect.gen(function* () {
       refresh,
       freshGitState,
       includeHeadRepository: options?.includeHeadRepository,
+      verifyRemote: options?.verifyRemote,
     });
     if (
       pullRequest === null ||
@@ -3656,6 +3674,7 @@ export const make = Effect.gen(function* () {
       refresh: false,
       freshGitState: true,
       includeHeadRepository: options?.includeHeadRepository,
+      verifyRemote: options?.verifyRemote,
     });
     settledPrLookupByBranchKey.delete(settledKey);
     if (confirmed !== null && confirmed.state !== "open") {

@@ -227,7 +227,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create top-level threads in this checkout. Project, branch, and worktree inherit. The project Lead sets projectWorkers to track its workers. For a separate worktree use t3_thread_launch.",
+    "Create top-level threads in this checkout. The project Lead sets projectWorkers to track workers and worktreeBase to isolate a worker. Other threads inherit the checkout. For other worktree launches use t3_thread_launch.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,

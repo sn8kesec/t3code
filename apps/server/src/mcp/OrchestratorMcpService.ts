@@ -1750,6 +1750,15 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => undefined),
         );
 
+  const readCheckoutBranch = (cwd: string) =>
+    gitDriver.readCurrentBranch(cwd).pipe(
+      Effect.catchIf(
+        (error) => error.reason === "not_a_repository",
+        () => Effect.succeed(null),
+      ),
+      Effect.mapError(() => failure("orchestration_error", "Could not read the checkout branch.")),
+    );
+
   const scanWorkspace = (instanceId: ServerProvider["instanceId"], cwd: string) =>
     projects
       .workspaceScanDirectory(cwd)
@@ -3560,6 +3569,18 @@ const make = Effect.gen(function* () {
         ) {
           return yield* failure("invalid_request", "Give each project worker a task title.");
         }
+        if (
+          input.threads.some(
+            (request) =>
+              request.worktreeBase !== undefined &&
+              (workerAuthority === undefined || request.prompt === undefined),
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "A separate worker worktree requires projectWorkers and a prompt.",
+          );
+        }
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
@@ -3590,6 +3611,26 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              const workspaceStrategy =
+                request.worktreeBase === undefined
+                  ? undefined
+                  : ({ type: "worktree", baseRef: request.worktreeBase } as const);
+              if (workspaceStrategy !== undefined && !isRetryOfAcceptedCreation) {
+                yield* threadLaunch
+                  .checkWorktreeBase({
+                    projectId: parent.thread.projectId,
+                    workspaceStrategy,
+                  })
+                  .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+              }
+              const inheritedBranch =
+                workerAuthority !== undefined &&
+                workspaceStrategy === undefined &&
+                !isRetryOfAcceptedCreation
+                  ? yield* readCheckoutBranch(
+                      cwd ?? (yield* requireProject(parent.thread.projectId)).workspaceRoot,
+                    )
+                  : null;
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
@@ -3633,6 +3674,7 @@ const make = Effect.gen(function* () {
                       }),
                       text: request.prompt,
                       attachments: [],
+                      ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
                     };
               const created = yield* threadManagement
                 .dispatch({
@@ -3647,8 +3689,8 @@ const make = Effect.gen(function* () {
                   modelSelection: target.modelSelection,
                   runtimeMode,
                   interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
+                  branch: workspaceStrategy === undefined ? parent.thread.branch : null,
+                  worktreePath: workspaceStrategy === undefined ? parent.thread.worktreePath : null,
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
@@ -3659,8 +3701,19 @@ const make = Effect.gen(function* () {
                     CurrentLeadWorkerCommand,
                     workerAuthority === undefined
                       ? undefined
-                      : { ...workerAuthority, type: "launch" },
+                      : { ...workerAuthority, type: "launch", inheritedBranch },
                   ),
+                  Effect.tap((result) => {
+                    if (workerAuthority === undefined) return Effect.void;
+                    const run = result.storedEvents.find(
+                      ({ event }) => event.type === "run.created",
+                    )?.event;
+                    return run?.type === "run.created" &&
+                      run.payload.workspacePreparation !== undefined
+                      ? threadLaunch.prepareRun({ commandId, threadId, runId: run.payload.id })
+                      : Effect.void;
+                  }),
+                  workerAuthority === undefined ? (effect) => effect : Effect.uninterruptible,
                   Effect.mapError((error) =>
                     failure(
                       "orchestration_error",
@@ -3815,7 +3868,8 @@ const make = Effect.gen(function* () {
           limit: 1,
         })
         .pipe(Effect.mapError((cause) => failure("orchestration_error", cause.message)));
-      if (associated.length === 0) {
+      const [worker] = associated;
+      if (worker === undefined) {
         return yield* failure(
           "capability_denied",
           "This thread is not a worker in the Lead's project.",
@@ -3853,6 +3907,7 @@ const make = Effect.gen(function* () {
             : Effect.void;
         const checkLink = Effect.fn("OrchestratorMcpService.checkWorkerPullRequest")(function* (
           link: ThreadPullRequestKey & { readonly url: string },
+          ignoreBranch?: string,
         ) {
           if (Option.isNone(pullRequests)) {
             return yield* failure("orchestration_error", "Pull request status is unavailable.");
@@ -3870,41 +3925,53 @@ const make = Effect.gen(function* () {
                 failure("orchestration_error", `Could not check pull request ${link.url}.`),
               ),
             );
-          yield* checkState({ url: link.url, state: state.state });
+          if (state.headBranch !== ignoreBranch)
+            yield* checkState({ url: link.url, state: state.state });
         });
         const visible = visibleThreadPullRequests(threadPullRequestsOf(thread));
-        yield* Effect.forEach(visible, checkLink, { concurrency: 4, discard: true });
+        yield* Effect.forEach(visible, (link) => checkLink(link), {
+          concurrency: 4,
+          discard: true,
+        });
         const savedBranchPr = thread.branchPullRequest;
         if (savedBranchPr != null && !visible.some((link) => link.url === savedBranchPr.url)) {
-          yield* checkLink({
-            ...legacyThreadPullRequestKey(savedBranchPr),
-            url: savedBranchPr.url,
-          });
+          yield* checkLink(
+            {
+              ...legacyThreadPullRequestKey(savedBranchPr),
+              url: savedBranchPr.url,
+            },
+            worker.inheritedBranch ?? undefined,
+          );
         }
-        if (thread.branch !== null) {
+        const projectRoot = () =>
+          requireProject(thread.projectId).pipe(Effect.map((project) => project.workspaceRoot));
+        let worktree = thread.worktreePath;
+        if (worktree !== null) {
+          if (Option.isNone(fileSystem) || Option.isNone(path)) {
+            return yield* failure(
+              "orchestration_error",
+              "The worker's checkout could not be checked.",
+            );
+          }
+          const hasGit = yield* fileSystem.value
+            .exists(path.value.join(worktree, ".git"))
+            .pipe(Effect.orElseSucceed(() => true));
+          if (!hasGit) worktree = null;
+        }
+        const branch =
+          thread.branch === null || thread.branch === worker.inheritedBranch
+            ? yield* readCheckoutBranch(worktree ?? (yield* projectRoot()))
+            : thread.branch;
+        if (branch !== null && branch !== worker.inheritedBranch) {
           if (Option.isNone(gitManager)) {
             return yield* failure(
               "orchestration_error",
               "Pull request status for the worker's branch is unavailable.",
             );
           }
-          let cwd = thread.worktreePath;
-          if (cwd !== null) {
-            if (Option.isNone(fileSystem) || Option.isNone(path)) {
-              return yield* failure(
-                "orchestration_error",
-                "The worker's checkout could not be checked.",
-              );
-            }
-            const hasGit = yield* fileSystem.value
-              .exists(path.value.join(cwd, ".git"))
-              .pipe(Effect.orElseSucceed(() => true));
-            if (!hasGit) cwd = null;
-          }
-          const branch = thread.branch;
           const git = gitManager.value;
           const lookup = (cwd: string) =>
-            git.branchPullRequest({ cwd, branch }, { refresh: true }).pipe(
+            git.branchPullRequest({ cwd, branch }, { refresh: true, verifyRemote: true }).pipe(
               Effect.catchIf(
                 (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
                 () => Effect.undefined,
@@ -3916,11 +3983,9 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
-          const worktreePr = cwd === null ? undefined : yield* lookup(cwd);
+          const worktreePr = worktree === null ? undefined : yield* lookup(worktree);
           const branchPr =
-            worktreePr === undefined
-              ? yield* lookup((yield* requireProject(thread.projectId)).workspaceRoot)
-              : worktreePr;
+            worktreePr === undefined ? yield* lookup(yield* projectRoot()) : worktreePr;
           if (branchPr != null) yield* checkState(branchPr);
         }
       }

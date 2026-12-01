@@ -2052,7 +2052,10 @@ export const layerWsRpc = (
 
       const withProjectLeadError =
         (projectId: ProjectId) => (cause: { readonly message: string }) =>
-          new ProjectLeadError({ projectId, message: cause.message });
+          new ProjectLeadError({
+            projectId,
+            message: userFacingDispatchErrorMessage(cause) ?? cause.message,
+          });
 
       const resolveLeadModel = Effect.fn("ws.projects.resolveLeadModel")(function* (project: {
         readonly projectId: ProjectId;

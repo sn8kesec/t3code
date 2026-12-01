@@ -7,6 +7,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   DelegatedTaskExecutionTimeoutMs,
+  GitRefName,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -299,6 +300,9 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  worktreeBase: Schema.optional(GitRefName).annotate({
+    description: "Create a separate worktree from this ref. Requires projectWorkers and a prompt.",
+  }),
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 

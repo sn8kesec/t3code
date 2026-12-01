@@ -130,7 +130,9 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
       setCandidate(null);
     } else {
       setPreview((current) =>
-        current?.nextAfter === after && current.revision === page.revision
+        current?.nextAfter === after &&
+        current.revision === page.revision &&
+        current.candidateVersion === page.candidateVersion
           ? { ...page, candidates: [...current.candidates, ...page.candidates] }
           : null,
       );
@@ -208,7 +210,12 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
             <SelectPopup>
               {preview.candidates.map((thread) => (
                 <SelectItem key={thread.threadId} value={thread.threadId}>
-                  {[thread.title, thread.branch, thread.updatedAt.slice(0, 10)]
+                  {[
+                    thread.title,
+                    thread.branch,
+                    thread.updatedAt.slice(0, 10),
+                    thread.archivedAt === null ? null : gt("Archived"),
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                 </SelectItem>
@@ -230,7 +237,9 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
               size="sm"
               variant="outline"
               disabled={pending || preview.nextAfter !== null}
-              onClick={() => void open({ type: "no_existing_lead" })}
+              onClick={() =>
+                void open({ type: "no_existing_lead", candidateVersion: preview.candidateVersion })
+              }
             >
               <T>Confirm no Lead exists</T>
             </Button>

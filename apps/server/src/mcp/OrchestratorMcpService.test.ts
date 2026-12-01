@@ -47,6 +47,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -139,7 +140,14 @@ describe("OrchestratorMcpService worker completion", () => {
     issuedAt: 1,
   };
 
-  it.effect.each(["open", "not_a_repository", "remote_unreachable"] as const)(
+  const outcomes = [
+    "open",
+    "not_a_repository",
+    "remote_unreachable",
+    "inherited",
+    "current",
+  ] as const;
+  it.effect.each(outcomes)(
     "checks the project root after the worktree disappears (%s)",
     (outcome) =>
       Effect.gen(function* () {
@@ -179,7 +187,10 @@ describe("OrchestratorMcpService worker completion", () => {
                 ],
               }),
             getThreadShell: () => Effect.succeed(worker),
-            getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(worker)),
+            getProjectThreadRecords: () =>
+              Effect.succeed(
+                idleThreadProjection(outcome === "current" ? { ...worker, branch: null } : worker),
+              ),
             getThreadEventSequence: () => Effect.succeed(0),
             hasReceipt: () => Effect.succeed(false),
             dispatch: (command) =>
@@ -208,14 +219,22 @@ describe("OrchestratorMcpService worker completion", () => {
                 updatedAt: DateTime.formatIso(lead.updatedAt),
                 deletedAt: null,
               }),
-            listLeadWorkers: () => Effect.succeed([{ threadId: workerId, position: 1 }]),
+            listLeadWorkers: () =>
+              Effect.succeed([
+                {
+                  threadId: workerId,
+                  position: 1,
+                  inheritedBranch: outcome === "inherited" ? branch : null,
+                },
+              ]),
           }),
           Layer.mock(GitManager.GitManager)({
             branchPullRequest: ({ cwd, branch: resolvedBranch }, options) => {
               lookups.push(cwd);
               assert.equal(resolvedBranch, branch);
               assert.equal(options?.refresh, true);
-              return outcome === "open"
+              assert.equal(options?.verifyRemote, true);
+              return outcome === "open" || outcome === "current" || outcome === "inherited"
                 ? Effect.succeed(branchPr)
                 : Effect.fail(
                     new GitCommandError({
@@ -238,17 +257,30 @@ describe("OrchestratorMcpService worker completion", () => {
         const result = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
           Effect.flatMap((service) => service.completeWorker(scope, { threadId: workerId })),
           Effect.result,
-          Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
+          Effect.provide(
+            OrchestratorMcpService.layer.pipe(
+              Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+              Layer.provide(
+                Layer.mock(GitVcsDriver.GitVcsDriver)({
+                  readCurrentBranch: (cwd) => {
+                    assert.equal(cwd, workspaceRoot);
+                    return Effect.succeed(branch);
+                  },
+                }),
+              ),
+              Layer.provide(dependencies),
+            ),
+          ),
         );
-        assert.deepEqual(lookups, [workspaceRoot]);
-        if (outcome === "not_a_repository") {
+        assert.deepEqual(lookups, outcome === "inherited" ? [] : [workspaceRoot]);
+        if (outcome === "not_a_repository" || outcome === "inherited") {
           assert.deepEqual(result, Result.succeed({ threadId: workerId, settled: true }));
           assert.equal(dispatched[0]?.type, "thread.settle");
         } else {
           assert(Result.isFailure(result));
           assert.include(
             result.failure.message,
-            outcome === "open" ? "still open" : "Could not check",
+            outcome === "remote_unreachable" ? "Could not check" : "still open",
           );
           assert.lengthOf(dispatched, 0);
         }
@@ -3749,12 +3781,13 @@ describe("OrchestratorMcpService provider resolution", () => {
     { name: "parent instance", parentEnabled: true, model: "gpt-5.4" },
     { name: "alternate instance", parentEnabled: false, model: "gpt-5.5" },
   ])(
-    "replays accepted creation on the $name without authorizing new disabled work",
+    "replays accepted creation on the $name and prepares tracked worker worktrees",
     ({ parentEnabled, model }) =>
       Effect.gen(function* () {
         const altInstanceId = ProviderInstanceId.make("codex-alt");
         const driver = ProviderDriverKind.make("codex");
         const cwd = yield* checkpointWorkspace("mcp-create-retry");
+        const preparedWorkers = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(
           [codexInstanceId, altInstanceId].map((instanceId) => ({
             instanceId,
@@ -3791,7 +3824,19 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
           Layer.provideMerge(layerSettings),
         );
-        const layerTest = layerOrchestratorService.pipe(
+        const layerTest = OrchestratorMcpService.layer.pipe(
+          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+          Layer.provide(
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              checkWorktreeBase: ({ workspaceStrategy }) => {
+                assert.deepEqual(workspaceStrategy, { type: "worktree", baseRef: "main" });
+                return Effect.void;
+              },
+              prepareRun: ({ threadId }) =>
+                Ref.update(preparedWorkers, (ids) => [...ids, threadId]),
+            }),
+          ),
+          Layer.provideMerge(layerDatabase),
           Layer.provideMerge(layerThreads),
           Layer.provide(
             Layer.mergeAll(
@@ -3803,7 +3848,17 @@ describe("OrchestratorMcpService provider resolution", () => {
                 providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
                 providerSnapshot({ instanceId: altInstanceId, driver, model: "gpt-5.5" }),
               ]),
-              Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.succeedNone,
+                getLead: () =>
+                  Effect.succeed({
+                    projectId,
+                    threadId: parentThreadId,
+                    revision: 1,
+                    state: "bound",
+                    availability: "available",
+                  }),
+              }),
               Layer.mock(SecretRequests.SecretRequests)({}),
               Layer.mock(RemoteDelegation.RemoteDelegation)({}),
               Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -3821,7 +3876,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             commandId: CommandId.make("parent:create"),
             threadId: parentThreadId,
             projectId,
-            title: "MCP parent",
+            title: "Lead",
             modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
             runtimeMode: "approval-required",
             interactionMode: "default",
@@ -3945,6 +4000,42 @@ describe("OrchestratorMcpService provider resolution", () => {
             );
             assert.equal(projection.thread.title, titleCase.expected);
           }
+
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            INSERT OR IGNORE INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+            VALUES (${projectId}, 'Project', ${cwd}, '[]', '2026-10-01', '2026-10-01')
+          `;
+          yield* sql`
+            INSERT INTO project_leads (project_id, state, lead_thread_id, revision)
+            VALUES (${projectId}, 'bound', ${parentThreadId}, 1)
+            ON CONFLICT (project_id) DO UPDATE SET state = 'bound', lead_thread_id = excluded.lead_thread_id, revision = 1
+          `;
+          const workerRequest = {
+            projectWorkers: true,
+            threads: [
+              {
+                ...request.threads[0]!,
+                title: "Check exports",
+                prompt: "Check exports.",
+                worktreeBase: "main",
+              },
+            ],
+            clientRequestId: "tracked-worktree",
+          };
+          const tracked = (yield* service.createThreads(scope, workerRequest)).threads[0]!;
+          const trackedProjection = yield* orchestrator.getThreadProjection(tracked.threadId);
+          assert.deepEqual(trackedProjection.runs[0]?.workspacePreparation, {
+            type: "worktree",
+            baseRef: "main",
+          });
+          assert.deepEqual(yield* Ref.get(preparedWorkers), [tracked.threadId]);
+          const retried = (yield* service.createThreads(scope, workerRequest)).threads[0]!;
+          assert.equal(retried.threadId, tracked.threadId);
+          assert.deepEqual(
+            yield* sql`SELECT thread_id, inherited_branch FROM project_lead_workers WHERE project_id = ${projectId}`,
+            [{ thread_id: tracked.threadId, inherited_branch: null }],
+          );
 
           yield* settings.updateSettings({
             projectSettingsOverrides: {

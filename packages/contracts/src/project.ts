@@ -65,6 +65,7 @@ export const ProjectLeadCandidates = Schema.Struct({
   version: Schema.Literal(1),
   projectId: ProjectId,
   revision: NonNegativeInt,
+  candidateVersion: TrimmedNonEmptyString,
   candidates: Schema.Array(ProjectLeadCandidate),
   nextAfter: Schema.NullOr(ThreadId),
 });
@@ -72,7 +73,11 @@ export type ProjectLeadCandidates = typeof ProjectLeadCandidates.Type;
 
 export const ProjectLeadDecision = Schema.Union([
   Schema.Struct({ type: Schema.Literal("adopt"), threadId: ThreadId }),
-  Schema.Struct({ type: Schema.Literals(["no_existing_lead", "conflict", "suppress"]) }),
+  Schema.Struct({
+    type: Schema.Literal("no_existing_lead"),
+    candidateVersion: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ type: Schema.Literals(["conflict", "suppress"]) }),
 ]);
 export type ProjectLeadDecision = typeof ProjectLeadDecision.Type;
 

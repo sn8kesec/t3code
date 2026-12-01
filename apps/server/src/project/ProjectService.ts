@@ -24,6 +24,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import { isWslSharePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -199,7 +201,11 @@ export class ProjectService extends Context.Service<
       readonly after: number;
       readonly limit: number;
     }) => Effect.Effect<
-      ReadonlyArray<{ readonly threadId: ThreadId; readonly position: number }>,
+      ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly position: number;
+        readonly inheritedBranch: string | null;
+      }>,
       ProjectServiceError
     >;
     readonly getById: (
@@ -239,6 +245,7 @@ export class ProjectService extends Context.Service<
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
 export const make = Effect.gen(function* () {
+  const digest = yield* Digest.Digest;
   const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
@@ -909,6 +916,26 @@ export const make = Effect.gen(function* () {
     return lead;
   });
 
+  const leadCandidateFilter = (projectId: ProjectId) => sql`
+    project_id = ${projectId} AND deleted_at IS NULL
+      AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+      AND coalesce(json_extract(payload_json, '$.lineage.workflowStep'), 0) = 0
+      AND json_extract(payload_json, '$.linkOrigin') IS NULL
+  `;
+
+  const leadCandidateVersion = Effect.fn("ProjectService.leadCandidateVersion")(function* (
+    projectId: ProjectId,
+  ) {
+    const [row] = yield* sql<{ readonly candidates: string }>`
+      SELECT json_group_array(json_array(thread_id, title, archived_at) ORDER BY thread_id) AS candidates
+      FROM orchestration_v2_projection_threads
+      WHERE ${leadCandidateFilter(projectId)}
+    `;
+    return yield* digest
+      .digest(Digest.sha256, new TextEncoder().encode(row?.candidates ?? "[]"))
+      .pipe(Effect.map(Hex.encode), Effect.mapError(leadError(projectId, "read-lead")));
+  });
+
   const listLeadCandidates: ProjectService["Service"]["listLeadCandidates"] = Effect.fn(
     "ProjectService.listLeadCandidates",
   )(({ projectId, after }) =>
@@ -921,10 +948,7 @@ export const make = Effect.gen(function* () {
         SELECT thread_id AS "threadId", title, json_extract(payload_json, '$.branch') AS branch,
           updated_at AS "updatedAt", archived_at AS "archivedAt"
         FROM orchestration_v2_projection_threads
-        WHERE project_id = ${projectId} AND deleted_at IS NULL AND thread_id > ${after ?? ""}
-          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
-          AND coalesce(json_extract(payload_json, '$.lineage.workflowStep'), 0) = 0
-          AND json_extract(payload_json, '$.linkOrigin') IS NULL
+        WHERE ${leadCandidateFilter(projectId)} AND thread_id > ${after ?? ""}
         ORDER BY thread_id
         LIMIT ${limit + 1}
       `.pipe(Effect.mapError(leadError(projectId, "read-lead")));
@@ -932,6 +956,7 @@ export const make = Effect.gen(function* () {
           return {
             projectId,
             revision: lead.revision,
+            candidateVersion: yield* leadCandidateVersion(projectId),
             candidates,
             nextAfter: rows.length > limit ? (candidates.at(-1)?.threadId ?? null) : null,
           };
@@ -1081,6 +1106,14 @@ export const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 const live = yield* readProjectLead(sql, projectId);
                 if (live?.revision !== revision) return false;
+                if (
+                  decision.type === "no_existing_lead" &&
+                  decision.candidateVersion !== (yield* leadCandidateVersion(projectId))
+                ) {
+                  return yield* invalid(
+                    "The Lead candidate list changed. Open Lead to review it again.",
+                  );
+                }
                 yield* backupProjectLeadDecision(sql, live);
                 return yield* transitionProjectLead(sql, {
                   projectId,
@@ -1089,7 +1122,7 @@ export const make = Effect.gen(function* () {
                 });
               }),
             )
-            .pipe(Effect.mapError(mapError));
+            .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(mapError(cause)) }));
           if (!changed)
             return yield* invalid("The project Lead changed. Reload its current state.");
         }
@@ -1101,8 +1134,12 @@ export const make = Effect.gen(function* () {
   const listLeadWorkers: ProjectService["Service"]["listLeadWorkers"] = Effect.fn(
     "ProjectService.listLeadWorkers",
   )(({ projectId, leadThreadId, threadId, after, limit }) =>
-    sql<{ readonly threadId: ThreadId; readonly position: number }>`
-      SELECT worker.thread_id AS "threadId", worker.position
+    sql<{
+      readonly threadId: ThreadId;
+      readonly position: number;
+      readonly inheritedBranch: string | null;
+    }>`
+      SELECT worker.thread_id AS "threadId", worker.position, worker.inherited_branch AS "inheritedBranch"
       FROM project_lead_workers worker
       JOIN project_leads lead USING (project_id)
       JOIN projection_projects project USING (project_id)

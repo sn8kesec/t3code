@@ -7,14 +7,17 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  EventId,
   type Project,
   ProjectId,
   type ProjectTrackedFolder,
   ProviderInstanceId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +36,7 @@ import {
   orchestrationCommandsTotal,
 } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { makeProjectLeadThread } from "../orchestration-v2/ProjectLeads.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -221,6 +225,64 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+it.effect("rejects a Lead decision when a thread is inserted before the candidate cursor", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectService.ProjectService;
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:lead-pagination");
+    const now = yield* DateTime.now;
+    const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.1" };
+    const candidate = (id: number) => {
+      const threadId = ThreadId.make(`lead-candidate:${String(id).padStart(2, "0")}`);
+      return {
+        id: EventId.make(threadId),
+        type: "thread.created" as const,
+        threadId,
+        occurredAt: now,
+        payload: { ...makeProjectLeadThread(projectId, threadId, selection, now), title: threadId },
+      };
+    };
+    yield* service.create({
+      projectId,
+      commandId: CommandId.make("project:lead-pagination:create"),
+      title: "Candidate project",
+      workspaceRoot: "/work/lead-pagination",
+    });
+    yield* sql`DELETE FROM project_leads WHERE project_id = ${projectId}`;
+    yield* sink.write({ events: Array.from({ length: 50 }, (_, index) => candidate(index + 1)) });
+    const singlePage = yield* service.listLeadCandidates({ projectId });
+    assert.lengthOf(singlePage.candidates, 50);
+    assert.isNull(singlePage.nextAfter);
+    yield* sink.write({ events: [candidate(51)] });
+    const first = yield* service.listLeadCandidates({ projectId });
+    const after = first.nextAfter;
+    assert.isNotNull(after);
+    const final = yield* service.listLeadCandidates({ projectId, after });
+    assert.deepEqual(
+      final.candidates.map(({ threadId }) => threadId),
+      [candidate(51).threadId],
+    );
+    assert.equal(first.candidateVersion, final.candidateVersion);
+    assert.isNull(final.nextAfter);
+    yield* sink.write({ events: [candidate(0)] });
+    const stalePage = yield* service.listLeadCandidates({ projectId, after });
+    assert.equal(stalePage.revision, first.revision);
+    assert.notEqual(stalePage.candidateVersion, first.candidateVersion);
+    const result = yield* service
+      .decideLead({
+        projectId,
+        revision: first.revision,
+        decision: { type: "no_existing_lead", candidateVersion: first.candidateVersion },
+      })
+      .pipe(Effect.flip);
+    assert.include(result.message, "candidate list changed");
+    assert.equal((yield* service.getLead(projectId)).state, "needs_adoption");
+  }).pipe(
+    Effect.provide(ProjectService.layer.pipe(Layer.provideMerge(layerProjectServiceDependencies))),
+  ),
+);
+
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,
@@ -318,10 +380,11 @@ it.layer(layerTest)("ProjectService", (it) => {
       });
       assert.equal(blocked.state, "needs_adoption");
       assert.isNull(blocked.threadId);
+      const preview = yield* service.listLeadCandidates({ projectId });
       const accepted = yield* service.decideLead({
         projectId,
         revision: blocked.revision,
-        decision: { type: "no_existing_lead" },
+        decision: { type: "no_existing_lead", candidateVersion: preview.candidateVersion },
       });
       assert.equal(accepted.state, "eligible");
       assert.equal(accepted.revision, 1);

@@ -32,7 +32,7 @@ export interface ProjectLeadWorkerAuthority {
 
 export type ProjectLeadWorkerCommand = ProjectLeadWorkerAuthority &
   (
-    | { readonly type: "launch" }
+    | { readonly type: "launch"; readonly inheritedBranch: string | null }
     | { readonly type: "complete"; readonly targetSequence: number; readonly checkedAt: number }
   );
 

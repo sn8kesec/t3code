@@ -855,8 +855,8 @@ const layerBase: Layer.Layer<
                 );
               }
               yield* sql`
-                INSERT INTO project_lead_workers (project_id, thread_id, launched_by_thread_id)
-                VALUES (${projectId}, ${input.threadId}, ${leadThreadId})
+                INSERT INTO project_lead_workers (project_id, thread_id, launched_by_thread_id, inherited_branch)
+                VALUES (${projectId}, ${input.threadId}, ${leadThreadId}, ${workerCommand.inheritedBranch})
               `;
             } else {
               const target = yield* projectionStore.findThread(input.threadId);
@@ -970,10 +970,17 @@ const layerBase: Layer.Layer<
               const bound = yield* sql`
                 SELECT 1 FROM project_leads WHERE lead_thread_id = ${event.threadId}
               `;
-              if (bound.length > 0) return yield* Effect.fail("A project Lead must be named Lead.");
+              if (bound.length > 0) {
+                const current = yield* projectionStore.findThread(event.threadId);
+                if (
+                  current?.title !== event.payload.title ||
+                  event.payload.titleRegeneration != null
+                )
+                  return yield* Effect.fail("A project Lead must be named Lead.");
+              }
             }
+            if (event.type !== "thread.deleted") continue;
             if (
-              event.type === "thread.deleted" &&
               input.replaceProjectLead?.projectId === event.payload.projectId &&
               event.threadId === input.threadId
             ) {
@@ -981,24 +988,24 @@ const layerBase: Layer.Layer<
               const lead = yield* readProjectLead(sql, projectId);
               const project = yield* projectStore.get(projectId);
               if (
-                lead?.threadId !== event.threadId ||
-                lead.revision !== revision ||
-                Option.isNone(project) ||
-                project.value.archivedAt !== null ||
-                !(yield* transitionProjectLead(sql, {
+                lead?.threadId === event.threadId &&
+                lead.revision === revision &&
+                Option.isSome(project) &&
+                project.value.archivedAt === null &&
+                (yield* transitionProjectLead(sql, {
                   projectId,
                   expected: revision,
                   next: { state: "bound", threadId: replacementId },
                 }))
               )
-                return yield* Effect.fail("The project Lead changed before it could be replaced.");
-            } else if (event.type === "thread.deleted") {
-              yield* sql`
-                UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
-                  revision = revision + 1
-                WHERE lead_thread_id = ${event.threadId}
-              `;
+                continue;
+              events = events.filter((candidate) => candidate.threadId !== replacementId);
             }
+            yield* sql`
+              UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
+                revision = revision + 1
+              WHERE lead_thread_id = ${event.threadId}
+            `;
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance
