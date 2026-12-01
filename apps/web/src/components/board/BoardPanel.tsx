@@ -45,6 +45,7 @@ function RowContent({ row }: { row: BoardRow }) {
   };
   const actor = actorLabels[row.who_acts_next];
   const prUrl = row.pr ? `https://github.com/${row.pr.repository}/pull/${row.pr.number}` : null;
+  const noteOccurrences = new Map<string, number>();
 
   return (
     <div className="space-y-1.5 wrap-anywhere">
@@ -60,11 +61,18 @@ function RowContent({ row }: { row: BoardRow }) {
           )}
         </div>
       )}
-      {[...new Set(row.notes)].map((note) => (
-        <p className="text-xs leading-relaxed text-muted-foreground" key={note}>
-          {note}
-        </p>
-      ))}
+      {row.notes.map((note) => {
+        const occurrence = noteOccurrences.get(note) ?? 0;
+        noteOccurrences.set(note, occurrence + 1);
+        return (
+          <p
+            className="text-xs leading-relaxed text-muted-foreground"
+            key={JSON.stringify([note, occurrence])}
+          >
+            {note}
+          </p>
+        );
+      })}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {actor !== null && <span>{gt("Next up: {actor}", { actor })}</span>}
         {row.lead && <LeadThreadLink lead={row.lead} />}

@@ -20,8 +20,12 @@ import { BoardPanel } from "./BoardPanel";
 const BOARD_DIRECTORY = "~/.local/share/chief/board";
 const decodeView = Schema.decodeUnknownOption(Schema.fromJsonString(BoardPublishedView));
 
-function BoardMessage({ children }: { children: ReactNode }) {
-  return <p className="px-4 py-3 text-sm text-muted-foreground">{children}</p>;
+function BoardMessage({ children, role }: { children: ReactNode; role?: "alert" }) {
+  return (
+    <p className="shrink-0 px-4 py-3 text-sm wrap-anywhere text-muted-foreground" role={role}>
+      {children}
+    </p>
+  );
 }
 
 export function BoardPage({
@@ -52,7 +56,8 @@ export function BoardPage({
       ? Option.getOrNull(decodeView(file.contents))
       : null;
   const hostMismatch = view?.host != null && view.host.environment !== environmentId;
-  const needsFallback = canRead && !published.isPending && view === null;
+  const needsFallback =
+    canRead && view === null && (file !== null || published.error !== null || !published.isPending);
   const markdown = useEnvironmentQuery(
     needsFallback
       ? projectEnvironment.readFile({
@@ -63,8 +68,7 @@ export function BoardPage({
   );
   const hasMarkdown =
     markdown.data !== null && markdown.data.exists !== false && !markdown.data.truncated;
-  const nativeFailure =
-    published.error !== null || (file !== null && file.exists !== false && view === null);
+  const nativeUnreadable = file !== null && file.exists !== false && view === null;
   const loading = access.isPending || published.isPending || markdown.isPending;
   const reload = () => {
     published.refresh();
@@ -95,6 +99,12 @@ export function BoardPage({
           </Button>
         )}
       </WorkspacePageHeader>
+      {canRead && published.error !== null && (
+        <BoardMessage role="alert">{published.error}</BoardMessage>
+      )}
+      {needsFallback && markdown.error !== null && (
+        <BoardMessage role="alert">{markdown.error}</BoardMessage>
+      )}
       {canRead && view !== null && !hostMismatch ? (
         <BoardPanel view={view} />
       ) : (
@@ -103,7 +113,7 @@ export function BoardPage({
             <BoardMessage>
               <T>Connect to the environment that has the Board.</T>
             </BoardMessage>
-          ) : loading ? (
+          ) : loading && !hasMarkdown ? (
             <BoardMessage>
               <T>Loading Board…</T>
             </BoardMessage>
@@ -117,9 +127,9 @@ export function BoardPage({
             </BoardMessage>
           ) : (
             <>
-              {nativeFailure && (
+              {nativeUnreadable && published.error === null && (
                 <BoardMessage>
-                  {published.error ?? <T>The published Board view could not be read.</T>}
+                  <T>The published Board view could not be read.</T>
                 </BoardMessage>
               )}
               {hasMarkdown ? (
@@ -131,9 +141,11 @@ export function BoardPage({
                   />
                 </div>
               ) : (
-                <BoardMessage>
-                  {markdown.error ?? <T>The Board could not be read on this environment.</T>}
-                </BoardMessage>
+                markdown.error === null && (
+                  <BoardMessage>
+                    <T>The Board could not be read on this environment.</T>
+                  </BoardMessage>
+                )
               )}
             </>
           )}
