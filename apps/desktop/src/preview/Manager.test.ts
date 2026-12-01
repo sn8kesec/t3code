@@ -2611,8 +2611,18 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_1", { serverTab });
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
-        // Navigating rebuilds the tab's state, which must keep the server tab it answers for.
+        const size = { width: 359, height: 835 };
+        const viewportStates =
+          yield* Queue.unbounded<PreviewManager.PreviewTabState["streamViewport"]>();
+        yield* manager.subscribeStateChanges((_tabId, state) =>
+          Queue.offer(viewportStates, state.streamViewport).pipe(Effect.asVoid),
+        );
+        yield* host.handleCommandLine(
+          JSON.stringify({ type: "streamViewport", ...serverTab, size }),
+        );
+        expect(yield* Queue.take(viewportStates)).toEqual(size);
         yield* manager.navigate("tab_1", "https://example.com/next");
+        expect(yield* Queue.take(viewportStates)).toEqual(size);
         yield* Queue.clear(capturing);
 
         yield* host.handleCommandLine(

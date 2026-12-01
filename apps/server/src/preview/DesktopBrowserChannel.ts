@@ -7,6 +7,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
+  type PreviewRenderedViewportSize,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -52,6 +53,10 @@ export class DesktopBrowserChannel extends Context.Service<
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
+    readonly streamViewport: (
+      key: DesktopTabKey,
+      size: PreviewRenderedViewportSize | null,
+    ) => Effect.Effect<boolean>;
     readonly pointer: (
       key: DesktopTabKey,
       pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
@@ -88,6 +93,9 @@ const make = Effect.gen(function* () {
       endpoint: Effect.fn("DesktopBrowserChannel.endpoint")(function () {
         return Effect.die("No desktop app is attached to this server.");
       }),
+      streamViewport: Effect.fn("DesktopBrowserChannel.streamViewport")(function () {
+        return Effect.succeed(false);
+      }),
       turn: Effect.fn("DesktopBrowserChannel.turn")(function () {
         return Effect.void;
       }),
@@ -106,8 +114,9 @@ const make = Effect.gen(function* () {
     writeLock.withPermits(1)(
       encodeCommand(message).pipe(
         Effect.flatMap((line) => writeAllToFileDescriptor(controlFd, Buffer.from(`${line}\n`))),
+        Effect.as(true),
         Effect.catchCause((cause) =>
-          Effect.logWarning("desktop browser command failed", { cause }),
+          Effect.logWarning("desktop browser command failed", { cause }).pipe(Effect.as(false)),
         ),
       ),
     );
@@ -278,11 +287,15 @@ const make = Effect.gen(function* () {
     }),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
+    streamViewport: Effect.fn("DesktopBrowserChannel.streamViewport")(function (key, size) {
+      const { threadId, tabId } = key;
+      return command({ type: "streamViewport", threadId, tabId, size });
+    }),
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
-      return command({ type: "turn", threadId, active });
+      return command({ type: "turn", threadId, active }).pipe(Effect.asVoid);
     }),
     pointer: Effect.fn("DesktopBrowserChannel.pointer")(function (key, pointer) {
-      return command({ type: "pointer", ...key, ...pointer });
+      return command({ type: "pointer", ...key, ...pointer }).pipe(Effect.asVoid);
     }),
   });
 });

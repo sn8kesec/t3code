@@ -44,6 +44,7 @@ import {
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
+  type PreviewRenderedViewportSize,
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAppearancePreference,
@@ -502,6 +503,7 @@ interface ServerTab {
   setting: PreviewViewportSetting;
   colorScheme: PreviewAppearancePreference;
   zoomFactor: number;
+  desktopStreamSize: PreviewRenderedViewportSize | null;
   /** Last usable CSS size measured on the desktop. */
   desktopViewport: { readonly width: number; readonly height: number } | null;
   desktopViewportRead: Promise<ServerTab["desktopViewport"]>;
@@ -1114,10 +1116,30 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers) viewer.push({ _tag: "viewport", ...size });
   };
 
+  const applyDesktopStreamSize = async (
+    tab: ServerTab,
+    size: PreviewRenderedViewportSize | null,
+  ) => {
+    const previous = tab.desktopStreamSize;
+    if (previous?.width === size?.width && previous?.height === size?.height) return;
+    if (await runPromise(desktopChannel.streamViewport(tab, size))) {
+      tab.desktopStreamSize = size;
+    }
+  };
+
+  const syncDesktopStreamSize = (tab: ServerTab) =>
+    applyDesktopStreamSize(
+      tab,
+      tab.setting._tag === "fill"
+        ? ([...tab.viewers].find((viewer) => viewer.id === tab.control.controller)?.requestedSize ??
+            null)
+        : null,
+    );
+
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
 
-    if (tab.desktop) return;
+    if (tab.desktop) return syncDesktopStreamSize(tab);
     const size =
       fixedViewportSize(setting) ??
       [...tab.viewers]
@@ -1369,6 +1391,7 @@ const make = Effect.gen(function* () {
       setting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
       colorScheme: "system",
       zoomFactor: 1,
+      desktopStreamSize: null,
       desktopViewport: null,
       desktopViewportRead: Promise.resolve(null),
       desktopViewportNext: null,
@@ -3251,11 +3274,13 @@ const make = Effect.gen(function* () {
         return;
       }
       if (event.type === "resized") {
-        // Desktop tabs only record the setting, so status need not wait behind an agent action.
+        // Record the desktop setting immediately even if its streamed viewport update must queue.
         if (tab.desktop) tab.setting = event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT;
         await tab.control
           .system(async () => {
-            if (
+            if (tab.desktop) {
+              await syncDesktopStreamSize(tab);
+            } else if (
               !viewportSettingsEqual(event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT, tab.setting)
             ) {
               await applySetting(tab, event.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT);
@@ -3276,7 +3301,7 @@ const make = Effect.gen(function* () {
       }
     });
 
-  const releaseViewerInput = async (viewer: ViewerState, session: CDPSession) => {
+  const releaseViewerInput = async (tab: ServerTab, viewer: ViewerState, session: CDPSession) => {
     for (const { key, code } of viewer.pressedKeys.values()) {
       await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code }).catch(constVoid);
     }
@@ -3298,6 +3323,7 @@ const make = Effect.gen(function* () {
     if (press) releaseSelectHandle(viewer, session, press);
     withdrawSelectMenu(viewer);
     viewer.requestedSize = null;
+    if (tab.desktopStreamSize !== null) await applyDesktopStreamSize(tab, null).catch(constVoid);
   };
 
   const releaseSelectHandle = (viewer: ViewerState, session: CDPSession, objectId: string) => {
@@ -3469,7 +3495,8 @@ const make = Effect.gen(function* () {
         const height = Math.min(Math.round(num(message.height)), 2160);
         if (width < 100 || height < 100) return;
         viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
-        if (tab.setting._tag !== "fill" || tab.desktop) return;
+        if (tab.setting._tag !== "fill") return;
+        if (tab.desktop) return applyDesktopStreamSize(tab, { width, height });
         const current = tab.page.viewportSize();
         if (current?.width === width && current.height === height) return;
         await tab.page.setViewportSize({ width, height });
@@ -3666,7 +3693,7 @@ const make = Effect.gen(function* () {
       }),
       () =>
         Effect.promise(async () => {
-          await tab.control.disconnect(viewer.id, () => releaseViewerInput(viewer, session));
+          await tab.control.disconnect(viewer.id, () => releaseViewerInput(tab, viewer, session));
           tab.viewers.delete(viewer);
           broadcastControl(tab);
           reportLiveTabs();
@@ -3694,12 +3721,33 @@ const make = Effect.gen(function* () {
       if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
     };
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSettledStill = () => {
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        if (!motion && !mayHaveDropped) return;
+        mayHaveDropped = false;
+        if (motion) {
+          motion = false;
+          recentFrames.length = 0;
+          void startScreencast(1);
+        }
+        void pushStill();
+      }, SCREENCAST_SETTLE_MS);
+    };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         if (settleTimer !== null) clearTimeout(settleTimer);
       }),
     );
     let screencastStarted = false;
+    if (tab.desktop) {
+      session.on("Page.frameResized", () => {
+        // A frame delivered after a resize may have been captured before it.
+        mayHaveDropped = true;
+        scheduleSettledStill();
+      });
+    }
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;
       if (framesInFlight > 0) mayHaveDropped = true;
@@ -3719,18 +3767,7 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        if (!motion && !mayHaveDropped) return;
-        mayHaveDropped = false;
-        if (motion) {
-          motion = false;
-          recentFrames.length = 0;
-          void startScreencast(1);
-        }
-        void pushStill();
-      }, SCREENCAST_SETTLE_MS);
+      scheduleSettledStill();
       viewer.push({
         _tag: "frame",
         data: Buffer.from(frame.data, "base64"),
@@ -3764,7 +3801,7 @@ const make = Effect.gen(function* () {
               pushFileChooser(tab);
             } else if (message.type === "releaseControl") {
               const releasing = tab.control.release(viewer.id, () =>
-                releaseViewerInput(viewer, session),
+                releaseViewerInput(tab, viewer, session),
               );
               broadcastControl(tab);
               await releasing;

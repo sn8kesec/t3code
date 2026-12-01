@@ -1,5 +1,6 @@
 import type {
   DesktopPreviewColorScheme,
+  PreviewRenderedViewportSize,
   PreviewViewportSetting,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -23,6 +24,7 @@ import {
   resolveBrowserViewportLayout,
   resolveBrowserViewportTransform,
   resolveFittedBrowserViewport,
+  resolveStreamedBrowserViewport,
   resolveHiddenBrowserViewportFitScale,
   resolveHiddenBrowserViewportSize,
 } from "./browserViewportLayout";
@@ -64,6 +66,7 @@ export function HostedBrowserWebview(props: {
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
   readonly profileId: string | undefined;
   readonly zoomFactor: number;
+  readonly streamViewport?: PreviewRenderedViewportSize | null;
   readonly serverDriven?: boolean;
   readonly serverRendering?: {
     readonly colorScheme: DesktopPreviewColorScheme;
@@ -78,6 +81,7 @@ export function HostedBrowserWebview(props: {
     viewport,
     pictureInPicture,
     zoomFactor,
+    streamViewport,
     profileId,
     serverDriven = false,
     serverRendering,
@@ -94,7 +98,7 @@ export function HostedBrowserWebview(props: {
     useShallow((state) => {
       const current = state.byTabId[runtimeTabId];
       return {
-        content: current?.content ?? null,
+        desktopContent: current?.desktopContent ?? null,
         cornerRadius: current?.cornerRadius ?? 0,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
@@ -245,12 +249,15 @@ export function HostedBrowserWebview(props: {
   const handleAspectRatioChange = (aspectRatio: number | null) => {
     setAspectRatioLocked(aspectRatio !== null);
   };
-  const content = presentation.content;
   const windowSize = useViewportSize();
+  const streamLayout =
+    serverDriven && viewport._tag === "fill" && streamViewport
+      ? resolveStreamedBrowserViewport(streamViewport, zoomFactor)
+      : null;
   const { width: hiddenWidth, height: hiddenHeight } = resolveHiddenBrowserViewportSize({
-    setting: viewport,
+    setting: streamLayout ?? viewport,
     zoomFactor: layoutZoomFactor,
-    content,
+    content: presentation.desktopContent,
     lastRect,
     windowSize,
   });
@@ -277,23 +284,29 @@ export function HostedBrowserWebview(props: {
     presentation.fitSourceContent && lastRect
       ? resolveFittedBrowserViewport(viewport, presentation.fittedSourceContent, layoutZoomFactor)
       : null;
-  const layout =
-    fittedSourceViewport && lastRect
+  const cssViewport = streamLayout ?? fittedSourceViewport;
+  const layout = streamLayout
+    ? resolveBrowserViewportLayout(containerSize, streamLayout, layoutZoomFactor)
+    : fittedSourceViewport && lastRect
       ? resolveBrowserViewportLayout(lastRect, fittedSourceViewport, layoutZoomFactor)
       : viewportLayout;
 
   const syncContentPresentation = () => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
-    useBrowserSurfaceStore.getState().presentContent(runtimeTabId, {
-      x: layout.viewportX,
-      y: layout.viewportY,
-      width: layout.viewportWidth,
-      height: layout.viewportHeight,
-      scale: layout.viewportScale,
-      scrollLeft: wrapper.scrollLeft,
-      scrollTop: wrapper.scrollTop,
-    });
+    useBrowserSurfaceStore.getState().presentContent(
+      runtimeTabId,
+      {
+        x: layout.viewportX,
+        y: layout.viewportY,
+        width: layout.viewportWidth,
+        height: layout.viewportHeight,
+        scale: layout.viewportScale,
+        scrollLeft: wrapper.scrollLeft,
+        scrollTop: wrapper.scrollTop,
+      },
+      streamLayout !== null,
+    );
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a frame that publishes the webview layout and scroll to the browser surface store
@@ -416,15 +429,15 @@ export function HostedBrowserWebview(props: {
             data-preview-viewport-mode={effectiveViewport._tag}
             data-preview-viewport-key={browserViewportSettingKey(effectiveViewport)}
             data-preview-css-width={
-              fittedSourceViewport
-                ? fittedSourceViewport.width
+              cssViewport
+                ? cssViewport.width
                 : effectiveViewport._tag === "fill"
                   ? Math.max(1, Math.round(layout.viewportWidth / layoutZoomFactor))
                   : effectiveViewport.width
             }
             data-preview-css-height={
-              fittedSourceViewport
-                ? fittedSourceViewport.height
+              cssViewport
+                ? cssViewport.height
                 : effectiveViewport._tag === "fill"
                   ? Math.max(1, Math.round(layout.viewportHeight / layoutZoomFactor))
                   : effectiveViewport.height

@@ -4,12 +4,24 @@ import {
   resizeBrowserViewportFromRail,
   resolveBrowserViewportLayout,
   resolveBrowserViewportTransform,
+  resolveStreamedBrowserViewport,
   resolveFittedBrowserViewport,
   resolveHiddenBrowserViewportFitScale,
   resolveHiddenBrowserViewportSize,
 } from "./browserViewportLayout";
 
 describe("resolveBrowserViewportLayout", () => {
+  it("zooms the page without changing the streamed pane's dimensions", () => {
+    const size = { width: 600, height: 800 };
+    const viewport = resolveStreamedBrowserViewport(size, 2);
+    expect(viewport).toEqual({ _tag: "freeform", width: 300, height: 400 });
+    expect(resolveBrowserViewportLayout(size, viewport, 2)).toMatchObject({
+      viewportWidth: 600,
+      viewportHeight: 800,
+      viewportScale: 1,
+    });
+  });
+
   it("preserves the last logical viewport when fitting a fill-mode surface", () => {
     expect(
       resolveFittedBrowserViewport({ _tag: "fill" }, { width: 320, height: 200, scale: 0.25 }),

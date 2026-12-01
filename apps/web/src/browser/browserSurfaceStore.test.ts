@@ -37,6 +37,13 @@ describe("browserSurfaceStore", () => {
     useBrowserSurfaceStore.getState().claim(tabId, sourceOwner, false);
     useBrowserSurfaceStore.getState().presentContent(tabId, sourceContent);
 
+    const streamContent = { ...sourceContent, width: 359, height: 835 };
+    useBrowserSurfaceStore.getState().presentContent(tabId, streamContent, true);
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]).toMatchObject({
+      content: streamContent,
+      desktopContent: sourceContent,
+    });
+
     const fittedLease = acquireBrowserSurface(tabId, true);
     useBrowserSurfaceStore.getState().presentContent(tabId, {
       ...sourceContent,
