@@ -1122,8 +1122,9 @@ const make = Effect.gen(function* () {
   ) => {
     const previous = tab.desktopStreamSize;
     if (previous?.width === size?.width && previous?.height === size?.height) return;
-    await runPromise(desktopChannel.streamViewport(tab, size));
-    tab.desktopStreamSize = size;
+    if (await runPromise(desktopChannel.streamViewport(tab, size))) {
+      tab.desktopStreamSize = size;
+    }
   };
 
   const syncDesktopStreamSize = (tab: ServerTab) =>
@@ -3726,6 +3727,16 @@ const make = Effect.gen(function* () {
       }),
     );
     let screencastStarted = false;
+    if (tab.desktop) {
+      session.on("Page.frameResized", () => {
+        if (settleTimer !== null) clearTimeout(settleTimer);
+        // A static guest can resize without drawing another screencast frame.
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          void pushStill();
+        }, SCREENCAST_SETTLE_MS);
+      });
+    }
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;
       if (framesInFlight > 0) mayHaveDropped = true;

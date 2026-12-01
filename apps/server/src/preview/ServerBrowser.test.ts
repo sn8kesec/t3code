@@ -438,7 +438,7 @@ const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
 const desktopTurns = new NodeEvents.EventEmitter();
 const setDesktopStreamViewport = vi.fn<
   DesktopChannel.DesktopBrowserChannel["Service"]["streamViewport"]
->(() => Effect.void);
+>(() => Effect.succeed(true));
 const desktopConnections: Array<{
   endpoint: string;
   context: ReturnType<typeof makeContext>;
@@ -3502,7 +3502,7 @@ it.effect("a controlling streamed viewer sizes a desktop tab in Fill", () =>
       yield* resize(1536, 960);
       setDesktopStreamViewport.mockImplementation((_key, size) => {
         const { width, height } = size ?? nativeSize;
-        return resize(width, height);
+        return resize(width, height).pipe(Effect.as(true));
       });
 
       const status = broker.invoke<PreviewAutomationStatus>({
@@ -3512,6 +3512,9 @@ it.effect("a controlling streamed viewer sizes a desktop tab in Fill", () =>
         input: {},
       });
       const sized = (width: number, height: number) => ({ type: "resize", width, height });
+      setDesktopStreamViewport.mockImplementationOnce(() => Effect.succeed(false));
+      yield* viewer.input(sized(539, 710));
+      expect((yield* status).viewport).toEqual(nativeSize);
       yield* viewer.input(sized(539, 710));
       expect(yield* status).toMatchObject({
         control: { owner: "human" },
@@ -3545,6 +3548,32 @@ it.effect("a controlling streamed viewer sizes a desktop tab in Fill", () =>
       expect((yield* status).viewport).toEqual({ width: 462, height: 835 });
       yield* viewer.input(sized(919, 835));
       expect((yield* status).viewport).toEqual({ width: 462, height: 835 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a streamed desktop resize refreshes the viewer if the screencast drops the frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, context } = yield* openDesktopViewer;
+      const session = context.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((output) => output._tag === "frame"),
+        Stream.runHead,
+      );
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      yield* Effect.promise(() => session.emitAsync("Page.frameResized"));
+      yield* Effect.promise(() => session.emitAsync("Page.frameResized"));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(200));
+      expect(
+        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot"),
+      ).toHaveLength(1);
+      expect((yield* Queue.takeAll(viewer.output)).some((output) => output._tag === "frame")).toBe(
+        true,
+      );
     }),
   ).pipe(Effect.provide(layer)),
 );

@@ -12,6 +12,7 @@ export interface BrowserSurfacePresentation {
   readonly visible: boolean;
   readonly zIndex: number;
   readonly content: BrowserSurfaceContentPresentation | null;
+  readonly desktopContent: BrowserSurfaceContentPresentation | null;
   readonly fittedSourceContent: BrowserSurfaceContentPresentation | null;
   readonly fitSourceContent: boolean;
   readonly cornerRadius: number;
@@ -42,7 +43,11 @@ interface BrowserSurfaceStoreState {
     cornerRadius: number,
     zIndex: number,
   ) => void;
-  readonly presentContent: (tabId: string, content: BrowserSurfaceContentPresentation) => void;
+  readonly presentContent: (
+    tabId: string,
+    content: BrowserSurfaceContentPresentation,
+    streaming?: boolean,
+  ) => void;
   readonly release: (tabId: string, owner: symbol) => void;
 }
 
@@ -106,7 +111,8 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             visible: false,
             zIndex: current?.zIndex ?? 30,
             content: current?.content ?? null,
-            fittedSourceContent: fitSourceContent ? (current?.content ?? null) : null,
+            desktopContent: current?.desktopContent ?? null,
+            fittedSourceContent: fitSourceContent ? (current?.desktopContent ?? null) : null,
             fitSourceContent,
             cornerRadius: current?.cornerRadius ?? 0,
             updatedAt: Date.now(),
@@ -135,9 +141,10 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
         },
       };
     }),
-  presentContent: (tabId, content) =>
+  presentContent: (tabId, content, streaming = false) =>
     set((state) => {
       const current = state.byTabId[tabId];
+      const desktopContent = streaming ? (current?.desktopContent ?? null) : content;
       if (!current) {
         return {
           byTabId: {
@@ -147,6 +154,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
               visible: false,
               zIndex: 30,
               content,
+              desktopContent,
               fittedSourceContent: null,
               fitSourceContent: false,
               cornerRadius: 0,
@@ -159,6 +167,7 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
       const previous = current.content;
       if (
         previous &&
+        (streaming || current.desktopContent === previous) &&
         previous.x === content.x &&
         previous.y === content.y &&
         previous.width === content.width &&
@@ -175,9 +184,10 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
           [tabId]: {
             ...current,
             content,
+            desktopContent,
             fittedSourceContent:
               current.fitSourceContent && current.fittedSourceContent === null
-                ? content
+                ? desktopContent
                 : current.fittedSourceContent,
             updatedAt: Date.now(),
           },

@@ -38,6 +38,18 @@ export const browserViewportSettingKey = (setting: PreviewViewportSetting): stri
 const normalizeZoomFactor = (zoomFactor: number): number =>
   Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
 
+export function resolveStreamedBrowserViewport(
+  size: PreviewViewportSize,
+  zoomFactor: number,
+): Extract<PreviewViewportSetting, { readonly _tag: "freeform" }> {
+  const zoom = normalizeZoomFactor(zoomFactor);
+  return {
+    _tag: "freeform",
+    width: Math.max(1, Math.round(size.width / zoom)),
+    height: Math.max(1, Math.round(size.height / zoom)),
+  };
+}
+
 // Convert guest CSS pixels to host CSS pixels without changing the guest's page zoom.
 export const resolveBrowserLayoutZoomFactor = (
   previewZoomFactor: number,
