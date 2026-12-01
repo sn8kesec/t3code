@@ -256,11 +256,11 @@ describe("OrchestratorMcpService worker completion", () => {
               outcome === "checked_out_closed_before_launch" ||
               outcome === "closed_after_launch"
             ) {
-              const delta = outcome === "closed_after_launch" ? 60_000 : -60_000;
+              const seconds = outcome === "closed_after_launch" ? 60 : -60;
               return Effect.succeed({
                 ...branchPr,
                 state: "closed" as const,
-                closedAt: new Date(DateTime.toEpochMillis(worker.createdAt) + delta).toISOString(),
+                closedAt: DateTime.formatIso(DateTime.add(worker.createdAt, { seconds })),
               });
             }
             return outcome === "not_a_repository" || outcome === "remote_unreachable"
