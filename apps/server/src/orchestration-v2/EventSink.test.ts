@@ -10,6 +10,7 @@ import {
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -101,7 +102,7 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("commits worker launch only under the current Lead's authority", () =>
+it.effect("commits worker launch and settlement only under the current Lead's authority", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const sql = yield* SqlClient.SqlClient;
@@ -185,7 +186,7 @@ it.effect("commits worker launch only under the current Lead's authority", () =>
           payload: worker,
         },
       ],
-      projectLeadWorker: authority,
+      projectLeadWorker: { ...authority, type: "launch" as const },
     };
     yield* sink
       .commitCommand({ ...launch, projectLeadWorker: { ...launch.projectLeadWorker, revision: 0 } })
@@ -199,6 +200,46 @@ it.effect("commits worker launch only under the current Lead's authority", () =>
       yield* sql`SELECT thread_id, launched_by_thread_id FROM project_lead_workers`,
       [{ thread_id: workerId, launched_by_thread_id: leadThreadId }],
     );
+    const complete = {
+      commandId: CommandId.make("complete-project-worker"),
+      commandType: "thread.settle",
+      threadId: workerId,
+      acceptedAt: now,
+      events: [
+        {
+          type: "thread.settled" as const,
+          id: EventId.make("worker-settled"),
+          threadId: workerId,
+          occurredAt: now,
+          payload: { ...worker, settledOverride: "settled" as const, settledAt: now },
+        },
+      ],
+      effects: [],
+      projectLeadWorker: {
+        ...authority,
+        type: "complete" as const,
+        checkedAt: yield* Clock.currentTimeMillis,
+        targetSequence: created.receipt.resultSequence,
+      },
+    };
+    yield* sink
+      .commitCommand({
+        ...complete,
+        projectLeadWorker: { ...complete.projectLeadWorker, targetSequence: 0 },
+      })
+      .pipe(Effect.flip);
+    yield* sql`UPDATE project_leads SET revision = 2 WHERE project_id = ${projectId}`;
+    yield* sink.commitCommand(complete).pipe(Effect.flip);
+    assert.equal((yield* readProjectLead(sql, projectId))?.revision, 2);
+    const settled = yield* sink.commitCommand({
+      ...complete,
+      projectLeadWorker: { ...complete.projectLeadWorker, revision: 2 },
+    });
+    assert.isTrue(settled.committed);
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const thread = yield* projections.getThread(workerId);
+    assert.equal(thread.settledOverride, "settled");
+    assert.equal(thread.title, "Update tests");
   }).pipe(Effect.provide(layer)),
 );
 
