@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -69,6 +70,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitManager from "../git/GitManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
@@ -90,6 +92,169 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
+
+describe("OrchestratorMcpService worker completion", () => {
+  const lead = liveThreadShell(ThreadId.make("thread:completion-lead"));
+  const workerId = ThreadId.make("thread:completion-worker");
+  const workspaceRoot = "/project";
+  const worktreePath = "/removed-worktree";
+  const branch = "worker";
+  const branchPr = {
+    number: 42,
+    url: "https://github.com/acme/project/pull/42",
+    title: "Worker changes",
+    headRef: branch,
+    baseRef: "main",
+    state: "open",
+    repositoryKey: "github.com/acme/project",
+    updatedAt: null,
+  } satisfies GitManager.GitBranchPullRequest;
+  const worker = {
+    ...liveThreadShell(workerId),
+    worktreePath,
+    branch,
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "acme/project",
+        number: branchPr.number,
+        url: branchPr.url,
+        source: "stack-dismissed" as const,
+        linkedAt: DateTime.formatIso(lead.createdAt),
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  };
+  const scope: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:completion"),
+    requestNamespace: "provider-session:completion",
+    thread: {
+      threadId: lead.id,
+      providerSessionId: "provider-session:completion",
+      providerInstanceId: lead.providerInstanceId,
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+
+  it.effect.each(["open", "not_a_repository", "remote_unreachable"] as const)(
+    "checks the project root after the worktree disappears (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const lookups: Array<string> = [];
+        const dispatched: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = Layer.mergeAll(
+          NodePath.layer,
+          FileSystem.layerNoop({
+            exists: (path) => {
+              assert.equal(path, worktreePath + "/.git");
+              return Effect.succeed(false);
+            },
+          }),
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () =>
+              Effect.succeed({
+                ...idleThreadProjection(lead),
+                runs: [
+                  {
+                    id: RunId.make("run:completion-lead"),
+                    threadId: lead.id,
+                    ordinal: 1,
+                    providerInstanceId: lead.providerInstanceId,
+                    modelSelection: lead.modelSelection,
+                    providerThreadId: null,
+                    userMessageId: MessageId.make("message:completion-lead"),
+                    rootNodeId: null,
+                    activeAttemptId: null,
+                    status: "running",
+                    requestedAt: lead.createdAt,
+                    startedAt: lead.createdAt,
+                    completedAt: null,
+                    checkpointId: null,
+                    contextHandoffId: null,
+                  },
+                ],
+              }),
+            getThreadShell: () => Effect.succeed(worker),
+            getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(worker)),
+            getThreadEventSequence: () => Effect.succeed(0),
+            hasReceipt: () => Effect.succeed(false),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                return { sequence: 1, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectService.ProjectService)({
+            getLead: () =>
+              Effect.succeed({
+                projectId: lead.projectId,
+                threadId: lead.id,
+                revision: 1,
+                state: "bound",
+                availability: "available",
+              }),
+            getById: () =>
+              Effect.succeedSome({
+                id: lead.projectId,
+                title: "Project",
+                workspaceRoot,
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: DateTime.formatIso(lead.createdAt),
+                updatedAt: DateTime.formatIso(lead.updatedAt),
+                deletedAt: null,
+              }),
+            listLeadWorkers: () => Effect.succeed([{ threadId: workerId, position: 1 }]),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: ({ cwd, branch: resolvedBranch }, options) => {
+              lookups.push(cwd);
+              assert.equal(resolvedBranch, branch);
+              assert.equal(options?.refresh, true);
+              return outcome === "open"
+                ? Effect.succeed(branchPr)
+                : Effect.fail(
+                    new GitCommandError({
+                      cwd,
+                      operation: "branchPullRequest",
+                      command: "git remote",
+                      reason: outcome,
+                      detail: outcome,
+                    }),
+                  );
+            },
+          }),
+          ServerSettings.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        const result = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.flatMap((service) => service.completeWorker(scope, { threadId: workerId })),
+          Effect.result,
+          Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))),
+        );
+        assert.deepEqual(lookups, [workspaceRoot]);
+        if (outcome === "not_a_repository") {
+          assert.deepEqual(result, Result.succeed({ threadId: workerId, settled: true }));
+          assert.equal(dispatched[0]?.type, "thread.settle");
+        } else {
+          assert(Result.isFailure(result));
+          assert.include(
+            result.failure.message,
+            outcome === "open" ? "still open" : "Could not check",
+          );
+          assert.lengthOf(dispatched, 0);
+        }
+      }),
+  );
+});
 
 describe("OrchestratorMcpService", () => {
   it.effect("retries terminal acknowledgement with a fresh command id", () =>

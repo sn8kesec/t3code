@@ -92,8 +92,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1428,6 +1430,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const gitManager = yield* Effect.serviceOption(GitManager.GitManager);
+  const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const path = yield* Effect.serviceOption(Path.Path);
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3868,41 +3872,56 @@ const make = Effect.gen(function* () {
             );
           yield* checkState({ url: link.url, state: state.state });
         });
-        const links = threadPullRequestsOf(thread);
-        const visible = visibleThreadPullRequests(links);
-        if (visible.length > 0) {
-          yield* Effect.forEach(visible, checkLink, { concurrency: 4, discard: true });
-        } else {
-          const dismissed = new Set(
-            links.filter((link) => link.source === "stack-dismissed").map((link) => link.url),
-          );
-          const savedBranchPr = thread.branchPullRequest;
-          if (savedBranchPr != null && !dismissed.has(savedBranchPr.url)) {
-            yield* checkLink({
-              ...legacyThreadPullRequestKey(savedBranchPr),
-              url: savedBranchPr.url,
-            });
+        const visible = visibleThreadPullRequests(threadPullRequestsOf(thread));
+        yield* Effect.forEach(visible, checkLink, { concurrency: 4, discard: true });
+        const savedBranchPr = thread.branchPullRequest;
+        if (savedBranchPr != null && !visible.some((link) => link.url === savedBranchPr.url)) {
+          yield* checkLink({
+            ...legacyThreadPullRequestKey(savedBranchPr),
+            url: savedBranchPr.url,
+          });
+        }
+        if (thread.branch !== null) {
+          if (Option.isNone(gitManager)) {
+            return yield* failure(
+              "orchestration_error",
+              "Pull request status for the worker's branch is unavailable.",
+            );
           }
-          if (thread.branch !== null) {
-            const cwd = yield* parentWorkspaceCwd({ thread });
-            if (cwd === undefined || Option.isNone(gitManager)) {
+          let cwd = thread.worktreePath;
+          if (cwd !== null) {
+            if (Option.isNone(fileSystem) || Option.isNone(path)) {
               return yield* failure(
                 "orchestration_error",
-                "Pull request status for the worker's branch is unavailable.",
+                "The worker's checkout could not be checked.",
               );
             }
-            const branchPr = yield* gitManager.value
-              .branchPullRequest({ cwd, branch: thread.branch }, { refresh: true })
-              .pipe(
-                Effect.mapError(() =>
-                  failure(
-                    "orchestration_error",
-                    "Could not check the worker's branch for a pull request.",
-                  ),
-                ),
-              );
-            if (branchPr !== null && !dismissed.has(branchPr.url)) yield* checkState(branchPr);
+            const hasGit = yield* fileSystem.value
+              .exists(path.value.join(cwd, ".git"))
+              .pipe(Effect.orElseSucceed(() => true));
+            if (!hasGit) cwd = null;
           }
+          const branch = thread.branch;
+          const git = gitManager.value;
+          const lookup = (cwd: string) =>
+            git.branchPullRequest({ cwd, branch }, { refresh: true }).pipe(
+              Effect.catchIf(
+                (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
+                () => Effect.undefined,
+              ),
+              Effect.mapError(() =>
+                failure(
+                  "orchestration_error",
+                  "Could not check the worker's branch for a pull request.",
+                ),
+              ),
+            );
+          const worktreePr = cwd === null ? undefined : yield* lookup(cwd);
+          const branchPr =
+            worktreePr === undefined
+              ? yield* lookup((yield* requireProject(thread.projectId)).workspaceRoot)
+              : worktreePr;
+          if (branchPr != null) yield* checkState(branchPr);
         }
       }
       const dispatched = yield* threadManagement

@@ -125,12 +125,16 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
       return;
     }
     const page = result.value;
-    setPreview((current) =>
-      after !== undefined && current?.revision === page.revision
-        ? { ...page, candidates: [...current.candidates, ...page.candidates] }
-        : page,
-    );
-    if (after === undefined) setCandidate(null);
+    if (after === undefined) {
+      setPreview(page);
+      setCandidate(null);
+    } else {
+      setPreview((current) =>
+        current?.nextAfter === after && current.revision === page.revision
+          ? { ...page, candidates: [...current.candidates, ...page.candidates] }
+          : null,
+      );
+    }
   };
 
   const open = (decision?: ProjectLeadDecision) => {
@@ -225,7 +229,7 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
             <Button
               size="sm"
               variant="outline"
-              disabled={pending}
+              disabled={pending || preview.nextAfter !== null}
               onClick={() => void open({ type: "no_existing_lead" })}
             >
               <T>Confirm no Lead exists</T>
