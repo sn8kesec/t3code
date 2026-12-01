@@ -76,6 +76,7 @@ export function useComposerMenuItems({
   sideChatDisabledReason,
   freshSessionAvailable,
   planModeAvailable,
+  providerOffersPlanMode,
   planModeActive,
   compactSlashCommandAvailable,
   selectedProvider,
@@ -98,6 +99,7 @@ export function useComposerMenuItems({
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
   readonly planModeAvailable?: boolean;
+  readonly providerOffersPlanMode?: boolean;
   readonly planModeActive?: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -340,7 +342,7 @@ export function useComposerMenuItems({
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
           (item.command.name !== "clear" || !freshSessionAvailable) &&
-          (item.command.name !== "plan" || !planCommandAvailable),
+          (item.command.name !== "plan" || !providerOffersPlanMode),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],

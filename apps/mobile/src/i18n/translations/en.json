@@ -5782,5 +5782,6 @@
   "f9c4627a36ab570f": "Exit Plan mode",
   "5f2880bcab957d87": "Plan mode",
   "177128d4193ea54a": "Could not start plan implementation.",
-  "3bd1f95f0b24ee75": "Enter Plan mode"
+  "3bd1f95f0b24ee75": "Enter Plan mode",
+  "760f231320988ef3": "Plan mode cannot be changed right now."
 }

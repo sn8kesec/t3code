@@ -115,6 +115,7 @@ export function buildComposerSlashCommandItems(
     /** T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live. */
     readonly offersFreshSession?: boolean;
     readonly offersSideChat?: boolean;
+    readonly providerOffersPlanMode?: boolean | undefined;
     readonly planMode?: "default" | "plan";
     readonly selectedProviderStatus: Pick<ServerProvider, "driver" | "slashCommands"> | null;
   },
@@ -175,7 +176,7 @@ export function buildComposerSlashCommandItems(
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;
-    if (command.name === "plan" && input.planMode !== undefined) continue;
+    if (command.name === "plan" && input.providerOffersPlanMode) continue;
     if (command.name === "compact" && !input.hasCompactableConversation) continue;
     if (command.name === USAGE_LIMITS_COMMAND.name && input.offersUsageLimits && !input.hasThread) {
       continue;
@@ -286,6 +287,7 @@ export function useComposerCommandMenu({
   modelProviders,
   onFreshSession,
   planMode,
+  providerOffersPlanMode,
   onTogglePlanMode,
   offersSideChat = false,
 }: {
@@ -314,6 +316,7 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly providerOffersPlanMode?: boolean | undefined;
   readonly planMode?: "default" | "plan" | undefined;
   readonly onTogglePlanMode?: (() => void) | undefined;
   readonly offersSideChat?: boolean;
@@ -426,6 +429,7 @@ export function useComposerCommandMenu({
           offersUsageLimits,
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
+          providerOffersPlanMode,
           ...(planMode === undefined ? {} : { planMode }),
           selectedProviderStatus: selectedProviderStatus
             ? {

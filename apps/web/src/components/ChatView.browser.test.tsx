@@ -1471,8 +1471,10 @@ it("uses /plan to start a native planning turn and implements the resulting plan
   await act(() => emitThreadInteractionMode(thread.id, "default"));
   await rejectPendingCommand("Implementation dispatch rejected");
   await expect.element(page.getByText("Implementation dispatch rejected")).toBeVisible();
+  await expect.element(page.getByText("Proposed plan", { exact: true })).toBeVisible();
   await expect.element(implement).toBeVisible();
   await implement.click();
+  await expect.element(page.getByText("Implementation dispatch rejected")).not.toBeInTheDocument();
   await vi.waitFor(() =>
     expect(implementationCommands().slice(1)).toContainEqual(
       expect.objectContaining({
@@ -1482,6 +1484,16 @@ it("uses /plan to start a native planning turn and implements the resulting plan
       }),
     ),
   );
+});
+
+it("keeps /plan in the draft while a turn is running", async () => {
+  await using view = await renderRunningThread("plan-during-run");
+  await userEvent.click(view.editor);
+  await insertText("/plan");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Plan mode cannot be changed right now.")).toBeVisible();
+  expect(view.editor.element().textContent).toBe("/plan");
+  expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(false);
 });
 
 it("/clear after an unresolved context reference shows plain send during a running turn", async () => {

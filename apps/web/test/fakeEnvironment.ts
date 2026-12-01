@@ -721,7 +721,6 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
   };
 }
 
-/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadInteractionMode(
   threadId: ThreadId,
   interactionMode: OrchestrationV2ThreadShell["interactionMode"],
@@ -739,6 +738,7 @@ export async function emitThreadInteractionMode(
   );
 }
 
+/** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
   threadId: ThreadId,
   event: Pick<ThreadEvent, "type" | "payload">,

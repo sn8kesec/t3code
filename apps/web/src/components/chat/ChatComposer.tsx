@@ -1298,9 +1298,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (serverInteractionMode !== undefined) releaseEchoedInteractionMode(serverInteractionMode);
   }, [composerDraftTargetKey, serverInteractionMode]);
   const togglePlanMode = () => {
+    const nextMode = interactionMode === "plan" ? "default" : "plan";
     useComposerDraftStore
       .getState()
-      .setInteractionMode(composerDraftTarget, interactionMode === "plan" ? "default" : "plan");
+      .setInteractionMode(
+        composerDraftTarget,
+        nextMode === serverInteractionMode ? null : nextMode,
+      );
   };
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const {
@@ -1321,6 +1325,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     planModeAvailable,
+    providerOffersPlanMode,
     planModeActive: interactionMode === "plan",
     selectedProvider,
     selectedProviderSkills,
@@ -2512,8 +2517,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       });
       return false;
     }
-    if (planModeAvailable && isPlanComposerCommand(promptRef.current)) {
+    if (providerOffersPlanMode && isPlanComposerCommand(promptRef.current)) {
       event?.preventDefault();
+      if (!planModeAvailable) {
+        toastManager.add({ type: "info", title: gt("Plan mode cannot be changed right now.") });
+        return false;
+      }
       if (
         applyPromptReplacement(0, promptRef.current.length, "", {
           expectedText: promptRef.current,
@@ -2961,13 +2970,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           },
         ];
   const planModeBanner: ComposerBannerStackItem | null =
-    interactionMode === "plan" && providerOffersPlanMode
+    providerOffersPlanMode && (interactionMode === "plan" || props.onImplementPlan !== undefined)
       ? {
           id: "plan-mode",
           icon: <ClipboardListIcon />,
           variant: "info",
-          title: gt("Plan mode"),
-          ...(planModeAvailable
+          title: interactionMode === "plan" ? gt("Plan mode") : gt("Proposed plan"),
+          ...(planModeAvailable && interactionMode === "plan"
             ? { dismissLabel: gt("Exit Plan mode"), onDismiss: togglePlanMode }
             : {}),
           ...(props.onImplementPlan === undefined

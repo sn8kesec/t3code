@@ -1,3 +1,4 @@
+import { isModelSelectionUnavailable } from "../../lib/modelOptions";
 import * as Dialog from "../../components/ui/Dialog";
 import { buildPlanImplementationPrompt } from "@t3tools/shared/proposedPlanText";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -711,13 +712,22 @@ function ThreadRouteContent(
     });
   };
 
-  const composerSubmissionInFlight = useRef(false);
-  const [isImplementingPlan, setIsImplementingPlan] = useState(false);
+  const composerSubmissionInFlight = useRef(new Set<string>());
+  const [implementingPlanKeys, setImplementingPlanKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const composerThreadKey = selectedThread
+    ? scopedThreadKey(selectedThread.environmentId, selectedThread.id)
+    : null;
+  const isImplementingPlan =
+    composerThreadKey !== null && implementingPlanKeys.has(composerThreadKey);
   const submitFromComposer = async <A,>(submit: () => Promise<A>) => {
-    if (composerSubmissionInFlight.current) return null;
-    composerSubmissionInFlight.current = true;
+    if (composerThreadKey === null || composerSubmissionInFlight.current.has(composerThreadKey)) {
+      return null;
+    }
+    composerSubmissionInFlight.current.add(composerThreadKey);
     return submit().finally(() => {
-      composerSubmissionInFlight.current = false;
+      composerSubmissionInFlight.current.delete(composerThreadKey);
     });
   };
   const proposedPlan = resolveActionableProposedPlan(selectedThreadDetail);
@@ -735,16 +745,23 @@ function ThreadRouteContent(
     requests.activePendingUserInput === null &&
     composer.queuedRunEdit === null;
   const handleImplementPlan = async () => {
-    if (!canImplementPlan || !selectedThread || composerSubmissionInFlight.current) return;
+    if (!canImplementPlan || !selectedThread) return;
     const threadId = selectedThread.id;
     const environmentId = selectedThread.environmentId;
     const threadKey = scopedThreadKey(environmentId, threadId);
-    if (appAtomRegistry.get(queuedThreadKeysAtom).has(threadKey)) return;
+    if (
+      composerSubmissionInFlight.current.has(threadKey) ||
+      appAtomRegistry.get(queuedThreadKeysAtom).has(threadKey) ||
+      isModelSelectionUnavailable(
+        routeEnvironmentRuntime?.serverConfig,
+        composer.modelSelection ?? selectedThread.modelSelection,
+        selectedThread.projectId,
+      )
+    )
+      return;
     const createdAt = new Date().toISOString();
-    composerSubmissionInFlight.current = true;
-    setIsImplementingPlan(true);
-    // Keep the proposal actionable if dispatch fails after the server switches to Default.
-    updateComposerDraftSettings(threadKey, { interactionMode: "plan" });
+    composerSubmissionInFlight.current.add(threadKey);
+    setImplementingPlanKeys((keys) => new Set(keys).add(threadKey));
     const runtimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
     const runtimeSettings =
       runtimeMode === selectedThread.runtimeMode
@@ -784,8 +801,12 @@ function ThreadRouteContent(
               createdAt,
             },
           });
-    composerSubmissionInFlight.current = false;
-    setIsImplementingPlan(false);
+    composerSubmissionInFlight.current.delete(threadKey);
+    setImplementingPlanKeys((keys) => {
+      const next = new Set(keys);
+      next.delete(threadKey);
+      return next;
+    });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         Dialog.alert(
@@ -800,21 +821,23 @@ function ThreadRouteContent(
 
   const handleResumeQueue = async () => {
     if (!selectedThread) return;
-    const result = await resumeThread({
-      thread: selectedThread,
-      resumableRunId: composer.resumableRunId,
-      queueHeld: composer.queueHeld,
-      runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
-      interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
-      modelSelection: composer.modelSelection,
-      messageId: MessageId.make(uuidv4()),
-      createdAt: new Date().toISOString(),
-      setRuntimeMode: setThreadRuntimeMode,
-      setInteractionMode: setThreadInteractionMode,
-      startTurn: continueThreadRun,
-      resumeQueue: resumeThreadQueue,
-    });
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+    const result = await submitFromComposer(() =>
+      resumeThread({
+        thread: selectedThread,
+        resumableRunId: composer.resumableRunId,
+        queueHeld: composer.queueHeld,
+        runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
+        interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
+        modelSelection: composer.modelSelection,
+        messageId: MessageId.make(uuidv4()),
+        createdAt: new Date().toISOString(),
+        setRuntimeMode: setThreadRuntimeMode,
+        setInteractionMode: setThreadInteractionMode,
+        startTurn: continueThreadRun,
+        resumeQueue: resumeThreadQueue,
+      }),
+    );
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         gt("Could not resume thread"),
@@ -1236,6 +1259,7 @@ function ThreadRouteContent(
         onResumeQueue={composer.canResume ? handleResumeQueue : null}
         onImplementPlan={canImplementPlan ? handleImplementPlan : undefined}
         queueHasPendingRuns={queueHasPendingRuns}
+        serverInteractionMode={selectedThread.interactionMode}
         isImplementingPlan={isImplementingPlan}
         onSendMessage={(...args) => submitFromComposer(() => composer.onSendMessage(...args))}
         offersSideChat={composer.sideChatUnavailableReason === null}

@@ -10,6 +10,7 @@ import {
   MessageId,
   OrchestrationDispatchCommandError,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -357,8 +358,18 @@ describe("thread outbox", () => {
       options: [{ id: "native-option", value: "keep-this-choice" }],
     };
     const providers = [
-      { instanceId: codex.instanceId, showInteractionModeToggle: true, models: [] },
-      { instanceId: antigravity.instanceId, showInteractionModeToggle: false, models: [] },
+      {
+        instanceId: codex.instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        showInteractionModeToggle: true,
+        models: [],
+      },
+      {
+        instanceId: antigravity.instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        showInteractionModeToggle: false,
+        models: [],
+      },
     ];
     const message = {
       ...queuedMessage({ messageId: "queued-plan", createdAt: "2026-09-02T10:00:00.000Z" }),
@@ -397,6 +408,7 @@ describe("thread outbox", () => {
     const providers = [
       {
         instanceId: cursor.instanceId,
+        driver: ProviderDriverKind.make("cursor"),
         showInteractionModeToggle: true,
         models: [
           {

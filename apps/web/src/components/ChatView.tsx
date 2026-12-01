@@ -3401,13 +3401,15 @@ export default function ChatView(props: ChatViewProps) {
     queuedRunCount === 0;
   const implementPlan = async () => {
     if (!canImplementPlan || !activeThread || sendInFlightRef.current) return;
+    const context = composerRef.current?.getSendContext();
+    if (!context?.providerAvailable) return;
     const threadId = activeThread.id;
-    const modelSelection = composerRef.current?.getSendContext().selectedModelSelection;
+    const modelSelection = context.selectedModelSelection;
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
+    beginLocalDispatch();
+    setThreadError(threadId, null);
     const draftStore = useComposerDraftStore.getState();
-    // Keep the proposal actionable if dispatch fails after the server switches to Default.
-    draftStore.setInteractionMode(composerDraftTarget, "plan");
     const settings = await persistThreadSettingsForNextTurn({
       threadId,
       createdAt,
@@ -3438,6 +3440,7 @@ export default function ChatView(props: ChatViewProps) {
           });
     sendInFlightRef.current = false;
     if (result._tag === "Failure") {
+      resetLocalDispatch();
       if (!isAtomCommandInterrupted(result)) {
         setThreadError(
           threadId,

@@ -160,6 +160,7 @@ export interface ThreadComposerProps {
   } | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
+  readonly serverInteractionMode?: EnvironmentThreadShell["interactionMode"] | undefined;
   readonly onImplementPlan?: (() => void) | undefined;
   readonly queueHasPendingRuns?: boolean | undefined;
   readonly offersSideChat?: boolean;
@@ -365,8 +366,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     );
   })();
   const interactionMode = draftInteractionMode ?? props.selectedThread.interactionMode;
+  const providerOffersPlanMode = offersNativePlanMode(selectedProviderStatus);
+  const planModeActive = interactionMode === "plan";
   const planModeAvailable =
-    offersNativePlanMode(selectedProviderStatus) &&
+    providerOffersPlanMode &&
     props.canOperateThread &&
     props.interactionLocked !== true &&
     !props.activeThreadBusy &&
@@ -375,8 +378,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !props.redirectsApproval &&
     queuedEdit === null;
   const togglePlanMode = () => {
+    const nextMode = planModeActive ? "default" : "plan";
     updateComposerDraftSettings(composerDraftKey, {
-      interactionMode: interactionMode === "plan" ? "default" : "plan",
+      interactionMode: nextMode === props.serverInteractionMode ? undefined : nextMode,
     });
   };
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
@@ -478,6 +482,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
     offersSideChat: props.offersSideChat === true,
+    providerOffersPlanMode,
     planMode: planModeAvailable ? interactionMode : undefined,
     onTogglePlanMode: planModeAvailable ? togglePlanMode : undefined,
   });
@@ -596,10 +601,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     inFlightThreadIdsRef.current.add(threadKey);
     await inputRef.current?.flushPendingInput();
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
-    if (planModeAvailable && isPlanComposerCommand(draftAtSend.text)) {
+    if (providerOffersPlanMode && isPlanComposerCommand(draftAtSend.text)) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      if (!planModeAvailable) {
+        Dialog.alert(gt("Plan mode cannot be changed right now."));
+        return;
+      }
       onChangeDraftMessage("");
       togglePlanMode();
-      inFlightThreadIdsRef.current.delete(threadKey);
       return;
     }
     const stillSendable = () => {
@@ -857,12 +866,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
             onDismiss={voiceInput.cancel}
           />
-          {offersNativePlanMode(selectedProviderStatus) && interactionMode === "plan" ? (
+          {providerOffersPlanMode && (planModeActive || props.onImplementPlan) ? (
             <View className="flex-row flex-wrap items-center justify-between gap-2 px-4 py-1">
               <Text className="text-sm font-medium">
-                <T>Plan mode</T>
+                {planModeActive ? <T>Plan mode</T> : gt("Proposed plan")}
               </Text>
-              {planModeAvailable ? (
+              {planModeAvailable || props.onImplementPlan ? (
                 <View className="flex-row flex-wrap items-center gap-1">
                   {props.onImplementPlan ? (
                     <Button
@@ -871,12 +880,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       onPress={props.onImplementPlan}
                     />
                   ) : null}
-                  <Button
-                    label={gt("Exit Plan mode")}
-                    tone="text"
-                    size="compact"
-                    onPress={togglePlanMode}
-                  />
+                  {planModeAvailable && planModeActive ? (
+                    <Button
+                      label={gt("Exit Plan mode")}
+                      tone="text"
+                      size="compact"
+                      onPress={togglePlanMode}
+                    />
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -1137,7 +1148,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt("Resume thread")}
                     icon="play"
-                    disabled={!props.canOperateThread || resumingQueue}
+                    disabled={isSubmissionLocked || !props.canOperateThread || resumingQueue}
                     onPress={() => void handleResumeQueue()}
                   />
                 ) : (
@@ -1205,7 +1216,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       size={usesLargeControls ? "large" : "regular"}
                       accessibilityLabel={gt("Resume thread")}
                       icon="play"
-                      disabled={!props.canOperateThread || resumingQueue}
+                      disabled={isSubmissionLocked || !props.canOperateThread || resumingQueue}
                       onPress={() => void handleResumeQueue()}
                     />
                   ) : voicePresentation.showsSend ? (
