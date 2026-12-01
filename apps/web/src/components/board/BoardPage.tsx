@@ -69,6 +69,10 @@ export function BoardPage({
   const hasMarkdown =
     markdown.data !== null && markdown.data.exists !== false && !markdown.data.truncated;
   const nativeUnreadable = file !== null && file.exists !== false && view === null;
+  const initialLoading =
+    access.isPending ||
+    (published.isPending && file === null && published.error === null) ||
+    (markdown.isPending && markdown.data === null && markdown.error === null);
   const loading = access.isPending || published.isPending || markdown.isPending;
   const reload = () => {
     published.refresh();
@@ -77,7 +81,7 @@ export function BoardPage({
   useLiveRefresh(canRead ? reload : null, { enabled: canRead, key: `board-${environmentId}` });
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden">
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <WorkspacePageHeader electron={isElectron} className="justify-between border-b">
         <div className="flex min-w-0 items-baseline gap-2">
           <h1 className="shrink-0 font-semibold">
@@ -106,14 +110,17 @@ export function BoardPage({
         <BoardMessage role="alert">{markdown.error}</BoardMessage>
       )}
       {canRead && view !== null && !hostMismatch ? (
-        <BoardPanel view={view} />
+        <BoardPanel key={environmentId} view={view} />
       ) : (
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div
+          key={environmentId}
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+        >
           {environmentId === null ? (
             <BoardMessage>
               <T>Connect to the environment that has the Board.</T>
             </BoardMessage>
-          ) : loading && !hasMarkdown ? (
+          ) : initialLoading ? (
             <BoardMessage>
               <T>Loading Board…</T>
             </BoardMessage>

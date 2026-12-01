@@ -3,19 +3,34 @@ import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import "~/index.css";
 
 import { act, render } from "../../../test/render";
 
 type FileResult = AsyncResult.AsyncResult<ProjectReadFileResult, Error>;
 
-const files = vi.hoisted(() => new Map<string, Atom.Writable<FileResult>>());
+const { files, onRead } = vi.hoisted(() => ({
+  files: new Map<string, Atom.Atom<FileResult>>(),
+  onRead: vi.fn<(environmentId: string, filename: string) => void>(),
+}));
+
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  usePrimaryEnvironmentId: () => EnvironmentId.make("primary-mac"),
+}));
 
 vi.mock(import("~/state/projects"), async (original) => ({
   ...(await original()),
   projectEnvironment: {
     ...(await original()).projectEnvironment,
-    readFile: ({ input }: { input: { relativePath: string } }) =>
-      files.get(input.relativePath.split("/").at(-1) ?? "")!,
+    readFile: ({
+      environmentId,
+      input,
+    }: {
+      environmentId: EnvironmentId;
+      input: { relativePath: string };
+    }) => files.get(JSON.stringify([environmentId, input.relativePath.split("/").at(-1)]))!,
   },
 }));
 
@@ -40,11 +55,19 @@ function file(relativePath: string, contents: string, exists = true) {
 
 function setup(initialView: FileResult, initialMarkdown: FileResult = AsyncResult.initial()) {
   const registry = AtomRegistry.make();
-  const view = Atom.make<FileResult>(initialView).pipe(Atom.keepAlive);
-  const markdown = Atom.make<FileResult>(initialMarkdown).pipe(Atom.keepAlive);
   files.clear();
-  files.set("board-view.json", view);
-  files.set("board.md", markdown);
+  onRead.mockClear();
+  function fixtureFile(filename: string, initial: FileResult) {
+    const state = Atom.make<FileResult>(initial).pipe(Atom.keepAlive);
+    const query = Atom.make((get) => {
+      onRead(environmentId, filename);
+      return get(state);
+    }).pipe(Atom.keepAlive);
+    files.set(JSON.stringify([environmentId, filename]), query);
+    return state;
+  }
+  const view = fixtureFile("board-view.json", initialView);
+  const markdown = fixtureFile("board.md", initialMarkdown);
   return {
     registry,
     view,
@@ -57,6 +80,20 @@ function setup(initialView: FileResult, initialMarkdown: FileResult = AsyncResul
 }
 
 it("shows a failed native reload above the last published Board", async () => {
+  const reviewRow = {
+    id: "review-export",
+    decision: "Review the export",
+    reason: "",
+    who_acts_next: "you",
+    blocker: null,
+    lead: null,
+    pr: null,
+    stack: [],
+    folded_under: null,
+    notes: ["Check the export", "Check the export"],
+    depends_on: [],
+    stale: [],
+  };
   const native = file(
     "board-view.json",
     JSON.stringify({
@@ -68,26 +105,16 @@ it("shows a failed native reload above the last published Board", async () => {
       sources: [],
       hidden: [],
       sections: {
-        move: [
-          {
-            id: "review-export",
-            decision: "Review the export",
-            reason: "",
-            who_acts_next: "you",
-            blocker: null,
-            lead: null,
-            pr: null,
-            stack: [],
-            folded_under: null,
-            notes: ["Check the export", "Check the export"],
-            depends_on: [],
-            stale: [],
-          },
-        ],
+        move: [reviewRow],
         stuck: [],
         working: [],
         waiting: [],
-        closed: [],
+        closed: Array.from({ length: 50 }, (_, index) => ({
+          ...reviewRow,
+          id: "closed-" + index,
+          decision: "Closed row " + (index + 1),
+          notes: [],
+        })),
       },
     }),
   );
@@ -97,7 +124,11 @@ it("shows a failed native reload above the last published Board", async () => {
       <BoardPage requestedEnvironmentId={environmentId} />
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByRole("heading", { name: "Review the export" })).toBeVisible();
+  const heading = screen.getByRole("heading", { name: "Review the export" });
+  await expect.element(heading).toBeVisible();
+  const scroller = heading.element().closest<HTMLElement>("[data-board-scroll]")!;
+  scroller.scrollTop = 250;
+  expect(scroller.scrollTop).toBe(250);
 
   await act(() =>
     fixture.registry.set(
@@ -110,9 +141,13 @@ it("shows a failed native reload above the last published Board", async () => {
   expect(screen.container.querySelector("[role=alert]")?.textContent ?? "").toContain(
     "Native read failed",
   );
-  await expect.element(screen.getByRole("heading", { name: "Review the export" })).toBeVisible();
-  expect(screen.container.querySelector("main")?.firstElementChild?.nextElementSibling).toBe(
-    alert.element(),
+  await expect.element(heading).toBeVisible();
+  const shell = screen.container.querySelector("main")!;
+  expect(shell.firstElementChild?.nextElementSibling).toBe(alert.element());
+  expect(heading.element().closest("[data-board-scroll]")).toBe(scroller);
+  expect(scroller.scrollTop).toBe(250);
+  expect(scroller.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    shell.getBoundingClientRect().bottom,
   );
   await expect.element(screen.getByText("Check the export", { exact: true }).nth(1)).toBeVisible();
 });
@@ -134,12 +169,25 @@ it("preserves Markdown and its scroll position during a reload and reports a fai
   );
   const heading = screen.getByRole("heading", { name: "Fixture Board" });
   await expect.element(heading).toBeVisible();
+  const initialViewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(initialViewport.width, initialViewport.height),
+  };
+  await page.viewport(900, 540);
+
   const title = heading.element();
   const scroll = title.closest<HTMLElement>(".overflow-y-auto")!;
-  scroll.style.height = "300px";
-  scroll.style.overflowY = "auto";
+  expect(getComputedStyle(scroll).overflowY).toBe("auto");
+  expect(scroll.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
   scroll.scrollTop = 250;
   expect(scroll.scrollTop).toBe(250);
+
+  onRead.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(onRead.mock.calls).toEqual([
+    [environmentId, "board-view.json"],
+    [environmentId, "board.md"],
+  ]);
 
   await act(() => {
     fixture.registry.set(fixture.view, AsyncResult.waiting(missing));
