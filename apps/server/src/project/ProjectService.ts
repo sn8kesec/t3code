@@ -7,6 +7,9 @@ import {
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
   type ProjectLead,
+  type ProjectLeadCandidate,
+  type ProjectLeadCandidates,
+  type ProjectLeadCandidatesInput,
   type ProjectLeadDecision,
   type Project,
   type ProjectCreatePayload,
@@ -17,6 +20,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import { isWslSharePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -171,6 +175,12 @@ export class ProjectService extends Context.Service<
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getLead: (projectId: ProjectId) => Effect.Effect<ProjectLead, ProjectServiceError>;
+    readonly listLeadCandidates: (
+      input: ProjectLeadCandidatesInput,
+    ) => Effect.Effect<
+      Omit<ProjectLeadCandidates, "ownerEnvironmentId" | "version">,
+      ProjectServiceError
+    >;
     readonly ensureLead: (input: {
       readonly projectId: ProjectId;
       readonly resolveModel: (
@@ -899,6 +909,42 @@ export const make = Effect.gen(function* () {
     return lead;
   });
 
+  const listLeadCandidates: ProjectService["Service"]["listLeadCandidates"] = Effect.fn(
+    "ProjectService.listLeadCandidates",
+  )(({ projectId, after }) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const lead = yield* getLead(projectId);
+          const limit = 50;
+          const rows = yield* sql<ProjectLeadCandidate>`
+        SELECT thread_id AS "threadId", title, json_extract(payload_json, '$.branch') AS branch,
+          updated_at AS "updatedAt", archived_at AS "archivedAt"
+        FROM orchestration_v2_projection_threads
+        WHERE project_id = ${projectId} AND deleted_at IS NULL AND thread_id > ${after ?? ""}
+          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+          AND coalesce(json_extract(payload_json, '$.lineage.workflowStep'), 0) = 0
+          AND json_extract(payload_json, '$.linkOrigin') IS NULL
+        ORDER BY thread_id
+        LIMIT ${limit + 1}
+      `.pipe(Effect.mapError(leadError(projectId, "read-lead")));
+          const candidates = rows.slice(0, limit);
+          return {
+            projectId,
+            revision: lead.revision,
+            candidates,
+            nextAfter: rows.length > limit ? (candidates.at(-1)?.threadId ?? null) : null,
+          };
+        }),
+      )
+      .pipe(
+        NodeSqliteClient.readOnly,
+        Effect.catchTags({
+          SqlError: (cause) => Effect.fail(leadError(projectId, "read-lead")(cause)),
+        }),
+      ),
+  );
+
   const commitLeadThread = Effect.fn("ProjectService.commitLeadThread")(function* (
     lead: ProjectLead,
     thread: OrchestrationV2AppThread,
@@ -1021,6 +1067,7 @@ export const make = Effect.gen(function* () {
                 candidate === null ||
                 candidate.deletedAt !== null ||
                 candidate.projectId !== projectId ||
+                candidate.linkOrigin !== undefined ||
                 candidate.lineage.parentThreadId !== null ||
                 candidate.lineage.workflowStep === true
               )
@@ -1145,6 +1192,7 @@ export const make = Effect.gen(function* () {
     update,
     delete: deleteProject,
     getLead,
+    listLeadCandidates,
     ensureLead,
     decideLead,
     listLeadWorkers,

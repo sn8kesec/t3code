@@ -85,6 +85,7 @@ import {
   type ModelSelection,
   ProjectLeadError,
   type ProjectLeadDecideInput,
+  type ProjectLeadCandidatesInput,
   isRuntimeModeAbove,
   resolveProjectProviderInstanceEnabled,
   ProjectListEntriesError,
@@ -3288,6 +3289,18 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsGetLead]: ({ projectId }) =>
           projectService.getLead(projectId).pipe(Effect.mapError(withProjectLeadError(projectId))),
+        [WS_METHODS.projectsListLeadCandidates]: Effect.fn("ws.projects.listLeadCandidates")(
+          function* (input: ProjectLeadCandidatesInput) {
+            const preview = yield* projectService
+              .listLeadCandidates(input)
+              .pipe(Effect.mapError(withProjectLeadError(input.projectId)));
+            return {
+              ...preview,
+              version: 1 as const,
+              ownerEnvironmentId: yield* serverEnvironment.getEnvironmentId,
+            };
+          },
+        ),
         [WS_METHODS.projectsEnsureLead]: ({ projectId }) =>
           startup
             .enqueueCommand(

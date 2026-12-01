@@ -45,6 +45,31 @@ export type ProjectLead = typeof ProjectLead.Type;
 
 export const ProjectLeadInput = Schema.Struct({ projectId: ProjectId });
 
+export const ProjectLeadCandidate = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  updatedAt: IsoDateTime,
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
+export type ProjectLeadCandidate = typeof ProjectLeadCandidate.Type;
+
+export const ProjectLeadCandidatesInput = Schema.Struct({
+  ...ProjectLeadInput.fields,
+  after: Schema.optional(ThreadId),
+});
+export type ProjectLeadCandidatesInput = typeof ProjectLeadCandidatesInput.Type;
+
+export const ProjectLeadCandidates = Schema.Struct({
+  ownerEnvironmentId: EnvironmentId,
+  version: Schema.Literal(1),
+  projectId: ProjectId,
+  revision: NonNegativeInt,
+  candidates: Schema.Array(ProjectLeadCandidate),
+  nextAfter: Schema.NullOr(ThreadId),
+});
+export type ProjectLeadCandidates = typeof ProjectLeadCandidates.Type;
+
 export const ProjectLeadDecision = Schema.Union([
   Schema.Struct({ type: Schema.Literal("adopt"), threadId: ThreadId }),
   Schema.Struct({ type: Schema.Literals(["no_existing_lead", "conflict", "suppress"]) }),
@@ -58,6 +83,7 @@ export const ProjectLeadDecideInput = Schema.Struct({
   revision: NonNegativeInt,
   decision: ProjectLeadDecision,
 });
+export type ProjectLeadDecideInput = typeof ProjectLeadDecideInput.Type;
 
 export class ProjectLeadError extends Schema.TaggedError<ProjectLeadError>()("ProjectLeadError", {
   projectId: ProjectId,

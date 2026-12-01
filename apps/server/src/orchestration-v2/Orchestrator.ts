@@ -128,6 +128,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import {
   CurrentLeadWorkerCommand,
   makeProjectLeadThread,
+  type ProjectLeadReplacement,
   ResolveProjectLeadReplacement,
 } from "./ProjectLeads.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -16930,6 +16931,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
+    provision: ProjectLeadReplacement | null = null,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -16982,6 +16984,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    const workerCommand = yield* CurrentLeadWorkerCommand;
+    const workerSettlement = command.type === "thread.settle" && workerCommand?.type === "complete";
     const plan = yield* dispatchOnce(command, sideChatIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
@@ -17010,6 +17014,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.gen(function* () {
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
+            workerSettlement ||
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
           ) {
@@ -17107,7 +17112,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const workerCommand = yield* CurrentLeadWorkerCommand;
     const projectLeadWorker =
       (command.type === "thread.create" && workerCommand?.type === "launch") ||
       (command.type === "thread.settle" && workerCommand?.type === "complete")
@@ -17119,11 +17123,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (event) => event.type === "thread.deleted" && event.threadId === command.threadId,
           )
         : undefined;
-    const replacement = yield* ResolveProjectLeadReplacement;
-    const provision =
-      deleteEvent?.type === "thread.deleted"
-        ? yield* replacement(deleteEvent.payload.projectId, deleteEvent.threadId)
-        : null;
     const provisioned =
       provision === null || deleteEvent?.type !== "thread.deleted"
         ? undefined
@@ -17318,19 +17317,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.archive" ||
       command.type === "thread.unarchive"
     ) {
+      const thread = command.type === "thread.delete" ? yield* findThread(command.threadId) : null;
+      const resolveReplacement = yield* ResolveProjectLeadReplacement;
+      const provision =
+        command.type === "thread.delete" && command.onlyIfUnused !== true && thread !== null
+          ? yield* resolveReplacement(thread.projectId, thread.id)
+          : null;
       const cascade = threadDispatch.withLock(
         command.threadId,
         liveSideChatIds(command.threadId).pipe(
           Effect.flatMap((sideChatIds) =>
             sideChatIds.reduce(
               (locked, sideChatId) => threadDispatch.withLock(sideChatId, locked),
-              dispatchWithReceiptEffect(command, sideChatIds),
+              dispatchWithReceiptEffect(command, sideChatIds, undefined, provision),
             ),
           ),
         ),
       );
       if (command.type !== "thread.delete") return yield* cascade;
-      const thread = yield* findThread(command.threadId);
       const deletion = threadDispatch.withDeletionLock(cascade);
       return yield* thread === null
         ? deletion

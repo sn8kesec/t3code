@@ -41,11 +41,13 @@ export const CurrentLeadWorkerCommand = Context.Reference<ProjectLeadWorkerComma
   { defaultValue: () => undefined },
 );
 
+export interface ProjectLeadReplacement {
+  readonly revision: number;
+  readonly selection: ModelSelection;
+}
+
 export const ResolveProjectLeadReplacement = Context.Reference<
-  (
-    projectId: ProjectId,
-    deletedThreadId: ThreadId,
-  ) => Effect.Effect<{ readonly revision: number; readonly selection: ModelSelection } | null>
+  (projectId: ProjectId, deletedThreadId: ThreadId) => Effect.Effect<ProjectLeadReplacement | null>
 >("t3/orchestration-v2/ProjectLeads/ResolveReplacement", {
   defaultValue: () => () => Effect.succeed(null),
 });

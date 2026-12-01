@@ -6,6 +6,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   type ProjectLead,
+  type ProjectLeadCandidates,
   type ProjectLeadDecision,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -90,6 +91,12 @@ function isGroupingSelection(value: unknown): value is SidebarProjectGroupingMod
   );
 }
 
+const needsLeadDecision = (lead: ProjectLead) =>
+  lead.state === "needs_adoption" ||
+  lead.state === "conflict" ||
+  lead.state === "suppressed" ||
+  lead.availability === "reconcile";
+
 function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupMember }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -99,36 +106,46 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
   const getLead = useAtomCommand(projectEnvironment.getLead, { reportFailure: false });
   const ensureLead = useAtomCommand(projectEnvironment.ensureLead, { reportFailure: false });
   const decideLead = useAtomCommand(projectEnvironment.decideLead, { reportFailure: false });
+  const listCandidates = useAtomCommand(projectEnvironment.listLeadCandidates, {
+    reportFailure: false,
+  });
   const [lead, setLead] = useState<ProjectLead | null>(null);
+  const [preview, setPreview] = useState<ProjectLeadCandidates | null>(null);
   const [candidate, setCandidate] = useState<ThreadId | null>(null);
   const [pending, setPending] = useState(false);
-  const choosing =
-    lead !== null &&
-    (lead.state === "needs_adoption" ||
-      lead.state === "conflict" ||
-      lead.availability === "reconcile");
-  const threads = useThreadShells(choosing && canEdit);
-  const candidates = threads.filter(
-    (thread) =>
-      thread.environmentId === member.environmentId &&
-      thread.projectId === member.id &&
-      thread.lineage.parentThreadId === null &&
-      thread.lineage.workflowStep !== true,
-  );
+  const choosing = lead !== null && needsLeadDecision(lead);
 
-  const open = async (decision?: ProjectLeadDecision) => {
+  const loadCandidates = async (after?: ThreadId) => {
+    const result = await listCandidates({
+      environmentId: member.environmentId,
+      input: { projectId: member.id, ...(after === undefined ? {} : { after }) },
+    });
+    if (result._tag !== "Success") {
+      reportProjectFailure(gt("Could not open the project Lead"), result);
+      return;
+    }
+    const page = result.value;
+    setPreview((current) =>
+      after !== undefined && current?.revision === page.revision
+        ? { ...page, candidates: [...current.candidates, ...page.candidates] }
+        : page,
+    );
+    if (after === undefined) setCandidate(null);
+  };
+
+  const open = (decision?: ProjectLeadDecision) => {
     setPending(true);
-    try {
+    const run = async () => {
       const input = { projectId: member.id };
       const target = { environmentId: member.environmentId, input };
-      if (decision !== undefined && lead !== null) {
+      if (decision !== undefined && preview !== null) {
         const result = await decideLead({
           ...target,
           input: {
             ...input,
-            version: 1,
-            ownerEnvironmentId: member.environmentId,
-            revision: lead.revision,
+            version: preview.version,
+            ownerEnvironmentId: preview.ownerEnvironmentId,
+            revision: preview.revision,
             decision,
           },
         });
@@ -151,10 +168,21 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
             scopeThreadRef(member.environmentId, result.value.threadId),
           ),
         });
+      } else if (canEdit && needsLeadDecision(result.value)) {
+        await loadCandidates();
       }
-    } finally {
-      setPending(false);
-    }
+    };
+    void run()
+      .catch((error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Could not open the project Lead"),
+            description: thrownErrorMessage(error, resolveMessage) ?? gt("An error occurred."),
+          }),
+        );
+      })
+      .finally(() => setPending(false));
   };
 
   if (!canRead || environment?.serverConfig?.environment.capabilities.projectLeads !== true)
@@ -164,7 +192,7 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
       <Button size="sm" variant="outline" disabled={pending} onClick={() => void open()}>
         <T>Open Lead</T>
       </Button>
-      {choosing && canEdit ? (
+      {choosing && canEdit && preview?.revision === lead?.revision && preview !== null ? (
         <>
           <Select
             value={candidate}
@@ -174,9 +202,11 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
               <SelectValue placeholder={gt("Choose the existing Lead")} />
             </SelectTrigger>
             <SelectPopup>
-              {candidates.map((thread) => (
-                <SelectItem key={thread.id} value={thread.id}>
-                  {thread.title}
+              {preview.candidates.map((thread) => (
+                <SelectItem key={thread.threadId} value={thread.threadId}>
+                  {[thread.title, thread.branch, thread.updatedAt.slice(0, 10)]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </SelectItem>
               ))}
             </SelectPopup>
@@ -195,11 +225,25 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
             <Button
               size="sm"
               variant="outline"
-              disabled={pending || (candidates.length > 0 && candidate !== null)}
+              disabled={pending}
               onClick={() => void open({ type: "no_existing_lead" })}
             >
               <T>Confirm no Lead exists</T>
             </Button>
+            {preview.nextAfter !== null ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() => {
+                  if (preview.nextAfter === null) return;
+                  setPending(true);
+                  void loadCandidates(preview.nextAfter).finally(() => setPending(false));
+                }}
+              >
+                {gt("Load more")}
+              </Button>
+            ) : null}
           </div>
         </>
       ) : lead !== null && lead.threadId === null ? (

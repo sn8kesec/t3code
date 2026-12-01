@@ -157,6 +157,13 @@ it.effect(
       });
       const before = yield* service.getLead(projectId);
       assert.equal(before.state, "needs_adoption");
+      const preview = yield* service.listLeadCandidates({ projectId });
+      assert.equal(preview.revision, before.revision);
+      assert.deepEqual(
+        preview.candidates.map((candidate) => candidate.threadId),
+        [threadId],
+      );
+      assert.isNotNull(preview.candidates[0]!.archivedAt);
       const adopt = service.decideLead({
         projectId,
         revision: before.revision,
@@ -207,7 +214,7 @@ it.effect(
         { event_type: "project.meta-updated" },
         { event_type: "thread.unarchived" },
       ]);
-    }).pipe(Effect.provide(layerServices), Effect.provide(layerDatabase)),
+    }).pipe(Effect.provide(layerServices.pipe(Layer.provideMerge(layerDatabase)))),
 );
 
 it.effect("retries a partial project deletion without repeating child events or cleanup", () =>

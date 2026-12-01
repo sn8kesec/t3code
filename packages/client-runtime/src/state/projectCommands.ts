@@ -229,6 +229,10 @@ export function createProjectEnvironmentAtoms<R, E>(
       label: "environment-data:projects:get-lead",
       tag: WS_METHODS.projectsGetLead,
     }),
+    listLeadCandidates: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:list-lead-candidates",
+      tag: WS_METHODS.projectsListLeadCandidates,
+    }),
     ensureLead: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:ensure-lead",
       tag: WS_METHODS.projectsEnsureLead,

@@ -492,6 +492,8 @@ import { VcsError } from "./vcs.ts";
 import {
   Project,
   ProjectLead,
+  ProjectLeadCandidates,
+  ProjectLeadCandidatesInput,
   ProjectLeadDecideInput,
   ProjectLeadError,
   ProjectLeadInput,
@@ -508,6 +510,7 @@ export const WS_METHODS = {
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
   projectsGetLead: "projects.getLead",
+  projectsListLeadCandidates: "projects.listLeadCandidates",
   projectsEnsureLead: "projects.ensureLead",
   projectsDecideLead: "projects.decideLead",
   projectsEnsureScratch: "projects.ensureScratch",
@@ -1709,6 +1712,12 @@ const WsProjectsGetLeadRpc = Rpc.make(WS_METHODS.projectsGetLead, {
   error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsListLeadCandidatesRpc = Rpc.make(WS_METHODS.projectsListLeadCandidates, {
+  payload: ProjectLeadCandidatesInput,
+  success: ProjectLeadCandidates,
+  error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureLeadRpc = Rpc.make(WS_METHODS.projectsEnsureLead, {
   payload: ProjectLeadInput,
   success: ProjectLead,
@@ -2698,6 +2707,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsProjectsGetLeadRpc,
+  WsProjectsListLeadCandidatesRpc,
   WsProjectsEnsureLeadRpc,
   WsProjectsDecideLeadRpc,
   WsShellOpenInEditorRpc,

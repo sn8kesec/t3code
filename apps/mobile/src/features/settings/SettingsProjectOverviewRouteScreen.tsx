@@ -61,9 +61,9 @@ function OpenProjectLead({ member }: { readonly member: EnvironmentProject }) {
   const [pending, setPending] = useState(false);
   if (!canRead || config?.environment.capabilities.projectLeads !== true) return null;
 
-  const open = async () => {
+  const open = () => {
     setPending(true);
-    try {
+    const run = async () => {
       const result = await (canEdit ? ensureLead : getLead)({
         environmentId: member.environmentId,
         input: { projectId: member.id },
@@ -82,13 +82,17 @@ function OpenProjectLead({ member }: { readonly member: EnvironmentProject }) {
         gt("The Lead is unavailable."),
         lead.state === "needs_adoption" ||
           lead.state === "conflict" ||
+          lead.state === "suppressed" ||
           lead.availability === "reconcile"
           ? gt("Choose the project Lead in web or desktop settings.")
           : undefined,
       );
-    } finally {
-      setPending(false);
-    }
+    };
+    void run()
+      .catch((error: unknown) => {
+        Dialog.alert(gt("Could not open the project Lead"), errorDisplayMessage(error, m));
+      })
+      .finally(() => setPending(false));
   };
   return (
     <Button

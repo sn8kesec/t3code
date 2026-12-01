@@ -23,6 +23,7 @@ export default Effect.gen(function* () {
       WHERE thread.project_id = project.project_id AND thread.deleted_at IS NULL
         AND lower(trim(thread.title)) = 'lead'
         AND json_extract(thread.payload_json, '$.lineage.parentThreadId') IS NULL
+        AND json_extract(thread.payload_json, '$.linkOrigin') IS NULL
         AND coalesce(json_extract(thread.payload_json, '$.lineage.workflowStep'), 0) = 0
     ) > 1 THEN 'conflict' ELSE 'needs_adoption' END
     FROM projection_projects project WHERE project.deleted_at IS NULL

@@ -14,6 +14,8 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  type PullRequestState,
+  type ThreadPullRequestKey,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
@@ -78,6 +80,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
+  legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
   threadPullRequestsOf,
   visibleThreadPullRequests,
@@ -130,6 +133,7 @@ import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTit
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitManager from "../git/GitManager.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1423,6 +1427,7 @@ const make = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const gitManager = yield* Effect.serviceOption(GitManager.GitManager);
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3829,8 +3834,22 @@ const make = Effect.gen(function* () {
         return yield* failure("capability_denied", "The Lead cannot settle this worker.");
       }
       const checkedAt = yield* Clock.currentTimeMillis;
-      if (!(yield* threadManagement.hasReceipt(commandId))) {
-        for (const link of threadPullRequestsOf(thread)) {
+      if (!(yield* threadManagement.hasReceipt(commandId, "accepted"))) {
+        const checkState = (request: { readonly url: string; readonly state: PullRequestState }) =>
+          request.state === "open" ||
+          (request.state === "closed" && input.acknowledgeClosedUnmerged !== true)
+            ? Effect.fail(
+                failure(
+                  "invalid_request",
+                  request.state === "open"
+                    ? `Pull request ${request.url} is still open.`
+                    : `Pull request ${request.url} closed without merging. Acknowledge it to complete the worker.`,
+                ),
+              )
+            : Effect.void;
+        const checkLink = Effect.fn("OrchestratorMcpService.checkWorkerPullRequest")(function* (
+          link: ThreadPullRequestKey & { readonly url: string },
+        ) {
           if (Option.isNone(pullRequests)) {
             return yield* failure("orchestration_error", "Pull request status is unavailable.");
           }
@@ -3847,30 +3866,67 @@ const make = Effect.gen(function* () {
                 failure("orchestration_error", `Could not check pull request ${link.url}.`),
               ),
             );
-          if (
-            state.state === "open" ||
-            (state.state === "closed" && input.acknowledgeClosedUnmerged !== true)
-          ) {
-            return yield* failure(
-              "invalid_request",
-              state.state === "open"
-                ? `Pull request ${link.url} is still open.`
-                : `Pull request ${link.url} closed without merging. Acknowledge it to complete the worker.`,
-            );
+          yield* checkState({ url: link.url, state: state.state });
+        });
+        const links = threadPullRequestsOf(thread);
+        const visible = visibleThreadPullRequests(links);
+        if (visible.length > 0) {
+          yield* Effect.forEach(visible, checkLink, { concurrency: 4, discard: true });
+        } else {
+          const dismissed = new Set(
+            links.filter((link) => link.source === "stack-dismissed").map((link) => link.url),
+          );
+          const savedBranchPr = thread.branchPullRequest;
+          if (savedBranchPr != null && !dismissed.has(savedBranchPr.url)) {
+            yield* checkLink({
+              ...legacyThreadPullRequestKey(savedBranchPr),
+              url: savedBranchPr.url,
+            });
+          }
+          if (thread.branch !== null) {
+            const cwd = yield* parentWorkspaceCwd({ thread });
+            if (cwd === undefined || Option.isNone(gitManager)) {
+              return yield* failure(
+                "orchestration_error",
+                "Pull request status for the worker's branch is unavailable.",
+              );
+            }
+            const branchPr = yield* gitManager.value
+              .branchPullRequest({ cwd, branch: thread.branch }, { refresh: true })
+              .pipe(
+                Effect.mapError(() =>
+                  failure(
+                    "orchestration_error",
+                    "Could not check the worker's branch for a pull request.",
+                  ),
+                ),
+              );
+            if (branchPr !== null && !dismissed.has(branchPr.url)) yield* checkState(branchPr);
           }
         }
       }
-      yield* threadManagement.dispatch({ type: "thread.settle", commandId, threadId }).pipe(
-        Effect.provideService(CurrentLeadWorkerCommand, {
-          ...authority,
-          type: "complete",
-          targetSequence,
-          checkedAt,
-        }),
-        Effect.mapError((cause) =>
-          failure("orchestration_error", userFacingDispatchErrorMessage(cause) ?? cause.message),
-        ),
-      );
+      const dispatched = yield* threadManagement
+        .dispatch({ type: "thread.settle", commandId, threadId })
+        .pipe(
+          Effect.provideService(CurrentLeadWorkerCommand, {
+            ...authority,
+            type: "complete",
+            targetSequence,
+            checkedAt,
+          }),
+          Effect.mapError((cause) =>
+            failure("orchestration_error", userFacingDispatchErrorMessage(cause) ?? cause.message),
+          ),
+        );
+      if (dispatched.replayed === true) {
+        const { thread: current } = yield* loadTargetThread(scope, threadId);
+        if (current.settledOverride !== "settled") {
+          return yield* failure(
+            "invalid_request",
+            "This worker was reopened. Use a new request ID to complete it again.",
+          );
+        }
+      }
       return { threadId, settled: true };
     }),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {

@@ -57,6 +57,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsGetLead]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectsListLeadCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsEnsureLead]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsDecideLead]: AuthOrchestrationOperateScope,
   [WS_METHODS.sourceControlCloneRepository]: AuthSourceControlWriteScope,

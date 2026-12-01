@@ -326,6 +326,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       update: unused,
       delete: unused,
       getLead: unused,
+      listLeadCandidates: unused,
       ensureLead: unused,
       decideLead: unused,
       listLeadWorkers: unused,

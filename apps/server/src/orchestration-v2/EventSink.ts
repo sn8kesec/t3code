@@ -885,11 +885,12 @@ const layerBase: Layer.Layer<
               }
               const sequence = yield* eventStore.latestSequence({ threadId: input.threadId });
               const now = yield* Clock.currentTimeMillis;
-              if (
-                worker.busy === 1 ||
-                sequence !== workerCommand.targetSequence ||
-                now - workerCommand.checkedAt > 30_000
-              ) {
+              if (now - workerCommand.checkedAt > 30_000) {
+                return yield* Effect.fail(
+                  "The pull request checks expired. Try completing the worker again.",
+                );
+              }
+              if (worker.busy === 1 || sequence !== workerCommand.targetSequence) {
                 return yield* Effect.fail(
                   "The worker changed during completion. Check its status and try again.",
                 );
@@ -922,6 +923,7 @@ const layerBase: Layer.Layer<
                   lead.availability === "archived"
                 : current?.projectId !== projectId ||
                   current.deletedAt !== null ||
+                  current.linkOrigin !== undefined ||
                   current.lineage.parentThreadId !== null)
             ) {
               return yield* Effect.fail("The project Lead changed before the binding committed.");
@@ -954,6 +956,13 @@ const layerBase: Layer.Layer<
             }
           }
           for (const event of events) {
+            if (event.type === "thread.metadata-updated") {
+              yield* sql`
+                UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
+                  revision = revision + 1
+                WHERE lead_thread_id = ${event.threadId} AND project_id <> ${event.payload.projectId}
+              `;
+            }
             if (
               event.type === "thread.metadata-updated" &&
               (event.payload.title !== "Lead" || event.payload.titleRegeneration != null)
@@ -970,9 +979,12 @@ const layerBase: Layer.Layer<
             ) {
               const { projectId, revision, replacementId } = input.replaceProjectLead;
               const lead = yield* readProjectLead(sql, projectId);
+              const project = yield* projectStore.get(projectId);
               if (
                 lead?.threadId !== event.threadId ||
                 lead.revision !== revision ||
+                Option.isNone(project) ||
+                project.value.archivedAt !== null ||
                 !(yield* transitionProjectLead(sql, {
                   projectId,
                   expected: revision,

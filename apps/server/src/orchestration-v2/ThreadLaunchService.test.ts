@@ -225,6 +225,7 @@ function makeHarness(options: HarnessOptions = {}) {
       update: () => Effect.die("unused"),
       delete: () => Effect.die("unused"),
       getLead: () => Effect.die("unused"),
+      listLeadCandidates: () => Effect.die("unused"),
       ensureLead: () => Effect.die("unused"),
       decideLead: () => Effect.die("unused"),
       listLeadWorkers: () => Effect.die("unused"),
