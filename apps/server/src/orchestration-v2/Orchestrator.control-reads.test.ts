@@ -1015,7 +1015,7 @@ it.effect("implements a proposed plan that the command projection leaves out", (
       },
     });
 
-    yield* orchestrator.dispatch({
+    const implementation = {
       type: "message.dispatch",
       commandId: CommandId.make("implement-plan"),
       threadId,
@@ -1023,12 +1023,32 @@ it.effect("implements a proposed plan that the command projection leaves out", (
       text: "Implement the plan.",
       attachments: [],
       sourcePlanRef: { threadId, planId },
-      dispatchMode: { type: "defer_start" },
+      dispatchMode: { type: "implement_plan" },
       createdBy: "user",
       creationSource: "web",
-    });
+    } as const;
+    yield* orchestrator
+      .dispatch({
+        ...implementation,
+        commandId: CommandId.make("reject-implement-plan"),
+        modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("unavailable") },
+      })
+      .pipe(Effect.flip);
 
+    assert.equal((yield* projections.getThread(threadId)).interactionMode, "plan");
+    assert.equal((yield* projections.getPlan(threadId, planId))?.status, "active");
+    assert.isEmpty((yield* projections.getThreadRecords(threadId, ["runs"])).runs);
+
+    const receipt = yield* orchestrator.dispatch(implementation);
+    assert.equal((yield* projections.getThread(threadId)).interactionMode, "default");
     assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    assert.lengthOf(runs, 1);
+    assert.deepEqual(runs[0]?.sourcePlanRef, { threadId, planId });
+
+    // A reconnect may send the same command again after its first response was lost.
+    assert.deepEqual(yield* orchestrator.dispatch(implementation), { ...receipt, replayed: true });
+    assert.lengthOf((yield* projections.getThreadRecords(threadId, ["runs"])).runs, 1);
   }).pipe(Effect.provide(layerTest)),
 );
 

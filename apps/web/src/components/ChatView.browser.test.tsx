@@ -1468,10 +1468,15 @@ it("uses /plan to start a native planning turn and implements the resulting plan
     );
   await implement.click();
   await vi.waitFor(() => expect(implementationCommands()).toHaveLength(1));
-  await act(() => emitThreadInteractionMode(thread.id, "default"));
   await rejectPendingCommand("Implementation dispatch rejected");
   await expect.element(page.getByText("Implementation dispatch rejected")).toBeVisible();
-  await expect.element(page.getByText("Proposed plan", { exact: true })).toBeVisible();
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({
+      type: "thread.interaction-mode.set",
+      interactionMode: "default",
+    }),
+  );
+  await expect.element(page.getByText("Plan mode", { exact: true })).toBeVisible();
   await expect.element(implement).toBeVisible();
   await implement.click();
   await expect.element(page.getByText("Implementation dispatch rejected")).not.toBeInTheDocument();
@@ -1481,6 +1486,7 @@ it("uses /plan to start a native planning turn and implements the resulting plan
         type: "message.dispatch",
         text: "PLEASE IMPLEMENT THIS PLAN:\n# Migration plan",
         sourcePlanRef: { threadId: thread.id, planId },
+        dispatchMode: { type: "implement_plan" },
       }),
     ),
   );

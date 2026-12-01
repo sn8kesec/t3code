@@ -3405,6 +3405,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!context?.providerAvailable) return;
     const threadId = activeThread.id;
     const modelSelection = context.selectedModelSelection;
+    const interactionMode = context.interactionMode ?? activeThread.interactionMode;
     const createdAt = new Date().toISOString();
     sendInFlightRef.current = true;
     beginLocalDispatch();
@@ -3415,8 +3416,14 @@ export default function ChatView(props: ChatViewProps) {
       createdAt,
       ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
       runtimeMode,
-      interactionMode: DEFAULT_INTERACTION_MODE,
+      interactionMode,
     });
+    if (
+      settings._tag !== "Failure" &&
+      draftStore.getComposerDraft(composerDraftTarget)?.interactionMode === interactionMode
+    ) {
+      draftStore.setInteractionMode(composerDraftTarget, null);
+    }
     const result =
       settings._tag === "Failure"
         ? settings
@@ -3434,13 +3441,13 @@ export default function ChatView(props: ChatViewProps) {
               sourceProposedPlan: { threadId, planId: proposedPlan.planId },
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
-              dispatchMode: "start",
+              dispatchMode: "implement_plan",
               createdAt,
             },
           });
     sendInFlightRef.current = false;
     if (result._tag === "Failure") {
-      resetLocalDispatch();
+      if (currentRouteThreadKeyRef.current === routeThreadKey) resetLocalDispatch();
       if (!isAtomCommandInterrupted(result)) {
         setThreadError(
           threadId,
@@ -3450,7 +3457,6 @@ export default function ChatView(props: ChatViewProps) {
       }
       return;
     }
-    draftStore.setInteractionMode(composerDraftTarget, null);
   };
   const implementPlanStable = useStableCallback(implementPlan);
   // The queue control is mounted for every server thread but joins the footer only while it shows

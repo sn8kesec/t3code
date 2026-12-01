@@ -3,7 +3,10 @@ import * as Dialog from "../../components/ui/Dialog";
 import { buildPlanImplementationPrompt } from "@t3tools/shared/proposedPlanText";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
-import { updateComposerDraftSettings } from "../../state/use-composer-drafts";
+import {
+  getComposerDraftSnapshot,
+  updateComposerDraftSettings,
+} from "../../state/use-composer-drafts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -763,6 +766,7 @@ function ThreadRouteContent(
     composerSubmissionInFlight.current.add(threadKey);
     setImplementingPlanKeys((keys) => new Set(keys).add(threadKey));
     const runtimeMode = composer.runtimeMode ?? selectedThread.runtimeMode;
+    const interactionMode = composer.interactionMode ?? selectedThread.interactionMode;
     const runtimeSettings =
       runtimeMode === selectedThread.runtimeMode
         ? null
@@ -771,14 +775,20 @@ function ThreadRouteContent(
             input: { threadId, runtimeMode, createdAt },
           });
     const settings =
-      runtimeSettings?._tag === "Failure"
+      runtimeSettings?._tag === "Failure" || interactionMode === selectedThread.interactionMode
         ? runtimeSettings
         : await setThreadInteractionMode({
             environmentId,
-            input: { threadId, interactionMode: "default", createdAt },
+            input: { threadId, interactionMode, createdAt },
           });
+    if (
+      settings?._tag !== "Failure" &&
+      getComposerDraftSnapshot(threadKey).interactionMode === interactionMode
+    ) {
+      updateComposerDraftSettings(threadKey, { interactionMode: undefined });
+    }
     const result =
-      settings._tag === "Failure"
+      settings?._tag === "Failure"
         ? settings
         : await continueThreadRun({
             environmentId,
@@ -797,7 +807,7 @@ function ThreadRouteContent(
               sourceProposedPlan: { threadId, planId: proposedPlan.planId },
               runtimeMode,
               interactionMode: "default",
-              dispatchMode: "start",
+              dispatchMode: "implement_plan",
               createdAt,
             },
           });
@@ -814,9 +824,7 @@ function ThreadRouteContent(
           errorDisplayMessage(squashAtomCommandFailure(result), m) ?? gt("Try again."),
         );
       }
-      return;
     }
-    updateComposerDraftSettings(threadKey, { interactionMode: undefined });
   };
 
   const handleResumeQueue = async () => {
