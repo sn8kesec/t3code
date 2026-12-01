@@ -106,7 +106,8 @@ import {
 } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import {
-  desktopNetworkAccessStateAtom,
+  desktopAdvertisedEndpointsAtom,
+  desktopServerExposureStateAtom,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
@@ -456,22 +457,23 @@ function ConnectionsSettingsContent({
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
-  const desktopNetworkAccess = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
+  const showsDesktopAccess = showsAccess && canManageLocalBackend && !!desktopBridge;
+  const desktopExposure = useEnvironmentQuery(
+    showsDesktopAccess ? desktopServerExposureStateAtom : null,
     m,
   );
-  const desktopWsl = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
+  const desktopEndpoints = useEnvironmentQuery(
+    showsDesktopAccess ? desktopAdvertisedEndpointsAtom : null,
     m,
   );
+  const desktopWsl = useEnvironmentQuery(showsDesktopAccess ? desktopWslAccessStateAtom : null, m);
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
-  const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
-  const desktopAdvertisedEndpoints =
-    desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
+  const desktopServerExposureState = desktopExposure.data;
+  const desktopAdvertisedEndpoints = desktopEndpoints.data ?? EMPTY_ADVERTISED_ENDPOINTS;
   const desktopServerExposureError =
-    desktopServerExposureMutationError ?? desktopNetworkAccess.error;
+    desktopServerExposureMutationError ?? desktopExposure.error ?? desktopEndpoints.error;
   const desktopAccessManagementError =
     desktopAccessManagementMutationError ?? authAccessChanges.error;
   const isLoadingDesktopAccessManagement =
@@ -1374,6 +1376,7 @@ function ConnectionsSettingsContent({
                   desktop={{
                     enabled: desktopServerExposureState?.tailscaleServeEnabled ?? null,
                     updating: isUpdatingTailscaleServe,
+                    loadError: desktopExposure.error,
                     onCheckedChange: (checked) => {
                       if (checked) {
                         handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);

@@ -36,6 +36,8 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 - **Desktop**: On the host, open **Settings → Sharing & access → Tailscale HTTPS** and turn it on. T3 Code shows the HTTPS URL after it verifies that Serve reaches this backend.
 - **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
+When linking environments, use the HTTPS address in the CLI output line that starts with `Tailscale Serve now maps`.
+
 ### Balance new threads across machines
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.

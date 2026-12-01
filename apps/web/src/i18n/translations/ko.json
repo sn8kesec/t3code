@@ -13105,8 +13105,8 @@
   "b0a7a1902e8c29fe": "계획 실행",
   "3bd1f95f0b24ee75": "계획 모드 시작",
   "760f231320988ef3": "지금은 계획 모드를 변경할 수 없습니다.",
-  "cacbe20645f2ad2b": "Tailscale Serve가 켜져 있습니다. T3 Code에서 HTTPS 주소를 확인하지 못했습니다.",
   "a412636059265be1": "이 컴퓨터에서 Tailscale을 시작한 후 여기에서 Tailscale Serve를 켜세요.",
-  "fd437f00b75d8a24": "호스트에서 T3 Code 데스크톱을 열어 Tailscale HTTPS를 켜거나 CLI 호스트에서 {command}를 실행하세요. 연결할 때 표시된 HTTPS 주소를 사용하세요.",
-  "a054a05aa2f3120a": "MagicDNS 및 HTTPS 인증서 설정"
+  "a054a05aa2f3120a": "MagicDNS 및 HTTPS 인증서 설정",
+  "ecb8685cb4624c08": "T3 Code에서 Tailscale Serve가 활성화되어 있지만 HTTPS 주소를 확인하지 못했습니다.",
+  "666c7204c35157d8": "데스크톱 호스트에서는 T3 Code에서 Tailscale HTTPS를 켜세요. CLI 호스트에서는 {command}를 실행하고 연결할 때 Tailscale Serve 매핑 메시지에 나온 HTTPS 주소를 사용하세요."
 }
