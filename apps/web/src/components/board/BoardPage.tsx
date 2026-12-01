@@ -1,15 +1,19 @@
-import { BoardPublishedView } from "@t3tools/contracts";
+import { BoardPublishedView, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import type { ReactNode } from "react";
 
-import { usePrimaryEnvironmentId } from "~/state/environments";
+import { isElectron } from "~/env";
+import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentQuery } from "~/state/query";
 
 import ChatMarkdown from "../ChatMarkdown";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { BoardPanel } from "./BoardPanel";
 
@@ -17,11 +21,17 @@ const BOARD_DIRECTORY = "~/.local/share/chief/board";
 const decodeView = Schema.decodeUnknownOption(Schema.fromJsonString(BoardPublishedView));
 
 function BoardMessage({ children }: { children: ReactNode }) {
-  return <p className="p-4 text-sm text-muted-foreground">{children}</p>;
+  return <p className="px-4 py-3 text-sm text-muted-foreground">{children}</p>;
 }
 
-export function BoardPage() {
-  const environmentId = usePrimaryEnvironmentId();
+export function BoardPage({
+  requestedEnvironmentId,
+}: {
+  requestedEnvironmentId: EnvironmentId | undefined;
+}) {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environmentId = requestedEnvironmentId ?? primaryEnvironmentId;
+  const environment = useEnvironment(environmentId);
   const access = useFilesystemReadAccess(environmentId);
   const canRead = environmentId !== null && access.canReadFiles;
   const published = useEnvironmentQuery(
@@ -36,17 +46,15 @@ export function BoardPage() {
         })
       : null,
   );
-  const publishedView =
-    published.data?.exists !== false && !published.data?.truncated && published.data?.contents
-      ? Option.getOrNull(decodeView(published.data.contents))
-      : null;
+  const file = published.data;
   const view =
-    publishedView?.host == null || publishedView.host.environment === environmentId
-      ? publishedView
+    file && file.exists !== false && !file.truncated
+      ? Option.getOrNull(decodeView(file.contents))
       : null;
-
+  const hostMismatch = view?.host != null && view.host.environment !== environmentId;
+  const needsFallback = canRead && !published.isPending && view === null;
   const markdown = useEnvironmentQuery(
-    canRead && !published.isPending && view === null
+    needsFallback
       ? projectEnvironment.readFile({
           environmentId,
           input: { cwd: "~/", relativePath: `${BOARD_DIRECTORY}/board.md`, allowMissing: true },
@@ -55,21 +63,47 @@ export function BoardPage() {
   );
   const hasMarkdown =
     markdown.data !== null && markdown.data.exists !== false && !markdown.data.truncated;
+  const nativeFailure =
+    published.error !== null || (file !== null && file.exists !== false && view === null);
+  const loading = access.isPending || published.isPending || markdown.isPending;
+  const reload = () => {
+    published.refresh();
+    if (needsFallback) markdown.refresh();
+  };
+  useLiveRefresh(canRead ? reload : null, { enabled: canRead, key: `board-${environmentId}` });
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
-      {canRead && view !== null ? (
-        <BoardPanel view={view} />
-      ) : (
-        <article className="flex min-h-0 flex-1 flex-col">
-          <h1 className="border-b border-border px-4 py-3 text-base font-semibold">
+      <WorkspacePageHeader electron={isElectron} className="justify-between border-b">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h1 className="shrink-0 font-semibold">
             <T>Chief Board</T>
           </h1>
+          {environment && (
+            <span className="truncate text-xs text-muted-foreground">{environment.label}</span>
+          )}
+        </div>
+        {canRead && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="[-webkit-app-region:no-drag]"
+            onClick={reload}
+            disabled={loading}
+          >
+            <T>Reload</T>
+          </Button>
+        )}
+      </WorkspacePageHeader>
+      {canRead && view !== null && !hostMismatch ? (
+        <BoardPanel view={view} />
+      ) : (
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           {environmentId === null ? (
             <BoardMessage>
               <T>Connect to the environment that has the Board.</T>
             </BoardMessage>
-          ) : access.isPending || published.isPending || markdown.isPending ? (
+          ) : loading ? (
             <BoardMessage>
               <T>Loading Board…</T>
             </BoardMessage>
@@ -77,20 +111,33 @@ export function BoardPage() {
             <BoardMessage>
               {access.error ?? <T>This connection cannot read host files.</T>}
             </BoardMessage>
-          ) : hasMarkdown ? (
-            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-3">
-              <ChatMarkdown
-                text={markdown.data.contents}
-                cwd={undefined}
-                environmentId={environmentId}
-              />
-            </div>
-          ) : (
+          ) : hostMismatch ? (
             <BoardMessage>
-              <T>The Board could not be read on this environment.</T>
+              <T>This Board was published for a different environment.</T>
             </BoardMessage>
+          ) : (
+            <>
+              {nativeFailure && (
+                <BoardMessage>
+                  {published.error ?? <T>The published Board view could not be read.</T>}
+                </BoardMessage>
+              )}
+              {hasMarkdown ? (
+                <div className="px-4 py-3">
+                  <ChatMarkdown
+                    text={markdown.data.contents}
+                    cwd={undefined}
+                    environmentId={environmentId}
+                  />
+                </div>
+              ) : (
+                <BoardMessage>
+                  {markdown.error ?? <T>The Board could not be read on this environment.</T>}
+                </BoardMessage>
+              )}
+            </>
           )}
-        </article>
+        </div>
       )}
     </SidebarInset>
   );

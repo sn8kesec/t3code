@@ -345,7 +345,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   showHeading={false}
                 >
                   <div className="flex flex-col">
-                    <ThreadDetailsControl size="xs" variant="ghost" render={<Link to="/board" />}>
+                    <ThreadDetailsControl
+                      size="xs"
+                      variant="ghost"
+                      render={<Link to="/board" search={{ environment: props.environmentId }} />}
+                    >
                       <Columns3Icon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
                       <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
                         <T>Board</T>

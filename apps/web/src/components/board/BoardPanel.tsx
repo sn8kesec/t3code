@@ -3,7 +3,6 @@ import { Link } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useLocale } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { buildThreadRouteParams } from "~/threadRoutes";
 
@@ -61,7 +60,7 @@ function RowContent({ row }: { row: BoardRow }) {
           )}
         </div>
       )}
-      {row.notes.map((note) => (
+      {[...new Set(row.notes)].map((note) => (
         <p className="text-xs leading-relaxed text-muted-foreground" key={note}>
           {note}
         </p>
@@ -98,13 +97,7 @@ function RowContent({ row }: { row: BoardRow }) {
   );
 }
 
-export function BoardPanel({
-  view,
-  headerActions,
-}: {
-  view: BoardPublishedView;
-  headerActions?: ReactNode;
-}) {
+export function BoardPanel({ view }: { view: BoardPublishedView }) {
   const gt = useGT();
   const locale = useLocale();
   const dateFormat = new Intl.DateTimeFormat(locale, {
@@ -118,10 +111,11 @@ export function BoardPanel({
     { key: "waiting", label: gt("Waiting") },
     { key: "closed", label: gt("Closed") },
   ] as const;
+  const workingIds = new Set(view.sections.working.map((row) => row.id));
   const foldedByParent = new Map<string, BoardRow[]>();
   for (const row of view.sections.waiting) {
     const parent = row.folded_under;
-    if (parent === null) continue;
+    if (parent === null || !workingIds.has(parent)) continue;
     const children = foldedByParent.get(parent);
     if (children) {
       children.push(row);
@@ -129,21 +123,12 @@ export function BoardPanel({
       foldedByParent.set(parent, [row]);
     }
   }
-  const workingIds = new Set(view.sections.working.map((row) => row.id));
   const written = DateTime.toDateUtc(view.written);
   return (
     <article className="flex h-full min-w-0 flex-col bg-background text-foreground">
-      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <div className="min-w-0">
-          <h1 className="text-base leading-tight font-semibold">
-            <T>Chief Board</T>
-          </h1>
-          <p className="mt-1 text-xs leading-tight text-muted-foreground">
-            {gt("Updated {date}", { date: dateFormat.format(written) })}
-          </p>
-        </div>
-        {headerActions}
-      </header>
+      <p className="shrink-0 px-4 pt-3 text-xs text-muted-foreground">
+        {gt("Updated {date}", { date: dateFormat.format(written) })}
+      </p>
       <div className="min-h-0 grow overflow-y-auto overscroll-contain px-4 pb-6" data-board-scroll>
         {sections.map(({ key, label }) => {
           const rows = view.sections[key].filter(
@@ -202,8 +187,11 @@ export function BoardPanel({
               <T>Snoozed</T>
             </h2>
             <ul className="space-y-1 text-xs text-muted-foreground">
-              {view.hidden.map(({ lead, until, rows }) => (
-                <li key={rows.join(",")} className="flex flex-wrap gap-x-2 wrap-anywhere">
+              {view.hidden.map(({ lead, until, rows }, index) => (
+                <li
+                  key={`snoozed-${lead.environment}-${lead.thread}-${rows[0] ?? index}`}
+                  className="flex flex-wrap gap-x-2 wrap-anywhere"
+                >
                   <LeadThreadLink lead={lead} />
                   <span>
                     {gt("Until {date}", { date: dateFormat.format(DateTime.toDateUtc(until)) })}
