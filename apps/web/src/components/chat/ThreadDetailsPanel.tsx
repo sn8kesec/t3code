@@ -41,7 +41,8 @@ import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
-import { SlidersHorizontalIcon } from "lucide-react";
+import { Columns3Icon, SlidersHorizontalIcon } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -335,6 +336,23 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
 
               {visible.context && props.usage.contextWindow ? (
                 <ThreadDetailsContext usage={props.usage.contextWindow} />
+              ) : null}
+
+              {visible.board ? (
+                <ThreadDetailsSection
+                  headingId="thread-details-board-heading"
+                  title={gt("Board")}
+                  showHeading={false}
+                >
+                  <div className="flex flex-col">
+                    <ThreadDetailsControl size="xs" variant="ghost" render={<Link to="/board" />}>
+                      <Columns3Icon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                      <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
+                        <T>Board</T>
+                      </span>
+                    </ThreadDetailsControl>
+                  </div>
+                </ThreadDetailsSection>
               ) : null}
 
               {visible.machineLoad ? (
