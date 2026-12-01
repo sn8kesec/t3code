@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 export class ThreadCommandExecutor extends Context.Service<
   ThreadCommandExecutor,
   KeyedLock.KeyedLock<ThreadId> & {
+    readonly withProjectLock: KeyedLock.KeyedLock<ProjectId>["withLock"];
     /**
      * One thread deletion plans and commits at a time: each decides what its deleted fork
      * sources keep for the forks still alive. Take it before any thread lock.
@@ -18,8 +19,10 @@ export class ThreadCommandExecutor extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const deletion = yield* Semaphore.make(1);
+  const projects = yield* KeyedLock.make<ProjectId>();
   return ThreadCommandExecutor.of({
     ...(yield* KeyedLock.make<ThreadId>()),
+    withProjectLock: projects.withLock,
     withDeletionLock: Effect.fn("ThreadCommandExecutor.withDeletionLock")(function* <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) {

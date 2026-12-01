@@ -13181,5 +13181,12 @@
   "f9c4627a36ab570f": "Avsluta planeringsläget",
   "b0a7a1902e8c29fe": "Genomför planen",
   "3bd1f95f0b24ee75": "Aktivera planeringsläget",
-  "760f231320988ef3": "Planeringsläget kan inte ändras just nu."
+  "760f231320988ef3": "Planeringsläget kan inte ändras just nu.",
+  "31d21ddb510ad476": "Det gick inte att uppdatera projektets Lead",
+  "879c44868ae31cbc": "Det gick inte att öppna projektets Lead",
+  "a42812cea92c1f29": "Välj befintlig Lead",
+  "b5a52ce580057ee4": "Öppna Lead",
+  "cdf65dcb8bd9a037": "Använd som Lead",
+  "82b457b4e76e724b": "Bekräfta att ingen Lead finns",
+  "92bcabccb6aaf6c8": "Lead är inte tillgänglig."
 }

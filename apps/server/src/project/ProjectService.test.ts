@@ -239,10 +239,102 @@ const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* 
 });
 
 it.layer(layerTest)("ProjectService", (it) => {
+  it.effect("provisions one Lead across concurrent opens and respects a suppressed binding", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:lead");
+      yield* service.create({
+        commandId: CommandId.make("project:lead:create"),
+        projectId,
+        title: "Project",
+        workspaceRoot: "/work/lead",
+      });
+      const ensure = service.ensureLead({
+        projectId,
+        resolveModel: () =>
+          Effect.succeed({
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5.1-codex",
+          }),
+      });
+      const leads = yield* Effect.all([ensure, ensure, ensure], { concurrency: "unbounded" });
+      const lead = leads[0]!;
+      assert.isNotNull(lead.threadId);
+      assert.deepEqual(leads, [lead, lead, lead]);
+      assert.equal(lead.state, "bound");
+      assert.deepEqual(
+        yield* sql`
+        SELECT title, runtime_mode, interaction_mode, active_provider_thread_id
+        FROM orchestration_v2_projection_threads WHERE project_id = ${projectId}
+      `,
+        [
+          {
+            title: "Lead",
+            runtime_mode: "approval-required",
+            interaction_mode: "default",
+            active_provider_thread_id: null,
+          },
+        ],
+      );
+      const suppress = service.decideLead({
+        projectId,
+        revision: lead.revision,
+        decision: { type: "suppress" },
+      });
+      const suppressed = yield* suppress;
+      assert.equal(suppressed.state, "suppressed");
+      assert.deepEqual(yield* suppress, suppressed);
+      assert.deepEqual(yield* ensure, suppressed);
+      assert.deepEqual(
+        yield* sql`
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE project_id = ${projectId}
+      `,
+        [{ thread_id: lead.threadId }],
+      );
+      yield* service.delete({
+        projectId,
+        commandId: CommandId.make("project:lead:delete"),
+        force: true,
+      });
+    }),
+  );
+
+  it.effect("requires adoption for a project created by an older build after migration", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:older-build");
+      yield* service.create({
+        commandId: CommandId.make("project:older-build:create"),
+        projectId,
+        title: "Project",
+        workspaceRoot: "/work/older-build",
+      });
+      yield* sql`DELETE FROM project_leads WHERE project_id = ${projectId}`;
+      const blocked = yield* service.ensureLead({
+        projectId,
+        resolveModel: () => Effect.die("An unreviewed project must not choose a Lead model."),
+      });
+      assert.equal(blocked.state, "needs_adoption");
+      assert.isNull(blocked.threadId);
+      const accepted = yield* service.decideLead({
+        projectId,
+        revision: blocked.revision,
+        decision: { type: "no_existing_lead" },
+      });
+      assert.equal(accepted.state, "eligible");
+      assert.equal(accepted.revision, 1);
+      yield* service.delete({ projectId, commandId: CommandId.make("project:older-build:delete") });
+    }),
+  );
+
   it.effect("creates, updates, resolves, snapshots, and soft-deletes projects", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
       const projectId = ProjectId.make("project:service-test");
+      const sql = yield* SqlClient.SqlClient;
+      const lead = sql`SELECT state, revision FROM project_leads WHERE project_id = ${projectId}`;
       const modelSelection = {
         instanceId: ProviderInstanceId.make("codex_custom"),
         model: "gpt-5.1-codex",
@@ -268,6 +360,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.equal(created.workspaceRoot, "/work/project");
       assert.isNull(created.repositoryIdentity);
       assert.isNull(created.faviconPath);
+      assert.deepEqual(yield* lead, [{ state: "eligible", revision: 0 }]);
 
       const hydratedCreated = yield* waitForProject(
         service,
@@ -335,7 +428,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.isTrue(Option.isSome(yield* service.getById(projectId, { includeDeleted: true })));
       assert.deepEqual((yield* service.snapshot).projects, []);
 
-      const sql = yield* SqlClient.SqlClient;
+      assert.deepEqual(yield* lead, [{ state: "suppressed", revision: 1 }]);
       const changes = yield* sql<{ readonly event_type: string }>`
         SELECT event_type
         FROM orchestration_events

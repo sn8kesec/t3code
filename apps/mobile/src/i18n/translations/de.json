@@ -5781,5 +5781,9 @@
   "5f2880bcab957d87": "Planungsmodus",
   "177128d4193ea54a": "Die Umsetzung des Plans konnte nicht gestartet werden.",
   "3bd1f95f0b24ee75": "Planungsmodus aktivieren",
-  "760f231320988ef3": "Der Planungsmodus kann derzeit nicht geändert werden."
+  "760f231320988ef3": "Der Planungsmodus kann derzeit nicht geändert werden.",
+  "879c44868ae31cbc": "Projekt-Lead konnte nicht geöffnet werden",
+  "e838c9a57fe889b2": "Lead öffnen",
+  "a5e0ba5fc12d1189": "Der Lead ist nicht verfügbar.",
+  "a029aa66c53e248f": "Wähle den Projekt-Lead in den Web- oder Desktop-Einstellungen aus."
 }

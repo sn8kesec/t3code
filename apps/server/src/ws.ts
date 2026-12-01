@@ -81,6 +81,12 @@ import {
   type ProjectFileFailure,
   type ProjectFileOperation,
   type ProjectMutation,
+  type ProjectId,
+  type ModelSelection,
+  ProjectLeadError,
+  type ProjectLeadDecideInput,
+  isRuntimeModeAbove,
+  resolveProjectProviderInstanceEnabled,
   ProjectListEntriesError,
   ProjectReadFileError,
   ProjectSearchContentsError,
@@ -95,6 +101,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
+  isProviderAvailable,
   serverProviderDeltas,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
@@ -111,6 +118,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -241,6 +249,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import { ResolveProjectLeadReplacement } from "./orchestration-v2/ProjectLeads.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
@@ -2040,6 +2049,77 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      const withProjectLeadError =
+        (projectId: ProjectId) => (cause: { readonly message: string }) =>
+          new ProjectLeadError({ projectId, message: cause.message });
+
+      const resolveLeadModel = Effect.fn("ws.projects.resolveLeadModel")(function* (project: {
+        readonly projectId: ProjectId;
+        readonly workspaceRoot: string;
+        readonly defaultModelSelection: ModelSelection | null;
+      }) {
+        const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+        if (maxRuntimeMode !== undefined && isRuntimeModeAbove("approval-required", maxRuntimeMode))
+          return null;
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectService.ProjectOperationError({
+                operation: "update-lead",
+                projectId: project.projectId,
+                cause,
+              }),
+          ),
+        );
+        const selection = resolveProjectSettings(settings, project.projectId, project).settings
+          .defaultModelSelection;
+        const providers = (yield* providerRegistry.getProviders).filter(
+          (provider) =>
+            (selection === null || provider.instanceId === selection.instanceId) &&
+            isProviderAvailable(provider) &&
+            provider.enabled &&
+            provider.installed &&
+            provider.status !== "error" &&
+            provider.status !== "disabled" &&
+            provider.auth.status !== "unauthenticated" &&
+            provider.supportedRuntimeModes?.includes("approval-required") !== false &&
+            resolveProjectProviderInstanceEnabled(settings, project.projectId, provider.instanceId),
+        );
+        for (const provider of providers) {
+          const model =
+            selection?.model ??
+            provider.models.find((candidate) => candidate.isDefault && !candidate.isCustom)?.slug ??
+            provider.models.find((candidate) => !candidate.isCustom)?.slug ??
+            provider.models[0]?.slug;
+          if (model === undefined) continue;
+          const limits = yield* providerRegistry.runtimeModeLimits({
+            instanceId: provider.instanceId,
+            scanCwd: project.workspaceRoot,
+          });
+          if (limits.some(({ mode }) => mode === "approval-required")) continue;
+          return selection ?? { instanceId: provider.instanceId, model };
+        }
+        return null;
+      });
+
+      const resolveLeadReplacement: typeof ResolveProjectLeadReplacement.Service = Effect.fn(
+        "ws.projects.resolveLeadReplacement",
+      )(
+        function* (projectId, threadId) {
+          const lead = yield* projectService.getLead(projectId);
+          if (lead.threadId !== threadId) return null;
+          const project = yield* projectService.getById(projectId);
+          if (Option.isNone(project) || project.value.archivedAt !== null) return null;
+          const selection = yield* resolveLeadModel({ ...project.value, projectId });
+          return selection === null ? null : { revision: lead.revision, selection };
+        },
+        Effect.catch((cause) =>
+          Effect.logWarning("Unable to resolve project Lead replacement", cause).pipe(
+            Effect.as(null),
+          ),
+        ),
+      );
+
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -2089,7 +2169,10 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(
+                    Effect.provide(intakeContext),
+                    Effect.provideService(ResolveProjectLeadReplacement, resolveLeadReplacement),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -3203,6 +3286,27 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsGetLead]: ({ projectId }) =>
+          projectService.getLead(projectId).pipe(Effect.mapError(withProjectLeadError(projectId))),
+        [WS_METHODS.projectsEnsureLead]: ({ projectId }) =>
+          startup
+            .enqueueCommand(
+              projectService.ensureLead({ projectId, resolveModel: resolveLeadModel }),
+            )
+            .pipe(Effect.mapError(withProjectLeadError(projectId))),
+        [WS_METHODS.projectsDecideLead]: Effect.fn("ws.projects.decideLead")(function* (
+          input: ProjectLeadDecideInput,
+        ) {
+          if (input.ownerEnvironmentId !== (yield* serverEnvironment.getEnvironmentId)) {
+            return yield* new ProjectLeadError({
+              projectId: input.projectId,
+              message: "This Lead decision belongs to another environment.",
+            });
+          }
+          return yield* startup
+            .enqueueCommand(projectService.decideLead(input))
+            .pipe(Effect.mapError(withProjectLeadError(input.projectId)));
+        }),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>

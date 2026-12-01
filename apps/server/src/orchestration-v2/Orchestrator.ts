@@ -125,6 +125,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
+import {
+  CurrentLeadWorkerCommand,
+  makeProjectLeadThread,
+  ResolveProjectLeadReplacement,
+} from "./ProjectLeads.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import { supportsReviewSnapshot } from "../workspace/ReviewSnapshot.ts";
 import {
@@ -17102,6 +17107,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
+    const workerCommand = yield* CurrentLeadWorkerCommand;
+    const projectLeadWorker =
+      (command.type === "thread.create" && workerCommand?.type === "launch") ||
+      (command.type === "thread.settle" && workerCommand?.type === "complete")
+        ? workerCommand
+        : undefined;
+    const deleteEvent =
+      command.type === "thread.delete" && command.onlyIfUnused !== true
+        ? plan.events.find(
+            (event) => event.type === "thread.deleted" && event.threadId === command.threadId,
+          )
+        : undefined;
+    const replacement = yield* ResolveProjectLeadReplacement;
+    const provision =
+      deleteEvent?.type === "thread.deleted"
+        ? yield* replacement(deleteEvent.payload.projectId, deleteEvent.threadId)
+        : null;
+    const provisioned =
+      provision === null || deleteEvent?.type !== "thread.deleted"
+        ? undefined
+        : yield* Effect.gen(function* () {
+            const { projectId } = deleteEvent.payload;
+            const replacementId = yield* mapDispatchError(command)(
+              idAllocator.allocate.thread({ projectId }),
+            );
+            return {
+              projectId,
+              revision: provision.revision,
+              replacementId,
+              event: yield* makeEvent(command, {
+                type: "thread.created",
+                threadId: replacementId,
+                providerInstanceId: provision.selection.instanceId,
+                occurredAt: acceptedAt,
+                payload: makeProjectLeadThread(
+                  projectId,
+                  replacementId,
+                  provision.selection,
+                  acceptedAt,
+                ),
+              }),
+            };
+          });
+    const committedEvents =
+      provisioned === undefined ? plan.events : [...plan.events, provisioned.event];
     const committed = yield* eventSink
       .commitCommand({
         commandId: command.commandId,
@@ -17110,9 +17160,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         acceptedAt,
         events:
           cancelledTask === undefined
-            ? plan.events
+            ? committedEvents
             : [
-                ...plan.events,
+                ...committedEvents,
                 yield* makeSystemEvent({
                   type: "subagent.updated",
                   threadId: cancelledTask.threadId,
@@ -17122,6 +17172,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 }).pipe(mapDispatchError(command)),
               ],
         effects: plan.effects,
+        ...(projectLeadWorker === undefined ? {} : { projectLeadWorker }),
+        ...(provisioned === undefined ? {} : { replaceProjectLead: provisioned }),
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
@@ -17233,6 +17285,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       commandThreadId(command),
       dispatchWithReceiptEffect(command),
     );
+    const workerCommand = yield* CurrentLeadWorkerCommand;
+    if (command.type === "thread.create" && workerCommand?.type === "launch") {
+      return yield* threadDispatch.withProjectLock(workerCommand.projectId, dispatch);
+    }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -17273,9 +17329,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
-        : cascade;
+      if (command.type !== "thread.delete") return yield* cascade;
+      const thread = yield* findThread(command.threadId);
+      const deletion = threadDispatch.withDeletionLock(cascade);
+      return yield* thread === null
+        ? deletion
+        : threadDispatch.withProjectLock(thread.projectId, deletion);
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.

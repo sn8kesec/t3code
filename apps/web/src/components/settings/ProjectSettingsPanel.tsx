@@ -2,10 +2,17 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { useEnvironmentsWithScope } from "../../state/session";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type ProjectLead,
+  type ProjectLeadDecision,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import {
@@ -30,8 +37,9 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironment, useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -79,6 +87,127 @@ function isGroupingSelection(value: unknown): value is SidebarProjectGroupingMod
     value === "repository" ||
     value === "repository_path" ||
     value === "separate"
+  );
+}
+
+function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupMember }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const environment = useEnvironment(member.environmentId);
+  const canRead = useEnvironmentScope(member.environmentId, AuthOrchestrationReadScope);
+  const canEdit = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
+  const getLead = useAtomCommand(projectEnvironment.getLead, { reportFailure: false });
+  const ensureLead = useAtomCommand(projectEnvironment.ensureLead, { reportFailure: false });
+  const decideLead = useAtomCommand(projectEnvironment.decideLead, { reportFailure: false });
+  const [lead, setLead] = useState<ProjectLead | null>(null);
+  const [candidate, setCandidate] = useState<ThreadId | null>(null);
+  const [pending, setPending] = useState(false);
+  const choosing =
+    lead !== null &&
+    (lead.state === "needs_adoption" ||
+      lead.state === "conflict" ||
+      lead.availability === "reconcile");
+  const threads = useThreadShells(choosing && canEdit);
+  const candidates = threads.filter(
+    (thread) =>
+      thread.environmentId === member.environmentId &&
+      thread.projectId === member.id &&
+      thread.lineage.parentThreadId === null &&
+      thread.lineage.workflowStep !== true,
+  );
+
+  const open = async (decision?: ProjectLeadDecision) => {
+    setPending(true);
+    try {
+      const input = { projectId: member.id };
+      const target = { environmentId: member.environmentId, input };
+      if (decision !== undefined && lead !== null) {
+        const result = await decideLead({
+          ...target,
+          input: {
+            ...input,
+            version: 1,
+            ownerEnvironmentId: member.environmentId,
+            revision: lead.revision,
+            decision,
+          },
+        });
+        if (result._tag !== "Success") {
+          reportProjectFailure(gt("Could not update the project Lead"), result);
+          return;
+        }
+        setLead(result.value);
+      }
+      const result = await (canEdit ? ensureLead : getLead)(target);
+      if (result._tag !== "Success") {
+        reportProjectFailure(gt("Could not open the project Lead"), result);
+        return;
+      }
+      setLead(result.value);
+      if (result.value.threadId !== null && result.value.availability !== "reconcile") {
+        await navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(
+            scopeThreadRef(member.environmentId, result.value.threadId),
+          ),
+        });
+      }
+    } finally {
+      setPending(false);
+    }
+  };
+
+  if (!canRead || environment?.serverConfig?.environment.capabilities.projectLeads !== true)
+    return null;
+  return (
+    <div className="flex max-w-sm flex-col items-start gap-2">
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => void open()}>
+        <T>Open Lead</T>
+      </Button>
+      {choosing && canEdit ? (
+        <>
+          <Select
+            value={candidate}
+            onValueChange={(value) => setCandidate(value as ThreadId | null)}
+          >
+            <SelectTrigger size="sm" aria-label={gt("Choose the existing Lead")}>
+              <SelectValue placeholder={gt("Choose the existing Lead")} />
+            </SelectTrigger>
+            <SelectPopup>
+              {candidates.map((thread) => (
+                <SelectItem key={thread.id} value={thread.id}>
+                  {thread.title}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || candidate === null}
+              onClick={() => {
+                if (candidate !== null) void open({ type: "adopt", threadId: candidate });
+              }}
+            >
+              <T>Use as Lead</T>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || (candidates.length > 0 && candidate !== null)}
+              onClick={() => void open({ type: "no_existing_lead" })}
+            >
+              <T>Confirm no Lead exists</T>
+            </Button>
+          </div>
+        </>
+      ) : lead !== null && lead.threadId === null ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>The Lead is unavailable.</T>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -443,6 +572,7 @@ function ProjectDetail({
   // rule here so "Keep separate" can be undone.
   const checkoutControls = (member: SidebarProjectGroupMember) => (
     <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-auto">
+      <ProjectLeadControls key={member.physicalProjectKey} member={member} />
       <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
         <CheckoutGroupingSelect member={member} />
       </div>

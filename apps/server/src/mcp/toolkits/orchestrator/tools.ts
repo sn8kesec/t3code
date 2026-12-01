@@ -9,6 +9,10 @@ import {
   OrchestratorMcpEnvironmentUnlinkResult,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
+  OrchestratorMcpCompleteWorkerInput,
+  OrchestratorMcpCompleteWorkerResult,
+  OrchestratorMcpListWorkersInput,
+  OrchestratorMcpListWorkersResult,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpDeleteScheduledTaskInput,
@@ -223,7 +227,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
+    "Create top-level threads in this checkout. Project, branch, and worktree inherit. The project Lead sets projectWorkers to track its workers. For a separate worktree use t3_thread_launch.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
@@ -248,6 +252,34 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const ListWorkersTool = Tool.make("t3_project_workers", {
+  description:
+    "List this project's workers, including settled workers. Only the current Lead can call this. Read results by thread link. Pass nextCursor as after to continue.",
+  parameters: OrchestratorMcpListWorkersInput,
+  success: OrchestratorMcpListWorkersResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List project workers")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CompleteWorkerTool = Tool.make("t3_complete_worker", {
+  description:
+    "Settle a project worker after its task and pull request follow-up finish. Only the current Lead can call this. Open or unavailable pull requests block settlement. Acknowledge a closed unmerged pull request only after checking its outcome. The conversation stays readable by link.",
+  parameters: OrchestratorMcpCompleteWorkerInput,
+  success: OrchestratorMcpCompleteWorkerResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Complete a project worker")
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
@@ -375,6 +407,8 @@ export const OrchestratorToolkit = Toolkit.make(
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  ListWorkersTool,
+  CompleteWorkerTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,

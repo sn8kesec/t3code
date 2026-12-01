@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EventId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -38,6 +39,14 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import {
+  backupProjectLeadDecision,
+  readProjectLead,
+  transitionProjectLead,
+  type ProjectLeadWorkerCommand,
+} from "./ProjectLeads.ts";
+import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import * as Clock from "effect/Clock";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -211,6 +220,13 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+    readonly bindProjectLead?: { readonly projectId: ProjectId; readonly revision: number };
+    readonly replaceProjectLead?: {
+      readonly projectId: ProjectId;
+      readonly revision: number;
+      readonly replacementId: ThreadId;
+    };
+    readonly projectLeadWorker?: ProjectLeadWorkerCommand;
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
@@ -239,6 +255,7 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    readonly restoreThreadId?: ThreadId;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
@@ -805,6 +822,173 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          const workerCommand = input.projectLeadWorker;
+          if (workerCommand !== undefined) {
+            const { projectId, leadThreadId, revision, runId, providerInstanceId } = workerCommand;
+            const lead = yield* readProjectLead(sql, projectId);
+            const source = yield* projectionStore.findThread(leadThreadId);
+            const liveRun = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE run_id = ${runId} AND thread_id = ${leadThreadId} AND provider_instance_id = ${providerInstanceId}
+                AND status IN ('preparing', 'starting', 'running', 'waiting')
+            `;
+            if (
+              lead?.revision !== revision ||
+              lead.threadId !== leadThreadId ||
+              lead.availability !== "available" ||
+              source === null ||
+              source.linkOrigin !== undefined ||
+              liveRun.length === 0
+            ) {
+              return yield* Effect.fail("The project Lead can no longer act for this project.");
+            }
+            if (workerCommand.type === "launch") {
+              const created = input.events.find((event) => event.type === "thread.created");
+              if (
+                created?.type !== "thread.created" ||
+                created.threadId !== input.threadId ||
+                created.payload.projectId !== projectId ||
+                exceededDispatchModeLimit(source, created.payload) !== undefined
+              ) {
+                return yield* Effect.fail(
+                  "The worker launch exceeds the current Lead's authority.",
+                );
+              }
+              yield* sql`
+                INSERT INTO project_lead_workers (project_id, thread_id, launched_by_thread_id)
+                VALUES (${projectId}, ${input.threadId}, ${leadThreadId})
+              `;
+            } else {
+              const target = yield* projectionStore.findThread(input.threadId);
+              const [worker] = yield* sql<{ readonly busy: 0 | 1 }>`
+                SELECT (
+                  EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+                    WHERE thread_id = worker.thread_id
+                    AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))
+                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests
+                    WHERE thread_id = worker.thread_id AND status = 'pending')
+                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents
+                    WHERE thread_id = worker.thread_id AND status IN ('pending', 'running', 'waiting'))
+                ) AS busy
+                FROM project_lead_workers worker
+                WHERE worker.thread_id = ${input.threadId} AND worker.project_id = ${projectId}
+              `;
+              if (
+                input.commandType !== "thread.settle" ||
+                target?.projectId !== projectId ||
+                target.deletedAt !== null ||
+                target.archivedAt !== null ||
+                worker === undefined ||
+                exceededDispatchModeLimit(source, target) !== undefined
+              ) {
+                return yield* Effect.fail("The Lead cannot settle this worker.");
+              }
+              const sequence = yield* eventStore.latestSequence({ threadId: input.threadId });
+              const now = yield* Clock.currentTimeMillis;
+              if (
+                worker.busy === 1 ||
+                sequence !== workerCommand.targetSequence ||
+                now - workerCommand.checkedAt > 30_000
+              ) {
+                return yield* Effect.fail(
+                  "The worker changed during completion. Check its status and try again.",
+                );
+              }
+            }
+          }
+
+          let events = input.events;
+          if (input.bindProjectLead !== undefined) {
+            const { projectId, revision } = input.bindProjectLead;
+            const lead = yield* readProjectLead(sql, projectId);
+            const bindingEvent = input.events.find(
+              (event) =>
+                (event.type === "thread.created" || event.type === "thread.metadata-updated") &&
+                event.threadId === input.threadId &&
+                event.payload.projectId === projectId &&
+                event.payload.deletedAt === null &&
+                event.payload.lineage.parentThreadId === null &&
+                event.payload.title === "Lead" &&
+                event.payload.titleRenamed === true,
+            );
+            const current = yield* projectionStore.findThread(input.threadId);
+            if (
+              lead?.revision !== revision ||
+              (lead.state === "bound" && lead.availability !== "reconcile") ||
+              bindingEvent === undefined ||
+              (bindingEvent.type === "thread.created"
+                ? current !== null ||
+                  (lead.state !== "eligible" && lead.state !== "replacement_pending") ||
+                  lead.availability === "archived"
+                : current?.projectId !== projectId ||
+                  current.deletedAt !== null ||
+                  current.lineage.parentThreadId !== null)
+            ) {
+              return yield* Effect.fail("The project Lead changed before the binding committed.");
+            }
+            if (bindingEvent.type === "thread.metadata-updated" && current !== null) {
+              yield* backupProjectLeadDecision(sql, lead, current);
+              events = events.map((event) =>
+                event === bindingEvent
+                  ? {
+                      ...bindingEvent,
+                      payload: {
+                        ...current,
+                        title: "Lead",
+                        titleRenamed: true,
+                        titleRegeneration: null,
+                        updatedAt: bindingEvent.occurredAt,
+                      },
+                    }
+                  : event,
+              );
+            }
+            if (
+              !(yield* transitionProjectLead(sql, {
+                projectId,
+                expected: revision,
+                next: { state: "bound", threadId: input.threadId },
+              }))
+            ) {
+              return yield* Effect.fail("The project Lead changed before the binding committed.");
+            }
+          }
+          for (const event of events) {
+            if (
+              event.type === "thread.metadata-updated" &&
+              (event.payload.title !== "Lead" || event.payload.titleRegeneration != null)
+            ) {
+              const bound = yield* sql`
+                SELECT 1 FROM project_leads WHERE lead_thread_id = ${event.threadId}
+              `;
+              if (bound.length > 0) return yield* Effect.fail("A project Lead must be named Lead.");
+            }
+            if (
+              event.type === "thread.deleted" &&
+              input.replaceProjectLead?.projectId === event.payload.projectId &&
+              event.threadId === input.threadId
+            ) {
+              const { projectId, revision, replacementId } = input.replaceProjectLead;
+              const lead = yield* readProjectLead(sql, projectId);
+              if (
+                lead?.threadId !== event.threadId ||
+                lead.revision !== revision ||
+                !(yield* transitionProjectLead(sql, {
+                  projectId,
+                  expected: revision,
+                  next: { state: "bound", threadId: replacementId },
+                }))
+              )
+                return yield* Effect.fail("The project Lead changed before it could be replaced.");
+            } else if (event.type === "thread.deleted") {
+              yield* sql`
+                UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
+                  revision = revision + 1
+                WHERE lead_thread_id = ${event.threadId}
+              `;
+            }
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -840,8 +1024,8 @@ const layerBase: Layer.Layer<
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
@@ -935,7 +1119,7 @@ const layerBase: Layer.Layer<
     const commitProjectCommandEffect = Effect.fn("orchestrationV2.EventSink.commitProjectCommand")(
       function* (input: Parameters<EventSinkV2Shape["commitProjectCommand"]>[0]) {
         const result = yield* commitThenPublish(
-          [],
+          input.restoreThreadId === undefined ? [] : [input.restoreThreadId],
           Effect.gen(function* () {
             const reserved: CommandReceiptStore.ProjectCommandReceiptV2 = {
               commandId: input.commandId,
@@ -951,12 +1135,61 @@ const layerBase: Layer.Layer<
             }
             const event = yield* eventStore.appendProjectEvent(input.event);
             yield* projectStore.apply(event);
+            if (event.type === "project.created") {
+              yield* sql`
+                INSERT INTO project_leads (project_id, state) VALUES (${input.projectId}, 'eligible')
+                ON CONFLICT (project_id) DO NOTHING
+              `;
+            } else if (event.type === "project.deleted") {
+              yield* sql`
+                UPDATE project_leads SET lead_thread_id = NULL, state = 'suppressed', revision = revision + 1
+                WHERE project_id = ${input.projectId} AND state <> 'suppressed'
+              `;
+            }
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);
+            if (
+              input.restoreThreadId !== undefined &&
+              event.type === "project.meta-updated" &&
+              event.payload.archivedAt === null
+            ) {
+              const lead = yield* readProjectLead(sql, input.projectId);
+              const thread =
+                lead?.threadId === input.restoreThreadId
+                  ? yield* projectionStore.findThread(input.restoreThreadId)
+                  : null;
+              if (
+                thread !== null &&
+                thread.projectId === input.projectId &&
+                thread.deletedAt === null &&
+                thread.archivedAt !== null
+              ) {
+                const storedEvents = yield* eventStore.append({
+                  commandId: input.commandId,
+                  events: [
+                    {
+                      id: EventId.make(`project-lead-unarchive:${event.eventId}`),
+                      type: "thread.unarchived",
+                      threadId: thread.id,
+                      providerInstanceId: thread.providerInstanceId,
+                      occurredAt: input.acceptedAt,
+                      payload: { ...thread, archivedAt: null, updatedAt: input.acceptedAt },
+                    },
+                  ],
+                });
+                const outcomes = yield* applyStoredEvents(storedEvents);
+                return { receipt, event, restored: { storedEvents, outcomes } };
+              }
+            }
             return { receipt, event };
           }),
           (result) =>
-            result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+            Effect.gen(function* () {
+              if (result.event !== undefined) yield* eventStore.publishCommitted([result.event]);
+              if (result.restored !== undefined) {
+                yield* publishStoredEvents(result.restored.storedEvents, result.restored.outcomes);
+              }
+            }),
         );
         return { receipt: result.receipt, committed: result.event !== undefined };
       },

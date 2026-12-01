@@ -5783,5 +5783,9 @@
   "5f2880bcab957d87": "Plan mode",
   "177128d4193ea54a": "Could not start plan implementation.",
   "3bd1f95f0b24ee75": "Enter Plan mode",
-  "760f231320988ef3": "Plan mode cannot be changed right now."
+  "760f231320988ef3": "Plan mode cannot be changed right now.",
+  "879c44868ae31cbc": "Could not open the project Lead",
+  "e838c9a57fe889b2": "Open Lead",
+  "a5e0ba5fc12d1189": "The Lead is unavailable.",
+  "a029aa66c53e248f": "Choose the project Lead in web or desktop settings."
 }
