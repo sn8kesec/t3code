@@ -7,7 +7,7 @@ import { isSvgAttachment } from "@t3tools/shared/image";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { openWorkspaceFileInPanel } from "~/lib/openWorkspaceFileInPanel";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { use, type ReactNode } from "react";
@@ -90,7 +90,7 @@ function UserMessageMentionChip(props: {
           data-markdown-copy={props.copyMarkdown}
           onClick={() => {
             if (ctx.threadRef)
-              useRightPanelStore.getState().openFile(ctx.threadRef, props.record.path);
+              openWorkspaceFileInPanel(ctx.threadRef, ctx.workspaceRoot, props.record.path);
           }}
         >
           <WorkspaceEntryIcon

@@ -100,14 +100,25 @@ vi.mock(import("../state/filesystem"), async (original) => {
         : actual.useFilesystemReadAccess(environmentId)) as never,
   };
 });
-const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const { threadWorktrees, threadProjects, projectRoots } = vi.hoisted(() => ({
+  threadWorktrees: new Map<string, string>(),
+  threadProjects: new Map<string, string>(),
+  projectRoots: new Map<string, string>(),
+}));
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
-      return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
+      const projectId = threadProjects.get(ref.threadId);
+      return worktreePath === undefined && projectId === undefined
+        ? actual.readThreadShell(ref as never)
+        : { worktreePath, projectId };
+    }) as never,
+    readProject: ((ref: { projectId: string }) => {
+      const workspaceRoot = projectRoots.get(ref.projectId);
+      return workspaceRoot === undefined ? actual.readProject(ref as never) : { workspaceRoot };
     }) as never,
   };
 });
@@ -158,6 +169,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
 });
 
 import ChatMarkdown from "./ChatMarkdown";
+import { assetMediaActionsSource } from "./chat/ChatMarkdownMedia";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
@@ -193,6 +205,8 @@ function setup() {
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
   threadWorktrees.clear();
+  threadProjects.clear();
+  projectRoots.clear();
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
 }
@@ -669,30 +683,63 @@ describe("ChatMarkdown workspace file opens", () => {
   });
 
   it.each([
-    ["same checkout", "/scratch/guest", "notes/example.md"],
-    ["different checkout", "/scratch/host", "/scratch/guest/notes/example.md"],
-    ["unloaded host", undefined, "/scratch/guest/notes/example.md"],
-  ])("opens a hosted markdown file link with a %s", async (label, hostRoot, expectedPath) => {
-    setup();
-    const host = { ...threadRef, threadId: ThreadId.make(`file-host-${label}`) };
-    const guest = { ...threadRef, threadId: ThreadId.make(`file-guest-${label}`) };
-    threadWorktrees.set(guest.threadId, "/scratch/guest");
-    if (hostRoot !== undefined) threadWorktrees.set(host.threadId, hostRoot);
-    using _hosted = { [Symbol.dispose]: hostRightPanel(guest, host) };
-    filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
-    await using screen = await renderText("[Example](notes/example.md:4)", {
-      cwd: "/scratch/guest",
-      threadRef: guest,
-    });
-    await act(async () => screen.container.querySelector("a")!.click());
+    ["same-worktree", "/scratch/guest", undefined, "notes/example.md"],
+    ["same-project-root", undefined, "/scratch/guest", "notes/example.md"],
+    ["different-worktree", "/scratch/host", undefined, "/scratch/guest/notes/example.md"],
+    ["different-project-root", undefined, "/scratch/host", "/scratch/guest/notes/example.md"],
+    ["unloaded-host", undefined, undefined, "/scratch/guest/notes/example.md"],
+  ])(
+    "opens a hosted markdown file link (%s)",
+    async (label, worktree, projectRoot, expectedPath) => {
+      setup();
+      const host = { ...threadRef, threadId: ThreadId.make(`file-host-${label}`) };
+      const guest = { ...threadRef, threadId: ThreadId.make(`file-guest-${label}`) };
+      threadWorktrees.set(guest.threadId, "/scratch/guest");
+      if (worktree !== undefined) threadWorktrees.set(host.threadId, worktree);
+      if (projectRoot !== undefined) {
+        threadProjects.set(host.threadId, host.threadId);
+        projectRoots.set(host.threadId, projectRoot);
+      }
+      using _hosted = { [Symbol.dispose]: hostRightPanel(guest, host) };
+      filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
+      await using screen = await renderText("[Example](notes/example.md:4)", {
+        cwd: "/scratch/guest",
+        threadRef: guest,
+      });
+      await act(async () => screen.container.querySelector("a")!.click());
 
-    const { byThreadKey } = useRightPanelStore.getState();
-    expect(selectActiveRightPanelSurface(byThreadKey, guest)).toBeNull();
-    expect(selectActiveRightPanelSurface(byThreadKey, host)).toMatchObject({
-      kind: "file",
-      relativePath: expectedPath,
-      revealLine: 4,
+      await vi.waitFor(() => {
+        const { byThreadKey } = useRightPanelStore.getState();
+        expect(selectActiveRightPanelSurface(byThreadKey, guest)).toBeNull();
+        expect(selectActiveRightPanelSurface(byThreadKey, host)).toMatchObject({
+          kind: "file",
+          relativePath: expectedPath,
+          revealLine: 4,
+        });
+      });
+    },
+  );
+
+  it("opens hosted markdown media in the source checkout", () => {
+    setup();
+    const host = { ...threadRef, threadId: ThreadId.make("media-host") };
+    const guest = { ...threadRef, threadId: ThreadId.make("media-guest") };
+    threadWorktrees.set(host.threadId, "/scratch/host");
+    using _hosted = { [Symbol.dispose]: hostRightPanel(guest, host) };
+    const media = assetMediaActionsSource({
+      environmentId: guest.environmentId,
+      resource: { _tag: "workspace-file", threadId: guest.threadId, path: "shots/example.png" },
+      kind: "image",
+      name: "example.png",
+      src: null,
+      workspaceRoot: "/scratch/guest",
     });
+
+    expect(media.onOpenFile).toBeDefined();
+    media.onOpenFile?.();
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
+    ).toMatchObject({ kind: "file", relativePath: "/scratch/guest/shots/example.png" });
   });
 
   it.each([

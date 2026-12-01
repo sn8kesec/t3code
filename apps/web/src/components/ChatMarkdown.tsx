@@ -155,6 +155,7 @@ import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
+import { openWorkspaceFileInPanel } from "../lib/openWorkspaceFileInPanel";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
@@ -682,9 +683,7 @@ function useChatMarkdownState(
       httpBaseUrl:
         environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
       createAssetUrl,
-      onOpenFile: threadRef
-        ? (path) => useRightPanelStore.getState().openFile(threadRef, path)
-        : undefined,
+      onOpenFile: threadRef ? (path) => openWorkspaceFileInPanel(threadRef, cwd, path) : undefined,
     }).then(
       (preview) => {
         if (preview && mediaRequestId.current === requestId) {
@@ -968,24 +967,8 @@ function useChatMarkdownState(
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
     const panelRef = rightPanelHostRef(threadRef);
-    const openAt = (path: string) => {
-      // Relative paths resolve in the panel's checkout, which can differ from the source.
-      const shell = readThreadShell(panelRef);
-      const panelRoot =
-        shell?.worktreePath ??
-        projects.find(
-          (project) =>
-            project.environmentId === panelRef.environmentId && project.id === shell?.projectId,
-        )?.workspaceRoot ??
-        (panelRef === threadRef ? cwd : undefined);
-      useRightPanelStore
-        .getState()
-        .openFile(
-          threadRef,
-          cwd && cwd !== panelRoot ? resolveWorkspaceFilePath(path, cwd) : path,
-          fileLinkMeta.line,
-        );
-    };
+    const openAt = (path: string) =>
+      openWorkspaceFileInPanel(threadRef, cwd, path, fileLinkMeta.line);
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
