@@ -3721,6 +3721,20 @@ const make = Effect.gen(function* () {
       if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
     };
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleSettledStill = () => {
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        if (!motion && !mayHaveDropped) return;
+        mayHaveDropped = false;
+        if (motion) {
+          motion = false;
+          recentFrames.length = 0;
+          void startScreencast(1);
+        }
+        void pushStill();
+      }, SCREENCAST_SETTLE_MS);
+    };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         if (settleTimer !== null) clearTimeout(settleTimer);
@@ -3729,12 +3743,9 @@ const make = Effect.gen(function* () {
     let screencastStarted = false;
     if (tab.desktop) {
       session.on("Page.frameResized", () => {
-        if (settleTimer !== null) clearTimeout(settleTimer);
-        // A static guest can resize without drawing another screencast frame.
-        settleTimer = setTimeout(() => {
-          settleTimer = null;
-          void pushStill();
-        }, SCREENCAST_SETTLE_MS);
+        // A frame delivered after a resize may have been captured before it.
+        mayHaveDropped = true;
+        scheduleSettledStill();
       });
     }
     session.on("Page.screencastFrame", (frame) => {
@@ -3756,18 +3767,7 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        if (!motion && !mayHaveDropped) return;
-        mayHaveDropped = false;
-        if (motion) {
-          motion = false;
-          recentFrames.length = 0;
-          void startScreencast(1);
-        }
-        void pushStill();
-      }, SCREENCAST_SETTLE_MS);
+      scheduleSettledStill();
       viewer.push({
         _tag: "frame",
         data: Buffer.from(frame.data, "base64"),

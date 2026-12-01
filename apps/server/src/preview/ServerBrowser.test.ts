@@ -3552,30 +3552,43 @@ it.effect("a controlling streamed viewer sizes a desktop tab in Fill", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a streamed desktop resize refreshes the viewer if the screencast drops the frame", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { viewer, context } = yield* openDesktopViewer;
-      const session = context.sessions.at(-1)!;
-      yield* Stream.fromQueue(viewer.output).pipe(
-        Stream.filter((output) => output._tag === "frame"),
-        Stream.runHead,
-      );
-      session.send.mockClear();
-      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+it.effect.each([{ lateFrame: false }, { lateFrame: true }])(
+  "a streamed desktop resize refreshes the viewer after the screencast settles (late frame: $lateFrame)",
+  ({ lateFrame }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { viewer, context } = yield* openDesktopViewer;
+        const session = context.sessions.at(-1)!;
+        yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((output) => output._tag === "frame"),
+          Stream.runHead,
+        );
+        session.send.mockClear();
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
-      yield* Effect.promise(() => session.emitAsync("Page.frameResized"));
-      yield* Effect.promise(() => session.emitAsync("Page.frameResized"));
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(200));
-      expect(
-        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot"),
-      ).toHaveLength(1);
-      expect((yield* Queue.takeAll(viewer.output)).some((output) => output._tag === "frame")).toBe(
-        true,
-      );
-    }),
-  ).pipe(Effect.provide(layer)),
+        yield* Effect.promise(() => session.emitAsync("Page.frameResized"));
+        yield* Effect.promise(() => session.emitAsync("Page.frameResized"));
+        if (lateFrame) {
+          yield* Effect.promise(() =>
+            session.emitAsync("Page.screencastFrame", {
+              sessionId: 1,
+              data: Buffer.from("old frame").toString("base64"),
+              metadata: { deviceWidth: 919, deviceHeight: 835 },
+            }),
+          );
+        }
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(200));
+        expect(
+          session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot"),
+        ).toHaveLength(1);
+        expect(
+          (yield* Queue.takeAll(viewer.output)).flatMap((output) =>
+            output._tag === "frame" ? [output.data.toString()] : [],
+          ),
+        ).toEqual(lateFrame ? ["old frame", "frame"] : ["frame"]);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
