@@ -13188,6 +13188,6 @@
   "760f231320988ef3": "目前无法切换计划模式。",
   "a412636059265be1": "在这台计算机上启动 Tailscale，然后在此开启 Tailscale Serve。",
   "a054a05aa2f3120a": "设置 MagicDNS 和 HTTPS 证书",
-  "ecb8685cb4624c08": "T3 Code 已启用 Tailscale Serve，但无法验证其 HTTPS 地址。",
-  "666c7204c35157d8": "如果主机使用桌面应用，请在 T3 Code 中启用 Tailscale HTTPS。如果主机使用 CLI，请运行 {command}，并在链接时使用 Tailscale Serve 映射消息中的 HTTPS 地址。"
+  "d7f0876d8bb2aebd": "T3 Code 已启用 Tailscale Serve。验证通过后会显示 HTTPS 地址。",
+  "3fb0bbdfb986a534": "如果主机使用桌面应用，请在 T3 Code 中启用 Tailscale HTTPS。如果主机使用 CLI，请运行 {command}。链接时，请复制 Pairing URL 行中 {path} 之前的 HTTPS 地址。"
 }

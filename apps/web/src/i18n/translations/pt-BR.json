@@ -13174,6 +13174,6 @@
   "760f231320988ef3": "Não é possível alterar o modo de planejamento agora.",
   "a412636059265be1": "Inicie o Tailscale neste computador e ative o Tailscale Serve aqui.",
   "a054a05aa2f3120a": "Configurar MagicDNS e os certificados HTTPS",
-  "ecb8685cb4624c08": "O Tailscale Serve está ativado no T3 Code, mas não foi possível verificar o endereço HTTPS.",
-  "666c7204c35157d8": "Em um host com o aplicativo de desktop, ative o Tailscale HTTPS no T3 Code. Em um host com CLI, execute {command} e use o endereço HTTPS da mensagem de mapeamento do Tailscale Serve para vincular."
+  "d7f0876d8bb2aebd": "O Tailscale Serve está ativado no T3 Code. O endereço HTTPS aparece após a verificação.",
+  "3fb0bbdfb986a534": "Em um host com o aplicativo de desktop, ative o Tailscale HTTPS no T3 Code. Em um host com CLI, execute {command}. Para vincular, copie o endereço HTTPS antes de {path} na linha Pairing URL."
 }

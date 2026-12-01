@@ -13182,6 +13182,6 @@
   "760f231320988ef3": "Plan mode cannot be changed right now.",
   "a412636059265be1": "Start Tailscale on this machine, then turn on Tailscale Serve here.",
   "a054a05aa2f3120a": "Set up MagicDNS and HTTPS certificates",
-  "ecb8685cb4624c08": "Tailscale Serve is enabled in T3 Code, but its HTTPS address could not be verified.",
-  "666c7204c35157d8": "On a desktop host, enable Tailscale HTTPS in T3 Code. On a CLI host, run {command} and use the HTTPS address from the Tailscale Serve mapping message when linking."
+  "d7f0876d8bb2aebd": "Tailscale Serve is enabled in T3 Code. Its HTTPS address is shown after verification.",
+  "3fb0bbdfb986a534": "On a desktop host, enable Tailscale HTTPS in T3 Code. On a CLI host, run {command}. For Link, copy the HTTPS address before {path} from the Pairing URL line."
 }

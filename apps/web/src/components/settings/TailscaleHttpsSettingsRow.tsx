@@ -35,8 +35,8 @@ export function TailscaleHttpsSettingsRow({
                 <span>{desktop.loadError ?? gt("Loading…")}</span>
               ) : desktop.enabled ? (
                 <T>
-                  Tailscale Serve is enabled in T3 Code, but its HTTPS address could not be
-                  verified.
+                  Tailscale Serve is enabled in T3 Code. Its HTTPS address is shown after
+                  verification.
                 </T>
               ) : (
                 <T>Start Tailscale on this machine, then turn on Tailscale Serve here.</T>
@@ -44,8 +44,8 @@ export function TailscaleHttpsSettingsRow({
             ) : (
               <span>
                 {gt(
-                  "On a desktop host, enable Tailscale HTTPS in T3 Code. On a CLI host, run {command} and use the HTTPS address from the Tailscale Serve mapping message when linking.",
-                  { command: "t3 pair --tailscale" },
+                  "On a desktop host, enable Tailscale HTTPS in T3 Code. On a CLI host, run {command}. For Link, copy the HTTPS address before {path} from the Pairing URL line.",
+                  { command: "t3 pair --tailscale", path: "/pair" },
                 )}
               </span>
             )}{" "}

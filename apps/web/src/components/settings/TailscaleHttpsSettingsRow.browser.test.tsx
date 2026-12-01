@@ -9,11 +9,7 @@ it("explains host-side setup in a browser without a desktop bridge", async () =>
   await using screen = await render(<TailscaleHttpsSettingsRow />);
   await expect.element(screen.getByText(/t3 pair --tailscale/)).toBeInTheDocument();
   await expect
-    .element(
-      screen.getByText(
-        /use the HTTPS address from the Tailscale Serve mapping message when linking/,
-      ),
-    )
+    .element(screen.getByText(/copy the HTTPS address before \/pair from the Pairing URL line/))
     .toBeInTheDocument();
   await expect.element(screen.getByRole("switch")).not.toBeInTheDocument();
   await expect
@@ -48,7 +44,9 @@ it("lets the desktop turn Serve off when HTTPS verification failed", async () =>
       desktop={{ enabled: true, updating: false, loadError: null, onCheckedChange }}
     />,
   );
-  await expect.element(screen.getByText(/HTTPS address could not be verified/)).toBeInTheDocument();
+  await expect
+    .element(screen.getByText(/Its HTTPS address is shown after verification/))
+    .toBeInTheDocument();
   const toggle = screen.getByRole("switch", { name: "Enable Tailscale HTTPS" });
   await expect.element(toggle).toBeChecked();
   await userEvent.click(toggle);

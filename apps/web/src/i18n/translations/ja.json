@@ -13110,6 +13110,6 @@
   "760f231320988ef3": "現在、計画モードを変更できません。",
   "a412636059265be1": "このマシンで Tailscale を起動し、ここで Tailscale Serve を有効にしてください。",
   "a054a05aa2f3120a": "MagicDNS と HTTPS 証明書を設定",
-  "ecb8685cb4624c08": "T3 Code で Tailscale Serve は有効ですが、HTTPS アドレスを確認できませんでした。",
-  "666c7204c35157d8": "デスクトップホストでは T3 Code で Tailscale HTTPS を有効にしてください。CLI ホストでは {command} を実行し、Tailscale Serve のマッピングメッセージに表示される HTTPS アドレスを使ってリンクしてください。"
+  "d7f0876d8bb2aebd": "T3 Code で Tailscale Serve は有効です。確認後に HTTPS アドレスが表示されます。",
+  "3fb0bbdfb986a534": "デスクトップホストでは T3 Code で Tailscale HTTPS を有効にしてください。CLI ホストでは {command} を実行してください。リンクするときは Pairing URL の行で {path} より前にある HTTPS アドレスをコピーしてください。"
 }

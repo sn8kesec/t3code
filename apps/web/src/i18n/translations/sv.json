@@ -13181,6 +13181,6 @@
   "760f231320988ef3": "Planeringsläget kan inte ändras just nu.",
   "a412636059265be1": "Starta Tailscale på den här datorn och slå sedan på Tailscale Serve här.",
   "a054a05aa2f3120a": "Konfigurera MagicDNS och HTTPS-certifikat",
-  "ecb8685cb4624c08": "Tailscale Serve är aktiverat i T3 Code, men HTTPS-adressen kunde inte verifieras.",
-  "666c7204c35157d8": "Aktivera Tailscale HTTPS i T3 Code på en värd med skrivbordsappen. Kör {command} på en CLI-värd och använd HTTPS-adressen i Tailscale Serves meddelande om vidarebefordran när du länkar."
+  "d7f0876d8bb2aebd": "Tailscale Serve är aktiverat i T3 Code. HTTPS-adressen visas efter verifiering.",
+  "3fb0bbdfb986a534": "Aktivera Tailscale HTTPS i T3 Code på en värd med skrivbordsappen. Kör {command} på en CLI-värd. När du länkar kopierar du HTTPS-adressen före {path} på raden Pairing URL."
 }
