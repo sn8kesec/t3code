@@ -7,6 +7,7 @@ import {
 } from "./threadDetailsItems";
 
 const usage = THREAD_DETAILS_ITEMS.find((item) => item.id === "usage")!;
+const board = THREAD_DETAILS_ITEMS.find((item) => item.id === "board")!;
 const servers = THREAD_DETAILS_ITEMS.find((item) => item.id === "servers")!;
 
 describe("thread details items", () => {
@@ -23,6 +24,18 @@ describe("thread details items", () => {
     expect(visibility.usage).toBe(row.usage);
     expect(visibility.context).toBe(row.context);
     expect(visibility.servers).toBe(true);
+  });
+
+  it("enables Board without changing other thread details choices", () => {
+    const settings = { threadDetailsItems: { servers: false }, threadDetailsUsageEnabled: true };
+    const before = resolveThreadDetailsVisibility(settings);
+    expect(before.board).toBe(false);
+    const enabled = {
+      ...settings,
+      threadDetailsItems: setThreadDetailsItem(settings, board, true),
+    };
+    expect(resolveThreadDetailsVisibility(enabled)).toEqual({ ...before, board: true });
+    expect(setThreadDetailsItem(enabled, board, false)).toEqual(settings.threadDetailsItems);
   });
 
   it("stores only choices that differ from the default", () => {
