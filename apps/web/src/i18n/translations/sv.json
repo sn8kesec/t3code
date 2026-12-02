@@ -8181,8 +8181,6 @@
   "23f769dd2971059d": "Försök igen nu",
   "0d67a123a8dd869d": "Kopiera diagnostik",
   "6d8afa770f773281": "Lägg till direkt rutt",
-  "90aadd4da681521f": "Aktivera Nätverksåtkomst för att identifiera Tailscale.",
-  "2ed13ae3a2e16654": "Starta Tailscale för att konfigurera HTTPS-åtkomst via MagicDNS.",
   "bfd23dab48cdc7a8": "Laddar ned uppdateringen {version}",
   "aa3172300d041a08": "Uppdateringen {version} har laddats ned",
   "32ed25345c0b469c": "Uppdateringen {version} är tillgänglig",
@@ -8237,7 +8235,6 @@
   "6d0078b22dd48e5e": "Endast WSL",
   "e3729d401c68961e": "Kör bara WSL-backenden. T3 Code startar om när detta ändras.",
   "2436c98b544eff80": "Kör endast WSL",
-  "f060774ce36f44fb": "Använd Tailscale Serve för att exponera den här backenden via en HTTPS-URL i MagicDNS.",
   "ec43c3fd73a863f3": "Aktivera Tailscale HTTPS",
   "1d87b96f13c2dfd7": "Nås på {url}",
   "035a3c35d77332ef": "Exponerad på alla gränssnitt. Parkopplingslänkar använder {host}.",
@@ -13211,5 +13208,9 @@
   "0c53fef866977e24": "Tavla",
   "f1f55521bea76543": "Tavla",
   "5d3ee1b6ce9379b9": "Den här tavlan publicerades för en annan miljö.",
-  "a01019b6df35bfa1": "Det gick inte att läsa den publicerade tavelvyn."
+  "a01019b6df35bfa1": "Det gick inte att läsa den publicerade tavelvyn.",
+  "a412636059265be1": "Starta Tailscale på den här datorn och slå sedan på Tailscale Serve här.",
+  "a054a05aa2f3120a": "Konfigurera MagicDNS och HTTPS-certifikat",
+  "d7f0876d8bb2aebd": "Tailscale Serve är aktiverat i T3 Code. HTTPS-adressen visas efter verifiering.",
+  "3fb0bbdfb986a534": "Aktivera Tailscale HTTPS i T3 Code på en värd med skrivbordsappen. Kör {command} på en CLI-värd. När du länkar kopierar du HTTPS-adressen före {path} på raden Pairing URL."
 }

@@ -36,7 +36,6 @@ import {
   applyWslEnableSelection,
   connectDeviceName,
   isWslSettingsRowVisible,
-  missingTailscaleEndpointDescription,
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
@@ -47,6 +46,7 @@ import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
+import { TailscaleHttpsSettingsRow } from "./TailscaleHttpsSettingsRow";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
@@ -106,7 +106,8 @@ import {
 } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import {
-  desktopNetworkAccessStateAtom,
+  desktopAdvertisedEndpointsAtom,
+  desktopServerExposureStateAtom,
   refreshDesktopNetworkAccessState,
 } from "~/state/desktopNetworkAccess";
 import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/desktopWslState";
@@ -405,8 +406,9 @@ function ConnectionsSettingsContent({
     | { readonly kind: "wsl-only"; readonly nextValue: boolean };
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
-  const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
-    useState<AdvertisedEndpoint | null>(null);
+  const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] = useState<
+    AdvertisedEndpoint | null | undefined
+  >(undefined);
   const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
   const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
     String(DEFAULT_TAILSCALE_SERVE_PORT),
@@ -455,22 +457,23 @@ function ConnectionsSettingsContent({
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
-  const desktopNetworkAccess = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopNetworkAccessStateAtom : null,
+  const showsDesktopAccess = showsAccess && canManageLocalBackend && !!desktopBridge;
+  const desktopExposure = useEnvironmentQuery(
+    showsDesktopAccess ? desktopServerExposureStateAtom : null,
     m,
   );
-  const desktopWsl = useEnvironmentQuery(
-    showsAccess && canManageLocalBackend && desktopBridge ? desktopWslAccessStateAtom : null,
+  const desktopEndpoints = useEnvironmentQuery(
+    showsDesktopAccess ? desktopAdvertisedEndpointsAtom : null,
     m,
   );
+  const desktopWsl = useEnvironmentQuery(showsDesktopAccess ? desktopWslAccessStateAtom : null, m);
   const desktopWslState = desktopWsl.data;
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
-  const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
-  const desktopAdvertisedEndpoints =
-    desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
+  const desktopServerExposureState = desktopExposure.data;
+  const desktopAdvertisedEndpoints = desktopEndpoints.data ?? EMPTY_ADVERTISED_ENDPOINTS;
   const desktopServerExposureError =
-    desktopServerExposureMutationError ?? desktopNetworkAccess.error;
+    desktopServerExposureMutationError ?? desktopExposure.error ?? desktopEndpoints.error;
   const desktopAccessManagementError =
     desktopAccessManagementMutationError ?? authAccessChanges.error;
   const isLoadingDesktopAccessManagement =
@@ -508,7 +511,7 @@ function ConnectionsSettingsContent({
     parsedTailscaleServePort <= 65_535;
 
   const pendingTailscaleServeBaseUrl = resolveTailscaleServeBaseUrl(
-    pendingTailscaleServeEndpoint,
+    pendingTailscaleServeEndpoint ?? null,
     parsedTailscaleServePort,
     isTailscaleServePortValid,
   );
@@ -554,6 +557,7 @@ function ConnectionsSettingsContent({
   const handleConfirmTailscaleServeSetup = async () => {
     if (
       !desktopBridge ||
+      remoteClientsDenial !== undefined ||
       primaryEnvironmentId === null ||
       !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
     )
@@ -567,7 +571,7 @@ function ConnectionsSettingsContent({
         port: parsedTailscaleServePort,
       });
       refreshDesktopNetworkAccessState();
-      setPendingTailscaleServeEndpoint(null);
+      setPendingTailscaleServeEndpoint(undefined);
     });
     if (settled._tag === "Failure") {
       const error = Cause.squash(settled.cause);
@@ -587,7 +591,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint | null) => {
     setTailscaleServePortInput(
       String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
     );
@@ -629,7 +633,7 @@ function ConnectionsSettingsContent({
     setIsUpdatingTailscaleServe(false);
   };
 
-  const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
+  const handleStartTailscaleServeDisable = () => {
     setDisableTailscaleServeDialogOpen(true);
   };
 
@@ -1143,35 +1147,6 @@ function ConnectionsSettingsContent({
     );
   };
 
-  const renderTailscaleRow = () => (
-    <SettingsRow
-      title={searchableSetting("tailscale-https").title}
-      description={
-        tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
-            ? tailscaleHttpsEndpoint.httpBaseUrl
-            : gt("Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.")
-          : missingTailscaleEndpointDescription(desktopServerExposureState, m)
-      }
-      control={
-        tailscaleHttpsEndpoint ? (
-          <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
-            disabled={isUpdatingTailscaleServe}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-                return;
-              }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
-            }}
-            aria-label={gt("Enable Tailscale HTTPS")}
-          />
-        ) : null
-      }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
-    />
-  );
   const newestPairingLink = visibleDesktopPairingLinks.find(
     (pairingLink) => pairingLink.id === newestPairingLinkId,
   );
@@ -1392,11 +1367,45 @@ function ConnectionsSettingsContent({
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
-                {renderTailscaleRow()}
+                <TailscaleHttpsSettingsRow
+                  httpsUrl={
+                    tailscaleHttpsEndpoint?.status === "available"
+                      ? tailscaleHttpsEndpoint.httpBaseUrl
+                      : null
+                  }
+                  desktop={{
+                    enabled: desktopServerExposureState?.tailscaleServeEnabled ?? null,
+                    updating: isUpdatingTailscaleServe,
+                    loadError: desktopExposure.error,
+                    onCheckedChange: (checked) => {
+                      if (checked) {
+                        handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
+                      } else {
+                        handleStartTailscaleServeDisable();
+                      }
+                    },
+                  }}
+                  managed={
+                    desktopServerExposureState?.tailscaleServeEnabled
+                      ? undefined
+                      : remoteClientsDenial
+                  }
+                />
                 {renderWslRow()}
               </>
-            ) : canManageLocalBackend ? (
-              renderDisabledNetworkAccessRow()
+            ) : canMaintain ? (
+              <>
+                {canManageLocalBackend ? renderDisabledNetworkAccessRow() : null}
+                <TailscaleHttpsSettingsRow
+                  httpsUrl={
+                    accessServerConfig?.directEndpoints?.find(
+                      (endpoint) =>
+                        endpoint.kind === "tailnet" && endpoint.httpBaseUrl.startsWith("https://"),
+                    )?.httpBaseUrl
+                  }
+                  managed={managedCapabilityDenial(accessPolicy, "remoteClients", m)}
+                />
+              </>
             ) : null}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
@@ -1734,10 +1743,14 @@ function ConnectionsSettingsContent({
             </AlertDialogPopup>
           </AlertDialog>
           <Dialog
-            open={pendingTailscaleServeEndpoint !== null}
+            open={
+              pendingTailscaleServeEndpoint !== undefined &&
+              canManageLocalBackend &&
+              remoteClientsDenial === undefined
+            }
             onOpenChange={(open) => {
               if (isUpdatingTailscaleServe) return;
-              if (!open) setPendingTailscaleServeEndpoint(null);
+              if (!open) setPendingTailscaleServeEndpoint(undefined);
             }}
           >
             <DialogPopup className="max-w-md">
@@ -1801,7 +1814,12 @@ function ConnectionsSettingsContent({
                 </DialogClose>
                 <Button
                   onClick={() => void handleConfirmTailscaleServeSetup()}
-                  disabled={isUpdatingTailscaleServe || !isTailscaleServePortValid}
+                  disabled={
+                    isUpdatingTailscaleServe ||
+                    !isTailscaleServePortValid ||
+                    !canManageLocalBackend ||
+                    remoteClientsDenial !== undefined
+                  }
                 >
                   {isUpdatingTailscaleServe ? (
                     <>

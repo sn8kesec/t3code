@@ -1,8 +1,4 @@
-import type {
-  AdvertisedEndpoint,
-  DesktopBridge,
-  DesktopServerExposureState,
-} from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -18,11 +14,6 @@ type DesktopNetworkAccessBridge = Pick<
   DesktopBridge,
   "getAdvertisedEndpoints" | "getServerExposureState"
 >;
-
-export interface DesktopNetworkAccessSnapshot {
-  readonly advertisedEndpoints: ReadonlyArray<AdvertisedEndpoint>;
-  readonly serverExposureState: DesktopServerExposureState;
-}
 
 class DesktopNetworkAccessUnavailableError extends Schema.TaggedError<DesktopNetworkAccessUnavailableError>()(
   "DesktopNetworkAccessUnavailableError",
@@ -55,31 +46,16 @@ function getDesktopNetworkAccessBridge(): DesktopNetworkAccessBridge | undefined
   return typeof window === "undefined" ? undefined : window.desktopBridge;
 }
 
-function createDesktopNetworkAccessStateAtom(
-  getBridge: () => DesktopNetworkAccessBridge | undefined,
+function createDesktopNetworkAccessAtom<A, E>(
+  label: string,
+  load: (bridge: DesktopNetworkAccessBridge) => Effect.Effect<A, E>,
 ) {
   const loadDesktopNetworkAccess = Effect.fn("loadDesktopNetworkAccess")(function* () {
-    const bridge = getBridge();
+    const bridge = getDesktopNetworkAccessBridge();
     if (!bridge) {
       return yield* new DesktopNetworkAccessUnavailableError();
     }
-    const [serverExposureState, advertisedEndpoints] = yield* Effect.all(
-      [
-        Effect.tryPromise({
-          try: () => bridge.getServerExposureState(),
-          catch: (cause) => new DesktopServerExposureStateLoadError({ cause }),
-        }),
-        Effect.tryPromise({
-          try: () => bridge.getAdvertisedEndpoints(),
-          catch: (cause) => new DesktopAdvertisedEndpointsLoadError({ cause }),
-        }),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return {
-      advertisedEndpoints,
-      serverExposureState,
-    } satisfies DesktopNetworkAccessSnapshot;
+    return yield* load(bridge);
   });
 
   return Atom.make(loadDesktopNetworkAccess()).pipe(
@@ -89,14 +65,29 @@ function createDesktopNetworkAccessStateAtom(
       staleTime: DESKTOP_NETWORK_ACCESS_STALE_TIME_MS,
       revalidateOnMount: true,
     }),
-    Atom.withLabel("desktop:network-access"),
+    Atom.withLabel(label),
   );
 }
 
-export const desktopNetworkAccessStateAtom = createDesktopNetworkAccessStateAtom(
-  getDesktopNetworkAccessBridge,
+export const desktopServerExposureStateAtom = createDesktopNetworkAccessAtom(
+  "desktop:server-exposure",
+  (bridge) =>
+    Effect.tryPromise({
+      try: () => bridge.getServerExposureState(),
+      catch: (cause) => new DesktopServerExposureStateLoadError({ cause }),
+    }),
+);
+
+export const desktopAdvertisedEndpointsAtom = createDesktopNetworkAccessAtom(
+  "desktop:advertised-endpoints",
+  (bridge) =>
+    Effect.tryPromise({
+      try: () => bridge.getAdvertisedEndpoints(),
+      catch: (cause) => new DesktopAdvertisedEndpointsLoadError({ cause }),
+    }),
 );
 
 export function refreshDesktopNetworkAccessState(): void {
-  appAtomRegistry.refresh(desktopNetworkAccessStateAtom);
+  appAtomRegistry.refresh(desktopServerExposureStateAtom);
+  appAtomRegistry.refresh(desktopAdvertisedEndpointsAtom);
 }

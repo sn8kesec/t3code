@@ -1414,7 +1414,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [msg("serve magicdns endpoint remote secure network")],
-    desktopOnly: true,
     localBackendManagementOnly: true,
   },
   {

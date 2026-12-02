@@ -8175,8 +8175,6 @@
   "23f769dd2971059d": "Tentar agora",
   "0d67a123a8dd869d": "Copiar diagnóstico",
   "6d8afa770f773281": "Adicionar rota direta",
-  "90aadd4da681521f": "Ative o Acesso à rede para detectar o Tailscale.",
-  "2ed13ae3a2e16654": "Inicie o Tailscale para configurar o acesso HTTPS pelo MagicDNS.",
   "bfd23dab48cdc7a8": "Baixando a atualização {version}",
   "aa3172300d041a08": "Atualização {version} baixada",
   "32ed25345c0b469c": "Atualização {version} disponível",
@@ -8231,7 +8229,6 @@
   "6d0078b22dd48e5e": "Só WSL",
   "e3729d401c68961e": "Executa só o backend do WSL. O T3 Code reinicia quando isto muda.",
   "2436c98b544eff80": "Executar só o WSL",
-  "f060774ce36f44fb": "Usa o Tailscale Serve para expor este backend por uma URL HTTPS do MagicDNS.",
   "ec43c3fd73a863f3": "Ativar o Tailscale HTTPS",
   "1d87b96f13c2dfd7": "Acessível em {url}",
   "035a3c35d77332ef": "Exposto em todas as interfaces. Os links de pareamento usam {host}.",
@@ -13204,5 +13201,9 @@
   "0c53fef866977e24": "Quadro",
   "f1f55521bea76543": "Quadro",
   "5d3ee1b6ce9379b9": "Este quadro foi publicado para outro ambiente.",
-  "a01019b6df35bfa1": "Não foi possível ler a visualização publicada do quadro."
+  "a01019b6df35bfa1": "Não foi possível ler a visualização publicada do quadro.",
+  "a412636059265be1": "Inicie o Tailscale neste computador e ative o Tailscale Serve aqui.",
+  "a054a05aa2f3120a": "Configurar MagicDNS e os certificados HTTPS",
+  "d7f0876d8bb2aebd": "O Tailscale Serve está ativado no T3 Code. O endereço HTTPS aparece após a verificação.",
+  "3fb0bbdfb986a534": "Em um host com o aplicativo de desktop, ative o Tailscale HTTPS no T3 Code. Em um host com CLI, execute {command}. Para vincular, copie o endereço HTTPS antes de {path} na linha Pairing URL."
 }

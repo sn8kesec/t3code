@@ -8176,8 +8176,6 @@
   "23f769dd2971059d": "Jetzt erneut versuchen",
   "0d67a123a8dd869d": "Diagnosedaten kopieren",
   "6d8afa770f773281": "Direkte Route hinzufügen",
-  "90aadd4da681521f": "Aktiviere den Netzwerkzugriff, um Tailscale zu erkennen.",
-  "2ed13ae3a2e16654": "Starte Tailscale, um HTTPS-Zugriff über MagicDNS einzurichten.",
   "bfd23dab48cdc7a8": "Update {version} wird heruntergeladen",
   "aa3172300d041a08": "Update {version} heruntergeladen",
   "32ed25345c0b469c": "Update {version} verfügbar",
@@ -8232,7 +8230,6 @@
   "6d0078b22dd48e5e": "Nur WSL",
   "e3729d401c68961e": "Nur das WSL-Backend ausführen. T3 Code startet neu, wenn sich dies ändert.",
   "2436c98b544eff80": "Nur WSL ausführen",
-  "f060774ce36f44fb": "Tailscale Serve verwenden, um dieses Backend über eine MagicDNS-HTTPS-URL freizugeben.",
   "ec43c3fd73a863f3": "Tailscale HTTPS aktivieren",
   "1d87b96f13c2dfd7": "Erreichbar unter {url}",
   "035a3c35d77332ef": "Auf allen Schnittstellen freigegeben. Kopplungslinks verwenden {host}.",
@@ -13204,5 +13201,9 @@
   "0c53fef866977e24": "Übersicht",
   "f1f55521bea76543": "Übersicht",
   "5d3ee1b6ce9379b9": "Diese Übersicht wurde für eine andere Umgebung veröffentlicht.",
-  "a01019b6df35bfa1": "Die veröffentlichte Übersicht konnte nicht gelesen werden."
+  "a01019b6df35bfa1": "Die veröffentlichte Übersicht konnte nicht gelesen werden.",
+  "a412636059265be1": "Starte Tailscale auf diesem Rechner und aktiviere Tailscale Serve hier.",
+  "a054a05aa2f3120a": "MagicDNS und HTTPS-Zertifikate einrichten",
+  "d7f0876d8bb2aebd": "Tailscale Serve ist in T3 Code aktiviert. Die HTTPS-Adresse wird nach der Prüfung angezeigt.",
+  "3fb0bbdfb986a534": "Aktiviere Tailscale HTTPS auf einem Desktop-Host in T3 Code. Führe auf einem CLI-Host {command} aus. Kopiere zum Verknüpfen die HTTPS-Adresse vor {path} aus der Zeile Pairing URL."
 }

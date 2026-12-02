@@ -8175,8 +8175,6 @@
   "23f769dd2971059d": "Reintentar ahora",
   "0d67a123a8dd869d": "Copiar diagnóstico",
   "6d8afa770f773281": "Añadir ruta directa",
-  "90aadd4da681521f": "Activa el acceso a la red para detectar Tailscale.",
-  "2ed13ae3a2e16654": "Inicia Tailscale para configurar el acceso HTTPS mediante MagicDNS.",
   "bfd23dab48cdc7a8": "Descargando la actualización {version}",
   "aa3172300d041a08": "Actualización {version} descargada",
   "32ed25345c0b469c": "Actualización {version} disponible",
@@ -8231,7 +8229,6 @@
   "6d0078b22dd48e5e": "Solo WSL",
   "e3729d401c68961e": "Ejecuta solo el backend de WSL. T3 Code se reinicia cuando esto cambia.",
   "2436c98b544eff80": "Ejecutar solo WSL",
-  "f060774ce36f44fb": "Usa Tailscale Serve para exponer este backend mediante una URL HTTPS de MagicDNS.",
   "ec43c3fd73a863f3": "Activar HTTPS de Tailscale",
   "1d87b96f13c2dfd7": "Accesible en {url}",
   "035a3c35d77332ef": "Expuesto en todas las interfaces. Los enlaces de emparejamiento usan {host}.",
@@ -13199,5 +13196,9 @@
   "0c53fef866977e24": "Tablero",
   "f1f55521bea76543": "Tablero",
   "5d3ee1b6ce9379b9": "Este tablero se publicó para otro entorno.",
-  "a01019b6df35bfa1": "No se pudo leer la vista publicada del tablero."
+  "a01019b6df35bfa1": "No se pudo leer la vista publicada del tablero.",
+  "a412636059265be1": "Inicia Tailscale en este equipo y activa Tailscale Serve aquí.",
+  "a054a05aa2f3120a": "Configurar MagicDNS y los certificados HTTPS",
+  "d7f0876d8bb2aebd": "Tailscale Serve está activado en T3 Code. La dirección HTTPS aparece una vez verificada.",
+  "3fb0bbdfb986a534": "En un equipo de escritorio, activa Tailscale HTTPS en T3 Code. En un equipo con CLI, ejecuta {command}. Para vincular, copia la dirección HTTPS anterior a {path} en la línea Pairing URL."
 }

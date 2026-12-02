@@ -8193,8 +8193,6 @@
   "23f769dd2971059d": "立即重试",
   "0d67a123a8dd869d": "复制诊断信息",
   "6d8afa770f773281": "添加直连线路",
-  "90aadd4da681521f": "开启网络访问后即可检测 Tailscale。",
-  "2ed13ae3a2e16654": "启动 Tailscale，通过 MagicDNS 设置 HTTPS 访问。",
   "bfd23dab48cdc7a8": "正在下载更新 {version}",
   "aa3172300d041a08": "已下载更新 {version}",
   "32ed25345c0b469c": "有可用更新 {version}",
@@ -8249,7 +8247,6 @@
   "6d0078b22dd48e5e": "仅 WSL",
   "e3729d401c68961e": "仅运行 WSL 后端。更改后 T3 Code 会重启。",
   "2436c98b544eff80": "仅运行 WSL",
-  "f060774ce36f44fb": "通过 Tailscale Serve，让其他设备使用 MagicDNS HTTPS URL 访问此后端。",
   "ec43c3fd73a863f3": "启用 Tailscale HTTPS",
   "1d87b96f13c2dfd7": "访问地址：{url}",
   "035a3c35d77332ef": "已向所有网络接口开放。配对链接使用 {host}。",
@@ -13218,5 +13215,9 @@
   "0c53fef866977e24": "看板",
   "f1f55521bea76543": "看板",
   "5d3ee1b6ce9379b9": "此看板是为另一个环境发布的。",
-  "a01019b6df35bfa1": "无法读取已发布的看板视图。"
+  "a01019b6df35bfa1": "无法读取已发布的看板视图。",
+  "a412636059265be1": "在这台计算机上启动 Tailscale，然后在此开启 Tailscale Serve。",
+  "a054a05aa2f3120a": "设置 MagicDNS 和 HTTPS 证书",
+  "d7f0876d8bb2aebd": "T3 Code 已启用 Tailscale Serve。验证通过后会显示 HTTPS 地址。",
+  "3fb0bbdfb986a534": "如果主机使用桌面应用，请在 T3 Code 中启用 Tailscale HTTPS。如果主机使用 CLI，请运行 {command}。链接时，请复制 Pairing URL 行中 {path} 之前的 HTTPS 地址。"
 }
