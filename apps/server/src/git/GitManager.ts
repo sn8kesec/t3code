@@ -191,6 +191,8 @@ export class GitManager extends Context.Service<
         readonly refresh?: boolean;
         readonly freshGitState?: boolean;
         readonly confirmTerminal?: boolean;
+        /** Check the forge, including open PRs targeting the branch's own fork. */
+        readonly verifyRemote?: boolean;
         /** Also accept a pull request merged inside a fork when the host searched upstream. */
         readonly includeHeadRepository?: boolean;
       },
@@ -730,6 +732,9 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 function publishedRemoteName(branchRemote: string | null): string | null {
   return branchRemote === "." ? null : branchRemote;
 }
+
+/** The `verifyRemote` lookup failure when a fork that may hold an open PR cannot be searched. */
+export const FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED = "GitManager.branchPullRequest.forkLookup";
 
 function headBranchProbe(
   provider: SourceControlProvider.SourceControlProvider["Service"],
@@ -1523,6 +1528,7 @@ export const make = Effect.gen(function* () {
       defaultBranch: string | null;
       localBranchExists?: boolean;
       remoteName?: string | null;
+      verifyRemote?: boolean;
     },
   ) =>
     [
@@ -1533,6 +1539,7 @@ export const make = Effect.gen(function* () {
       details.localBranchExists === false ? "0" : "1",
       details.remoteName ?? "",
       String(prLookupEpoch(cwd)),
+      details.verifyRemote === true ? "1" : "0",
     ].join("\u0000");
   const prLookupFailureStreakByKey = new Map<string, number>();
   const nextPrLookupFailureTtl = (key: string) => {
@@ -1581,6 +1588,8 @@ export const make = Effect.gen(function* () {
         defaultBranch = "",
         branchExists = "1",
         remoteName = "",
+        ,
+        verifyRemote = "0",
       ] = key.split("\u0000");
       const details = {
         branch,
@@ -1592,11 +1601,15 @@ export const make = Effect.gen(function* () {
       return withActivePrLookupGitReads(
         cwd,
         Effect.gen(function* () {
-          const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
+          const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, {
+            ...details,
+            verifyRemote: verifyRemote === "1",
+          });
           if (!lookup) {
             return { latest: null, headContext };
           }
           if (
+            verifyRemote !== "1" &&
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
             (yield* isUnpublishedBranch(cwd, headContext))
@@ -1607,7 +1620,47 @@ export const make = Effect.gen(function* () {
           if (isActivePrLookupGitReads(shared, cwd)) {
             shared.queriedProvider = true;
           }
-          const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          let latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          if (
+            verifyRemote === "1" &&
+            latest?.state !== "open" &&
+            (yield* isUnidentifiedForkRemote(cwd, headContext))
+          ) {
+            return yield* new GitManagerError({
+              operation: FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+              cwd,
+              detail: "The branch's remote repository could not be identified.",
+            });
+          }
+          if (
+            verifyRemote === "1" &&
+            latest?.state !== "open" &&
+            headContext.isCrossRepository &&
+            headContext.headRepositoryNameWithOwner !== null
+          ) {
+            // Hosts without createsChangeRequestsIn ignore `repository`, so they cannot rule out
+            // an open PR inside the fork.
+            if ((yield* sourceControlProvider(cwd)).createsChangeRequestsIn === undefined) {
+              return yield* new GitManagerError({
+                operation: FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+                cwd,
+                detail: "This host cannot search the branch's fork for an open pull request.",
+              });
+            }
+            const forkPr = yield* findOpenPr(
+              cwd,
+              {
+                ...headContext,
+                headSelectors: [headContext.headBranch],
+                isCrossRepository: false,
+              },
+              headContext.headRepositoryOwnerLogin
+                ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
+                : undefined,
+              headContext.headRepositoryNameWithOwner,
+            );
+            latest = forkPr ?? latest;
+          }
           if (latest !== null) yield* noteLookupState(latest);
           return { latest, headContext };
         }),
@@ -2104,6 +2157,29 @@ export const make = Effect.gen(function* () {
     } satisfies BranchHeadContext;
   });
 
+  // When the head's repository is unknown (no remote picked, or a URL T3 cannot parse) and
+  // another forge remote exists, the branch may live in a fork `isCrossRepository` cannot see.
+  // Local-path remotes have no forge to hold a pull request.
+  const isUnidentifiedForkRemote = Effect.fn("isUnidentifiedForkRemote")(function* (
+    cwd: string,
+    headContext: BranchHeadContext,
+  ) {
+    if (headContext.isCrossRepository || headContext.headRepositoryNameWithOwner !== null) {
+      return false;
+    }
+    const remoteNames = yield* readLookupRemotes(cwd, "GitManager.isUnidentifiedForkRemote").pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (remoteNames === null) return true;
+    const forgeRemotes = yield* Effect.forEach(remoteNames, (remoteName) =>
+      readLookupRemoteUrl(cwd, remoteName).pipe(
+        Effect.map((url) => url !== null && Boolean(sourceControlDefinitions.recognizeRemote(url))),
+        Effect.orElseSucceed(() => true),
+      ),
+    );
+    return forgeRemotes.filter(Boolean).length > 1;
+  });
+
   // Remote names can contain slashes; match refs literally.
   const findRemoteTrackingRemote = Effect.fn("findRemoteTrackingRemote")(function* (
     cwd: string,
@@ -2224,6 +2300,7 @@ export const make = Effect.gen(function* () {
       upstreamRef: string | null;
       defaultBranch: string | null;
       remoteName?: string;
+      verifyRemote?: boolean;
     },
   ) {
     const headContext = yield* resolveBranchHeadContext(cwd, details);
@@ -2260,13 +2337,17 @@ export const make = Effect.gen(function* () {
       details.branch,
       headContext.remoteName,
     ).pipe(Effect.orElseSucceed(() => null));
-    if (remoteName === null) {
+    if (remoteName === null && details.verifyRemote !== true) {
       return { headContext, lookup: false };
     }
     const ownNameContext = yield* resolveBranchHeadContext(cwd, {
       branch: details.branch,
       upstreamRef: null,
-      remoteName,
+      ...(remoteName === null
+        ? headContext.remoteName === null
+          ? {}
+          : { remoteName: headContext.remoteName }
+        : { remoteName }),
     });
     return { headContext: ownNameContext, lookup: true };
   });
@@ -2319,6 +2400,7 @@ export const make = Effect.gen(function* () {
       | "isCrossRepository"
     >,
     ownerHeadSelector?: string,
+    repository?: string,
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
@@ -2328,6 +2410,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "open",
         limit: probe.limit,
+        ...(repository === undefined ? {} : { repository }),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
@@ -3453,6 +3536,7 @@ export const make = Effect.gen(function* () {
       readonly refresh: boolean;
       readonly freshGitState: boolean;
       readonly includeHeadRepository?: boolean | undefined;
+      readonly verifyRemote?: boolean | undefined;
     },
   ) {
     const remember = <E>(key: string, read: Effect.Effect<string | null, E>) =>
@@ -3536,6 +3620,7 @@ export const make = Effect.gen(function* () {
       upstreamRef,
       defaultBranch,
       localBranchExists,
+      verifyRemote: options.verifyRemote === true,
       ...(localBranchExists ? {} : { remoteName }),
     });
     if (options.refresh) {
@@ -3628,6 +3713,7 @@ export const make = Effect.gen(function* () {
       refresh,
       freshGitState,
       includeHeadRepository: options?.includeHeadRepository,
+      verifyRemote: options?.verifyRemote,
     });
     if (
       pullRequest === null ||
@@ -3656,6 +3742,7 @@ export const make = Effect.gen(function* () {
       refresh: false,
       freshGitState: true,
       includeHeadRepository: options?.includeHeadRepository,
+      verifyRemote: options?.verifyRemote,
     });
     settledPrLookupByBranchKey.delete(settledKey);
     if (confirmed !== null && confirmed.state !== "open") {

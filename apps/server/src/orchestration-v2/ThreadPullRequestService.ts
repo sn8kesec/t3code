@@ -3,7 +3,6 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
-  type PullRequestSummary,
   type ThreadId,
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
@@ -32,6 +31,7 @@ import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
+  pullRequestPredatesThread,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
 } from "../sourceControl/threadPullRequests.ts";
@@ -56,19 +56,6 @@ function samePullRequest(
     left.number === right.number &&
     left.url === right.url
   );
-}
-
-function pullRequestPredatesThread(
-  pullRequest: Pick<PullRequestSummary, "state" | "closedAt" | "mergedAt">,
-  createdAt: DateTime.Utc,
-): boolean {
-  const terminalAt =
-    pullRequest.state === "merged"
-      ? pullRequest.mergedAt
-      : pullRequest.state === "closed"
-        ? pullRequest.closedAt
-        : null;
-  return terminalAt != null && Date.parse(terminalAt) < DateTime.toEpochMillis(createdAt);
 }
 
 function pullRequestMatchesProject(

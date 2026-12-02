@@ -30,7 +30,13 @@ export interface ProjectLeadWorkerAuthority {
   readonly runId: RunId;
 }
 
-export const CurrentLeadWorkerCommand = Context.Reference<ProjectLeadWorkerAuthority | undefined>(
+export type ProjectLeadWorkerCommand = ProjectLeadWorkerAuthority &
+  (
+    | { readonly type: "launch" }
+    | { readonly type: "complete"; readonly targetSequence: number; readonly checkedAt: number }
+  );
+
+export const CurrentLeadWorkerCommand = Context.Reference<ProjectLeadWorkerCommand | undefined>(
   "t3/orchestration-v2/ProjectLeads/CurrentLeadWorkerCommand",
   { defaultValue: () => undefined },
 );

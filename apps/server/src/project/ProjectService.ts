@@ -197,12 +197,14 @@ export class ProjectService extends Context.Service<
     readonly listLeadWorkers: (input: {
       readonly projectId: ProjectId;
       readonly leadThreadId: ThreadId;
+      readonly threadId?: ThreadId;
       readonly after: number;
       readonly limit: number;
     }) => Effect.Effect<
       ReadonlyArray<{
         readonly threadId: ThreadId;
         readonly position: number;
+        readonly workspace: "shared" | "unprepared" | "worktree";
       }>,
       ProjectServiceError
     >;
@@ -1131,12 +1133,24 @@ export const make = Effect.gen(function* () {
 
   const listLeadWorkers: ProjectService["Service"]["listLeadWorkers"] = Effect.fn(
     "ProjectService.listLeadWorkers",
-  )(({ projectId, leadThreadId, after, limit }) =>
+  )(({ projectId, leadThreadId, threadId, after, limit }) =>
     sql<{
       readonly threadId: ThreadId;
       readonly position: number;
+      readonly workspace: "shared" | "unprepared" | "worktree";
     }>`
-      SELECT worker.thread_id AS "threadId", worker.position
+      SELECT worker.thread_id AS "threadId", worker.position, COALESCE((
+          SELECT CASE WHEN run.status IN ('failed', 'cancelled', 'interrupted')
+              AND json_extract(run.payload_json, '$.startedAt') IS NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs later
+                WHERE later.thread_id = run.thread_id AND later.ordinal > 1
+              )
+            THEN 'unprepared' ELSE 'worktree' END
+          FROM orchestration_v2_projection_runs run
+          WHERE ${threadId ?? null} IS NOT NULL AND run.thread_id = worker.thread_id AND run.ordinal = 1
+            AND json_extract(run.payload_json, '$.workspacePreparation.type') = 'worktree'
+        ), 'shared') AS workspace
       FROM project_lead_workers worker
       JOIN project_leads lead USING (project_id)
       JOIN projection_projects project USING (project_id)
@@ -1144,6 +1158,7 @@ export const make = Effect.gen(function* () {
       WHERE worker.project_id = ${projectId} AND lead.lead_thread_id = ${leadThreadId}
         AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
         AND thread.project_id = worker.project_id AND worker.position > ${after}
+        AND (${threadId ?? null} IS NULL OR worker.thread_id = ${threadId ?? null})
       ORDER BY worker.position
       LIMIT ${limit}
     `.pipe(Effect.mapError(leadError(projectId, "read-lead"))),

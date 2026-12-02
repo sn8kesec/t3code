@@ -1598,6 +1598,189 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("verified lookup fails when the host cannot search the branch's fork", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/fork-only"]);
+      yield* runGit(repoDir, ["push", "-u", "fork", "feature/fork-only"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "git@github.com:pingdotgg/codething-mvp.git",
+        originDir,
+      );
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListByHeadSelector: {
+            "feature/fork-only": [
+              {
+                number: 50,
+                title: "Closed upstream PR",
+                url: "https://github.com/pingdotgg/codething-mvp/pull/50",
+                baseRefName: "main",
+                headRefName: "feature/fork-only",
+                state: "closed",
+                isCrossRepository: true,
+                headRepositoryNameWithOwner: "contributor/codething-mvp",
+                headRepositoryOwnerLogin: "contributor",
+              },
+            ],
+          },
+        },
+      });
+
+      expect(
+        (yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-only" },
+          { refresh: true },
+        ))?.number,
+      ).toBe(50);
+      const error = yield* manager
+        .branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-only" },
+          { refresh: true, verifyRemote: true },
+        )
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+
+      // A forge remote whose repository cannot be parsed may be a fork too.
+      const unknownDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "unknown", unknownDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/unknown-fork", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "unknown", "feature/unknown-fork"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "unknown",
+        "https://github.com/unknown-fork.git",
+        unknownDir,
+      );
+      const unknownError = yield* manager
+        .branchPullRequest(
+          { cwd: repoDir, branch: "feature/unknown-fork" },
+          { refresh: true, verifyRemote: true },
+        )
+        .pipe(Effect.flip);
+      expect(unknownError).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+
+      // Origin's own branches are the same repository and settle normally.
+      yield* runGit(repoDir, ["checkout", "-b", "feature/origin-branch", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/origin-branch"]);
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/origin-branch" },
+          { refresh: true, verifyRemote: true },
+        ),
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("verified lookup fails closed when the branch's repository is uncertain", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      // Pushed to both forges with no tracking ref, so no remote can be picked.
+      yield* runGit(repoDir, ["checkout", "-b", "feature/ambiguous"]);
+      yield* runGit(repoDir, ["push", "origin", "feature/ambiguous"]);
+      yield* runGit(repoDir, ["push", "fork", "feature/ambiguous"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/ambiguous-open", "main"]);
+      yield* runGit(repoDir, ["push", "origin", "feature/ambiguous-open"]);
+      yield* runGit(repoDir, ["push", "fork", "feature/ambiguous-open"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/origin-only.git",
+        originDir,
+      );
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListByHeadSelector: {
+            "feature/ambiguous-open": [
+              {
+                number: 60,
+                title: "Open upstream PR",
+                url: "https://github.com/pingdotgg/codething-mvp/pull/60",
+                baseRefName: "main",
+                headRefName: "feature/ambiguous-open",
+                state: "open",
+              },
+            ],
+          },
+        },
+      });
+      const verified = (branch: string) =>
+        manager.branchPullRequest({ cwd: repoDir, branch }, { refresh: true, verifyRemote: true });
+
+      expect(yield* verified("feature/ambiguous").pipe(Effect.flip)).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+      // A positively found open PR still blocks completion as before.
+      expect(yield* verified("feature/ambiguous-open")).toMatchObject({
+        number: 60,
+        state: "open",
+      });
+
+      // An origin T3 cannot parse may be a fork of the other forge remote.
+      yield* runGit(repoDir, ["checkout", "-b", "feature/on-origin", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/on-origin"]);
+      expect(yield* verified("feature/on-origin").pipe(Effect.flip)).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+    }),
+  );
+
+  it.effect("verified lookup accepts a checkout whose remotes are all local paths", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const mirrorDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "add", "mirror", mirrorDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/local-only"]);
+      yield* runGit(repoDir, ["push", "-u", "mirror", "feature/local-only"]);
+      const { manager } = yield* makeManager({ providerScenario: {} });
+
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/local-only" },
+          { refresh: true, verifyRemote: true },
+        ),
+      ).toBeNull();
+    }),
+  );
+
   it.effect("finds a fork PR for a branch pushed without an upstream", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -1996,6 +2179,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                   headRepositoryOwnerLogin: "contributor",
                 },
               ],
+              "feature/verify-remote": [
+                {
+                  number: 411,
+                  title: "PR with no local tracking ref",
+                  url: "https://github.com/pingdotgg/t3code/pull/411",
+                  baseRefName: "main",
+                  headRefName: "feature/verify-remote",
+                  state: "open",
+                  headRepositoryNameWithOwner: "pingdotgg/t3code",
+                  headRepositoryOwnerLogin: "pingdotgg",
+                },
+              ],
               "feature/fork-no-upstream": [
                 {
                   number: 410,
@@ -2042,6 +2237,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ).toBe(1);
         expect(countMatching((cmd) => cmd === "config --get-all remote.origin.url")).toBe(1);
         expect(gitCommands.length).toBeLessThanOrEqual(9);
+
+        yield* runGit(repoDir, ["branch", "feature/verify-remote"]);
+        expect(
+          yield* manager.branchPullRequest(
+            { cwd: repoDir, branch: "feature/verify-remote" },
+            { refresh: true, verifyRemote: true },
+          ),
+        ).toMatchObject({ number: 411, state: "open" });
 
         // External remote added while remembered remotes TTL (<5m) is still warm must still be seen
         // by the loader on a default (!freshGitState) lookup for another branch, with one git remote.
@@ -3232,6 +3435,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               state: "open",
             },
           ],
+          "feature/fork-open": [
+            {
+              ...forkPullRequest,
+              number: 225,
+              title: "Earlier PR to upstream",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/225",
+              headRefName: "feature/fork-open",
+              state: "closed",
+            },
+          ],
         },
       });
       const { manager } = yield* makeManager({
@@ -3280,7 +3493,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           { cwd: repoDir, branch: "feature/fork-open" },
           { refresh: true, includeHeadRepository: true },
         ),
-      ).toBeNull();
+      ).toMatchObject({ number: 225, state: "closed" });
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-open" },
+          { refresh: true, verifyRemote: true },
+        ),
+      ).toMatchObject({
+        number: 13,
+        state: "open",
+        repositoryKey: "github.com/contributor/codething-mvp",
+      });
+      expect(listedSelectors(calls).at(-1)).toBe("contributor:feature/fork-open");
     }),
   );
 
