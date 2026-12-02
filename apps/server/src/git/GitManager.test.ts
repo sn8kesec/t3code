@@ -1657,6 +1657,127 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         _tag: "GitManagerError",
         operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
       });
+
+      // A forge remote whose repository cannot be parsed may be a fork too.
+      const unknownDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "unknown", unknownDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/unknown-fork", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "unknown", "feature/unknown-fork"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "unknown",
+        "https://github.com/unknown-fork.git",
+        unknownDir,
+      );
+      const unknownError = yield* manager
+        .branchPullRequest(
+          { cwd: repoDir, branch: "feature/unknown-fork" },
+          { refresh: true, verifyRemote: true },
+        )
+        .pipe(Effect.flip);
+      expect(unknownError).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+
+      // Origin's own branches are the same repository and settle normally.
+      yield* runGit(repoDir, ["checkout", "-b", "feature/origin-branch", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/origin-branch"]);
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/origin-branch" },
+          { refresh: true, verifyRemote: true },
+        ),
+      ).toBeNull();
+    }),
+  );
+
+  it.effect("verified lookup fails closed when the branch's repository is uncertain", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      // Pushed to both forges with no tracking ref, so no remote can be picked.
+      yield* runGit(repoDir, ["checkout", "-b", "feature/ambiguous"]);
+      yield* runGit(repoDir, ["push", "origin", "feature/ambiguous"]);
+      yield* runGit(repoDir, ["push", "fork", "feature/ambiguous"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/ambiguous-open", "main"]);
+      yield* runGit(repoDir, ["push", "origin", "feature/ambiguous-open"]);
+      yield* runGit(repoDir, ["push", "fork", "feature/ambiguous-open"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/origin-only.git",
+        originDir,
+      );
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListByHeadSelector: {
+            "feature/ambiguous-open": [
+              {
+                number: 60,
+                title: "Open upstream PR",
+                url: "https://github.com/pingdotgg/codething-mvp/pull/60",
+                baseRefName: "main",
+                headRefName: "feature/ambiguous-open",
+                state: "open",
+              },
+            ],
+          },
+        },
+      });
+      const verified = (branch: string) =>
+        manager.branchPullRequest({ cwd: repoDir, branch }, { refresh: true, verifyRemote: true });
+
+      expect(yield* verified("feature/ambiguous").pipe(Effect.flip)).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+      // A positively found open PR still blocks completion as before.
+      expect(yield* verified("feature/ambiguous-open")).toMatchObject({
+        number: 60,
+        state: "open",
+      });
+
+      // An origin T3 cannot parse may be a fork of the other forge remote.
+      yield* runGit(repoDir, ["checkout", "-b", "feature/on-origin", "main"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/on-origin"]);
+      expect(yield* verified("feature/on-origin").pipe(Effect.flip)).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+    }),
+  );
+
+  it.effect("verified lookup accepts a checkout whose remotes are all local paths", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const mirrorDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "add", "mirror", mirrorDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/local-only"]);
+      yield* runGit(repoDir, ["push", "-u", "mirror", "feature/local-only"]);
+      const { manager } = yield* makeManager({ providerScenario: {} });
+
+      expect(
+        yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/local-only" },
+          { refresh: true, verifyRemote: true },
+        ),
+      ).toBeNull();
     }),
   );
 

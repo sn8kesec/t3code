@@ -733,7 +733,7 @@ function publishedRemoteName(branchRemote: string | null): string | null {
   return branchRemote === "." ? null : branchRemote;
 }
 
-/** The operation of the `verifyRemote` lookup failure on a host that cannot search a fork. */
+/** The `verifyRemote` lookup failure when a fork that may hold an open PR cannot be searched. */
 export const FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED = "GitManager.branchPullRequest.forkLookup";
 
 function headBranchProbe(
@@ -1624,6 +1624,17 @@ export const make = Effect.gen(function* () {
           if (
             verifyRemote === "1" &&
             latest?.state !== "open" &&
+            (yield* isUnidentifiedForkRemote(cwd, headContext))
+          ) {
+            return yield* new GitManagerError({
+              operation: FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+              cwd,
+              detail: "The branch's remote repository could not be identified.",
+            });
+          }
+          if (
+            verifyRemote === "1" &&
+            latest?.state !== "open" &&
             headContext.isCrossRepository &&
             headContext.headRepositoryNameWithOwner !== null
           ) {
@@ -2144,6 +2155,29 @@ export const make = Effect.gen(function* () {
       headRepositoryOwnerLogin: remoteRepository.ownerLogin,
       isCrossRepository,
     } satisfies BranchHeadContext;
+  });
+
+  // When the head's repository is unknown (no remote picked, or a URL T3 cannot parse) and
+  // another forge remote exists, the branch may live in a fork `isCrossRepository` cannot see.
+  // Local-path remotes have no forge to hold a pull request.
+  const isUnidentifiedForkRemote = Effect.fn("isUnidentifiedForkRemote")(function* (
+    cwd: string,
+    headContext: BranchHeadContext,
+  ) {
+    if (headContext.isCrossRepository || headContext.headRepositoryNameWithOwner !== null) {
+      return false;
+    }
+    const remoteNames = yield* readLookupRemotes(cwd, "GitManager.isUnidentifiedForkRemote").pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (remoteNames === null) return true;
+    const forgeRemotes = yield* Effect.forEach(remoteNames, (remoteName) =>
+      readLookupRemoteUrl(cwd, remoteName).pipe(
+        Effect.map((url) => url !== null && Boolean(sourceControlDefinitions.recognizeRemote(url))),
+        Effect.orElseSucceed(() => true),
+      ),
+    );
+    return forgeRemotes.filter(Boolean).length > 1;
   });
 
   // Remote names can contain slashes; match refs literally.

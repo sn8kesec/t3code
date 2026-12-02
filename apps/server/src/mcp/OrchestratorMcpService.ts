@@ -3991,7 +3991,7 @@ const make = Effect.gen(function* () {
                   "orchestration_error",
                   error._tag === "GitManagerError" &&
                     error.operation === GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED
-                    ? "This forge cannot check the worker's fork for an open pull request. Check the fork on the forge, then settle the worker manually."
+                    ? "Could not confirm that no pull request is open in the worker's fork. Check the forge, then settle the worker manually."
                     : "Could not check the worker's branch for a pull request.",
                 ),
               ),
