@@ -733,6 +733,9 @@ function publishedRemoteName(branchRemote: string | null): string | null {
   return branchRemote === "." ? null : branchRemote;
 }
 
+/** The operation of the `verifyRemote` lookup failure on a host that cannot search a fork. */
+export const FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED = "GitManager.branchPullRequest.forkLookup";
+
 function headBranchProbe(
   provider: SourceControlProvider.SourceControlProvider["Service"],
   headSelectors: ReadonlyArray<string>,
@@ -1624,6 +1627,15 @@ export const make = Effect.gen(function* () {
             headContext.isCrossRepository &&
             headContext.headRepositoryNameWithOwner !== null
           ) {
+            // Hosts without createsChangeRequestsIn ignore `repository`, so they cannot rule out
+            // an open PR inside the fork.
+            if ((yield* sourceControlProvider(cwd)).createsChangeRequestsIn === undefined) {
+              return yield* new GitManagerError({
+                operation: FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+                cwd,
+                detail: "This host cannot search the branch's fork for an open pull request.",
+              });
+            }
             const forkPr = yield* findOpenPr(
               cwd,
               {
@@ -1631,7 +1643,9 @@ export const make = Effect.gen(function* () {
                 headSelectors: [headContext.headBranch],
                 isCrossRepository: false,
               },
-              undefined,
+              headContext.headRepositoryOwnerLogin
+                ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
+                : undefined,
               headContext.headRepositoryNameWithOwner,
             );
             latest = forkPr ?? latest;

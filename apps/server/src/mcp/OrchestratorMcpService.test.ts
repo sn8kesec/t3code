@@ -7,6 +7,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   GitCommandError,
+  GitManagerError,
   isLiveSubagentShell,
   MessageId,
   NodeId,
@@ -145,6 +146,7 @@ describe("OrchestratorMcpService worker completion", () => {
     "clean",
     "not_a_repository",
     "remote_unreachable",
+    "fork_unsupported",
     "shared",
     "failed_setup",
     "branch_changed",
@@ -263,6 +265,15 @@ describe("OrchestratorMcpService worker completion", () => {
                 closedAt: DateTime.formatIso(DateTime.add(worker.createdAt, { seconds })),
               });
             }
+            if (outcome === "fork_unsupported") {
+              return Effect.fail(
+                new GitManagerError({
+                  cwd,
+                  operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+                  detail: "unsupported",
+                }),
+              );
+            }
             return outcome === "not_a_repository" || outcome === "remote_unreachable"
               ? Effect.fail(
                   new GitCommandError({
@@ -319,15 +330,17 @@ describe("OrchestratorMcpService worker completion", () => {
           result.failure.message,
           outcome === "remote_unreachable"
             ? "Could not check"
-            : outcome === "not_a_repository"
-              ? "could not be checked"
-              : checkoutAvailable
-                ? "different branch"
-                : outcome === "shared"
-                  ? "in its own worktree"
-                  : outcome === "open"
-                    ? "still open"
-                    : "closed without merging",
+            : outcome === "fork_unsupported"
+              ? "settle the worker manually"
+              : outcome === "not_a_repository"
+                ? "could not be checked"
+                : checkoutAvailable
+                  ? "different branch"
+                  : outcome === "shared"
+                    ? "in its own worktree"
+                    : outcome === "open"
+                      ? "still open"
+                      : "closed without merging",
         );
         assert.lengthOf(dispatched, 0);
       }

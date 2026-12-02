@@ -3986,10 +3986,13 @@ const make = Effect.gen(function* () {
                 (error) => error._tag === "GitCommandError" && error.reason === "not_a_repository",
                 () => Effect.undefined,
               ),
-              Effect.mapError(() =>
+              Effect.mapError((error) =>
                 failure(
                   "orchestration_error",
-                  "Could not check the worker's branch for a pull request.",
+                  error._tag === "GitManagerError" &&
+                    error.operation === GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED
+                    ? "This forge cannot check the worker's fork for an open pull request. Check the fork on the forge, then settle the worker manually."
+                    : "Could not check the worker's branch for a pull request.",
                 ),
               ),
             );

@@ -1598,6 +1598,68 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("verified lookup fails when the host cannot search the branch's fork", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/fork-only"]);
+      yield* runGit(repoDir, ["push", "-u", "fork", "feature/fork-only"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "git@github.com:pingdotgg/codething-mvp.git",
+        originDir,
+      );
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
+      const { manager } = yield* makeManager({
+        providerScenario: {
+          prListByHeadSelector: {
+            "feature/fork-only": [
+              {
+                number: 50,
+                title: "Closed upstream PR",
+                url: "https://github.com/pingdotgg/codething-mvp/pull/50",
+                baseRefName: "main",
+                headRefName: "feature/fork-only",
+                state: "closed",
+                isCrossRepository: true,
+                headRepositoryNameWithOwner: "contributor/codething-mvp",
+                headRepositoryOwnerLogin: "contributor",
+              },
+            ],
+          },
+        },
+      });
+
+      expect(
+        (yield* manager.branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-only" },
+          { refresh: true },
+        ))?.number,
+      ).toBe(50);
+      const error = yield* manager
+        .branchPullRequest(
+          { cwd: repoDir, branch: "feature/fork-only" },
+          { refresh: true, verifyRemote: true },
+        )
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "GitManagerError",
+        operation: GitManager.FORK_PULL_REQUEST_LOOKUP_UNSUPPORTED,
+      });
+    }),
+  );
+
   it.effect("finds a fork PR for a branch pushed without an upstream", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -3321,6 +3383,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         state: "open",
         repositoryKey: "github.com/contributor/codething-mvp",
       });
+      expect(listedSelectors(calls).at(-1)).toBe("contributor:feature/fork-open");
     }),
   );
 
