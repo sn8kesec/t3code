@@ -225,6 +225,26 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    getLead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:get-lead",
+      tag: WS_METHODS.projectsGetLead,
+    }),
+    listLeadCandidates: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:list-lead-candidates",
+      tag: WS_METHODS.projectsListLeadCandidates,
+    }),
+    ensureLead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:ensure-lead",
+      tag: WS_METHODS.projectsEnsureLead,
+      scheduler: projectScheduler,
+      concurrency: projectConcurrency,
+    }),
+    decideLead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:decide-lead",
+      tag: WS_METHODS.projectsDecideLead,
+      scheduler: projectScheduler,
+      concurrency: projectConcurrency,
+    }),
     createFromThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:create-from-thread",
       tag: WS_METHODS.projectsCreateFromThread,

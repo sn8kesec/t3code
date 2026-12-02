@@ -1,8 +1,16 @@
 import {
   CommandId,
+  isRuntimeModeAbove,
+  type ModelSelection,
   type OrchestrationProjectShell,
+  type OrchestrationV2AppThread,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
+  type ProjectLead,
+  type ProjectLeadCandidate,
+  type ProjectLeadCandidates,
+  type ProjectLeadCandidatesInput,
+  type ProjectLeadDecision,
   type Project,
   type ProjectCreatePayload,
   type ProjectTrackedFolder,
@@ -12,9 +20,12 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import { isWslSharePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -24,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -37,6 +49,12 @@ import {
   type ProjectCommand,
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import {
+  backupProjectLeadDecision,
+  makeProjectLeadThread,
+  readProjectLead,
+  transitionProjectLead,
+} from "../orchestration-v2/ProjectLeads.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -126,6 +144,8 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-threads",
       "delete-thread",
       "dispatch-project-command",
+      "read-lead",
+      "update-lead",
     ]),
     projectId: Schema.optional(ProjectId),
     workspaceRoot: Schema.optional(Schema.String),
@@ -156,6 +176,36 @@ export class ProjectService extends Context.Service<
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
+    readonly getLead: (projectId: ProjectId) => Effect.Effect<ProjectLead, ProjectServiceError>;
+    readonly listLeadCandidates: (
+      input: ProjectLeadCandidatesInput,
+    ) => Effect.Effect<
+      Omit<ProjectLeadCandidates, "ownerEnvironmentId" | "version">,
+      ProjectServiceError
+    >;
+    readonly ensureLead: (input: {
+      readonly projectId: ProjectId;
+      readonly resolveModel: (
+        project: ProjectStore.ProjectRow,
+      ) => Effect.Effect<ModelSelection | null, ProjectServiceError>;
+    }) => Effect.Effect<ProjectLead, ProjectServiceError>;
+    readonly decideLead: (input: {
+      readonly projectId: ProjectId;
+      readonly revision: number;
+      readonly decision: ProjectLeadDecision;
+    }) => Effect.Effect<ProjectLead, ProjectServiceError>;
+    readonly listLeadWorkers: (input: {
+      readonly projectId: ProjectId;
+      readonly leadThreadId: ThreadId;
+      readonly after: number;
+      readonly limit: number;
+    }) => Effect.Effect<
+      ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly position: number;
+      }>,
+      ProjectServiceError
+    >;
     readonly getById: (
       projectId: ProjectId,
       options?: { readonly includeDeleted?: boolean },
@@ -193,6 +243,8 @@ export class ProjectService extends Context.Service<
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
 export const make = Effect.gen(function* () {
+  const digest = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -209,7 +261,6 @@ export const make = Effect.gen(function* () {
     Effect.provide(ProcessRunner.layer),
   );
   const scope = yield* Effect.scope;
-  const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
 
   const toProject = (
@@ -434,13 +485,21 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt, committed } = yield* eventSink.commitProjectCommand({
+        const restoreThreadId =
+          command.type === "project.meta.update" && command.archived === false
+            ? ((yield* readProjectLead(sql, projectId))?.threadId ?? undefined)
+            : undefined;
+        const write = eventSink.commitProjectCommand({
           commandId: command.commandId,
           projectId,
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
+          ...(restoreThreadId === undefined ? {} : { restoreThreadId }),
         });
+        const { receipt, committed } = yield* restoreThreadId === undefined
+          ? write
+          : threadCommands.withLock(restoreThreadId, write);
         if (committed && onCommitted !== undefined) yield* onCommitted;
         return { receipt };
       }
@@ -453,8 +512,8 @@ export const make = Effect.gen(function* () {
       });
       return { receipt };
     });
-    const outcome = yield* projectLocks
-      .withLock(
+    const outcome = yield* threadCommands
+      .withProjectLock(
         projectId,
         workspaceRoot === undefined
           ? planAndCommit
@@ -829,16 +888,265 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
-      if (isFirstDelete) {
-        yield* deleteChildThreads(input);
-      }
-      yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+      const command = { type: "project.delete", commandId: input.commandId, projectId } as const;
+      yield* commit(command, (current) =>
+        (current?.deletedAt === null ? deleteChildThreads(input) : Effect.void).pipe(
+          Effect.as(command),
+        ),
+      );
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
       return yield* readCommitted(projectId);
     },
+  );
+
+  const leadError =
+    (projectId: ProjectId, operation: "read-lead" | "update-lead") => (cause: unknown) =>
+      new ProjectOperationError({ operation, projectId, cause });
+
+  const getLead = Effect.fn("ProjectService.getLead")(function* (projectId: ProjectId) {
+    const lead = yield* readProjectLead(sql, projectId).pipe(
+      Effect.mapError(leadError(projectId, "read-lead")),
+    );
+    if (lead === null) return yield* new ProjectNotFoundError({ projectId });
+    return lead;
+  });
+
+  const leadCandidateFilter = (projectId: ProjectId) => sql`
+    project_id = ${projectId} AND deleted_at IS NULL
+      AND json_extract(payload_json, '$.lineage.parentThreadId') IS NULL
+      AND coalesce(json_extract(payload_json, '$.lineage.workflowStep'), 0) = 0
+      AND json_extract(payload_json, '$.linkOrigin') IS NULL
+  `;
+
+  const leadCandidateVersion = Effect.fn("ProjectService.leadCandidateVersion")(function* (
+    projectId: ProjectId,
+  ) {
+    const [row] = yield* sql<{ readonly candidates: string }>`
+      SELECT json_group_array(json_array(thread_id, title, archived_at) ORDER BY thread_id) AS candidates
+      FROM orchestration_v2_projection_threads
+      WHERE ${leadCandidateFilter(projectId)}
+    `;
+    return yield* digest
+      .digest(Digest.sha256, new TextEncoder().encode(row?.candidates ?? "[]"))
+      .pipe(Effect.map(Hex.encode), Effect.mapError(leadError(projectId, "read-lead")));
+  });
+
+  const listLeadCandidates: ProjectService["Service"]["listLeadCandidates"] = Effect.fn(
+    "ProjectService.listLeadCandidates",
+  )(({ projectId, after }) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const lead = yield* getLead(projectId);
+          const limit = 50;
+          const rows = yield* sql<ProjectLeadCandidate>`
+        SELECT thread_id AS "threadId", title, json_extract(payload_json, '$.branch') AS branch,
+          updated_at AS "updatedAt", archived_at AS "archivedAt"
+        FROM orchestration_v2_projection_threads
+        WHERE ${leadCandidateFilter(projectId)} AND thread_id > ${after ?? ""}
+        ORDER BY thread_id
+        LIMIT ${limit + 1}
+      `.pipe(Effect.mapError(leadError(projectId, "read-lead")));
+          const candidates = rows.slice(0, limit);
+          return {
+            projectId,
+            revision: lead.revision,
+            candidateVersion: yield* leadCandidateVersion(projectId),
+            candidates,
+            nextAfter: rows.length > limit ? (candidates.at(-1)?.threadId ?? null) : null,
+          };
+        }),
+      )
+      .pipe(
+        NodeSqliteClient.readOnly,
+        Effect.catchTags({
+          SqlError: (cause) => Effect.fail(leadError(projectId, "read-lead")(cause)),
+        }),
+      ),
+  );
+
+  const commitLeadThread = Effect.fn("ProjectService.commitLeadThread")(function* (
+    lead: ProjectLead,
+    thread: OrchestrationV2AppThread,
+    mode: "create" | "adopt",
+  ) {
+    const commandId = CommandId.make(`project-lead:${mode}:${lead.projectId}:${lead.revision}`);
+    const mapError = leadError(lead.projectId, "update-lead");
+    const now = yield* DateTime.now;
+    const id = yield* idAllocator.allocate
+      .event({ threadId: thread.id, commandId })
+      .pipe(Effect.mapError(mapError));
+    const result = yield* eventSink
+      .commitCommand({
+        commandId,
+        threadId: thread.id,
+        commandType: mode === "create" ? "thread.create" : "thread.metadata.update",
+        acceptedAt: now,
+        bindProjectLead: { projectId: lead.projectId, revision: lead.revision },
+        events: [
+          {
+            id,
+            type: mode === "create" ? "thread.created" : "thread.metadata-updated",
+            threadId: thread.id,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              title: "Lead",
+              titleRenamed: true,
+              titleRegeneration: null,
+              updatedAt: now,
+            },
+          },
+        ],
+        effects: [],
+      })
+      .pipe(Effect.mapError(mapError));
+    if (!result.committed) {
+      return yield* new ProjectInvalidError({
+        projectId: lead.projectId,
+        detail: "This project Lead decision was superseded. Reload its current state.",
+      });
+    }
+  });
+
+  const ensureLead: ProjectService["Service"]["ensureLead"] = Effect.fn(
+    "ProjectService.ensureLead",
+  )((input) =>
+    threadCommands.withProjectLock(
+      input.projectId,
+      Effect.gen(function* () {
+        const lead = yield* getLead(input.projectId);
+        if (
+          (lead.state !== "eligible" && lead.state !== "replacement_pending") ||
+          lead.availability === "archived"
+        )
+          return lead;
+        const current = yield* readRow(input.projectId);
+        if (Option.isNone(current))
+          return yield* new ProjectNotFoundError({ projectId: input.projectId });
+        const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+        if (maxRuntimeMode !== undefined && isRuntimeModeAbove("approval-required", maxRuntimeMode))
+          return lead;
+        const modelSelection = yield* input.resolveModel(current.value);
+        if (modelSelection === null) return lead;
+        const id = yield* idAllocator.allocate
+          .thread({ projectId: input.projectId })
+          .pipe(Effect.mapError(leadError(input.projectId, "update-lead")));
+        const now = yield* DateTime.now;
+        yield* commitLeadThread(
+          lead,
+          makeProjectLeadThread(input.projectId, id, modelSelection, now),
+          "create",
+        );
+        return yield* getLead(input.projectId);
+      }),
+    ),
+  );
+
+  const decideLead: ProjectService["Service"]["decideLead"] = Effect.fn(
+    "ProjectService.decideLead",
+  )(({ projectId, revision, decision }) =>
+    threadCommands.withProjectLock(
+      projectId,
+      Effect.gen(function* () {
+        const lead = yield* getLead(projectId);
+        const invalid = (detail: string) => new ProjectInvalidError({ projectId, detail });
+        const next =
+          decision.type === "no_existing_lead"
+            ? "eligible"
+            : decision.type === "suppress"
+              ? "suppressed"
+              : "conflict";
+        if (
+          decision.type === "adopt" &&
+          lead.threadId === decision.threadId &&
+          lead.availability !== "reconcile"
+        )
+          return lead;
+        if (decision.type !== "adopt" && lead.state === next && lead.revision === revision + 1)
+          return lead;
+        if (lead.revision !== revision)
+          return yield* invalid("The project Lead changed. Reload its current state.");
+        if (
+          lead.state === "bound" &&
+          lead.availability !== "reconcile" &&
+          decision.type !== "suppress"
+        ) {
+          return yield* invalid("The project already has a Lead.");
+        }
+        const mapError = leadError(projectId, "update-lead");
+        if (decision.type === "adopt") {
+          yield* threadCommands.withLock(
+            decision.threadId,
+            Effect.gen(function* () {
+              const candidate = yield* threadProjections
+                .findThread(decision.threadId)
+                .pipe(Effect.mapError(mapError));
+              if (
+                candidate === null ||
+                candidate.deletedAt !== null ||
+                candidate.projectId !== projectId ||
+                candidate.linkOrigin !== undefined ||
+                candidate.lineage.parentThreadId !== null ||
+                candidate.lineage.workflowStep === true
+              )
+                return yield* invalid("A Lead must be a top-level thread in this project.");
+              yield* commitLeadThread(lead, candidate, "adopt");
+            }),
+          );
+        } else {
+          const changed = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const live = yield* readProjectLead(sql, projectId);
+                if (live?.revision !== revision) return false;
+                if (
+                  decision.type === "no_existing_lead" &&
+                  decision.candidateVersion !== (yield* leadCandidateVersion(projectId))
+                ) {
+                  return yield* invalid(
+                    "The Lead candidate list changed. Open Lead to review it again.",
+                  );
+                }
+                yield* backupProjectLeadDecision(sql, live);
+                return yield* transitionProjectLead(sql, {
+                  projectId,
+                  expected: revision,
+                  next: { state: next, threadId: null },
+                });
+              }),
+            )
+            .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(mapError(cause)) }));
+          if (!changed)
+            return yield* invalid("The project Lead changed. Reload its current state.");
+        }
+        return yield* getLead(projectId);
+      }),
+    ),
+  );
+
+  const listLeadWorkers: ProjectService["Service"]["listLeadWorkers"] = Effect.fn(
+    "ProjectService.listLeadWorkers",
+  )(({ projectId, leadThreadId, after, limit }) =>
+    sql<{
+      readonly threadId: ThreadId;
+      readonly position: number;
+    }>`
+      SELECT worker.thread_id AS "threadId", worker.position
+      FROM project_lead_workers worker
+      JOIN project_leads lead USING (project_id)
+      JOIN projection_projects project USING (project_id)
+      JOIN orchestration_v2_projection_threads thread ON thread.thread_id = worker.thread_id
+      WHERE worker.project_id = ${projectId} AND lead.lead_thread_id = ${leadThreadId}
+        AND project.deleted_at IS NULL AND thread.deleted_at IS NULL
+        AND thread.project_id = worker.project_id AND worker.position > ${after}
+      ORDER BY worker.position
+      LIMIT ${limit}
+    `.pipe(Effect.mapError(leadError(projectId, "read-lead"))),
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
@@ -916,6 +1224,11 @@ export const make = Effect.gen(function* () {
     bootstrap,
     update,
     delete: deleteProject,
+    getLead,
+    listLeadCandidates,
+    ensureLead,
+    decideLead,
+    listLeadWorkers,
     getById,
     getByWorkspaceRoot,
     workspaceScanDirectory,

@@ -489,7 +489,17 @@ import {
   SourceControlSignInResult,
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
-import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  Project,
+  ProjectLead,
+  ProjectLeadCandidates,
+  ProjectLeadCandidatesInput,
+  ProjectLeadDecideInput,
+  ProjectLeadError,
+  ProjectLeadInput,
+  ProjectMutation,
+  ProjectMutationError,
+} from "./project.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -499,6 +509,10 @@ export const WS_METHODS = {
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
+  projectsGetLead: "projects.getLead",
+  projectsListLeadCandidates: "projects.listLeadCandidates",
+  projectsEnsureLead: "projects.ensureLead",
+  projectsDecideLead: "projects.decideLead",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
@@ -1692,6 +1706,30 @@ const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   error: Schema.Union([ProjectMutationError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsGetLeadRpc = Rpc.make(WS_METHODS.projectsGetLead, {
+  payload: ProjectLeadInput,
+  success: ProjectLead,
+  error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsListLeadCandidatesRpc = Rpc.make(WS_METHODS.projectsListLeadCandidates, {
+  payload: ProjectLeadCandidatesInput,
+  success: ProjectLeadCandidates,
+  error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsEnsureLeadRpc = Rpc.make(WS_METHODS.projectsEnsureLead, {
+  payload: ProjectLeadInput,
+  success: ProjectLead,
+  error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsDecideLeadRpc = Rpc.make(WS_METHODS.projectsDecideLead, {
+  payload: ProjectLeadDecideInput,
+  success: ProjectLead,
+  error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsEnsureScratchRpc = Rpc.make(WS_METHODS.projectsEnsureScratch, {
   payload: Schema.Struct({}),
   success: ProjectEnsureScratchResult,
@@ -2668,6 +2706,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsCreateFromThreadRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
+  WsProjectsGetLeadRpc,
+  WsProjectsListLeadCandidatesRpc,
+  WsProjectsEnsureLeadRpc,
+  WsProjectsDecideLeadRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,

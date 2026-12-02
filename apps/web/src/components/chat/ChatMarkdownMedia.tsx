@@ -16,7 +16,7 @@ import {
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { openWorkspaceFileInPanel } from "../../lib/openWorkspaceFileInPanel";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -397,9 +397,11 @@ export function assetMediaActionsSource(input: {
     (resource._tag === "media-file" || resource._tag === "workspace-file")
       ? {
           onOpenFile: () =>
-            useRightPanelStore
-              .getState()
-              .openFile({ environmentId, threadId: resource.threadId }, relativePath),
+            openWorkspaceFileInPanel(
+              { environmentId, threadId: resource.threadId },
+              input.workspaceRoot,
+              relativePath,
+            ),
         }
       : {}),
   };

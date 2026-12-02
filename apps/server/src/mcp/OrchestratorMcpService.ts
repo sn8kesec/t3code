@@ -21,6 +21,8 @@ import {
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
+  type OrchestratorMcpListWorkersInput,
+  type OrchestratorMcpListWorkersResult,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
@@ -127,6 +129,10 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import {
+  CurrentLeadWorkerCommand,
+  type ProjectLeadWorkerAuthority,
+} from "../orchestration-v2/ProjectLeads.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -207,6 +213,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpCreateThreadsInput,
   ) => Effect.Effect<OrchestratorMcpCreateThreadsResult, OrchestratorMcpFailure>;
+  readonly listWorkers: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpListWorkersInput,
+  ) => Effect.Effect<OrchestratorMcpListWorkersResult, OrchestratorMcpFailure>;
   readonly scheduleTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpScheduleTaskInput,
@@ -861,12 +871,14 @@ function stableThreadId(input: {
   readonly scope: McpInvocationScope;
   readonly requestKey: string;
   readonly index: number;
+  readonly projectWorker?: boolean;
 }): ThreadId {
   return ThreadId.make(
     [
       "thread",
       "mcp",
       stablePart(input.scope.requestNamespace),
+      ...(input.projectWorker ? ["project-worker"] : []),
       stablePart(input.requestKey),
       String(input.index),
     ].join(":"),
@@ -877,12 +889,14 @@ function stableMessageId(input: {
   readonly scope: McpInvocationScope;
   readonly requestKey: string;
   readonly index: number;
+  readonly projectWorker?: boolean;
 }): MessageId {
   return MessageId.make(
     [
       "message",
       "mcp",
       stablePart(input.scope.requestNamespace),
+      ...(input.projectWorker ? ["project-worker"] : []),
       stablePart(input.requestKey),
       String(input.index),
     ].join(":"),
@@ -1505,6 +1519,40 @@ const make = Effect.gen(function* () {
     const threadScope = yield* requireThreadScope(scope, operation);
     const parent = yield* loadCallerRecords(threadScope.thread.threadId, ["runs"]);
     return { scope: threadScope, parent } as const;
+  });
+
+  const requireLead = Effect.fn("OrchestratorMcpService.requireLead")(function* (
+    scope: McpThreadInvocationScope,
+    parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  ) {
+    const projectId = parent.thread.projectId;
+    const lead = yield* projects
+      .getLead(projectId)
+      .pipe(Effect.mapError((cause) => failure("orchestration_error", cause.message)));
+    if (
+      lead.threadId !== scope.thread.threadId ||
+      lead.availability !== "available" ||
+      parent.thread.linkOrigin !== undefined
+    ) {
+      return yield* failure(
+        "capability_denied",
+        "This operation requires the current project Lead.",
+      );
+    }
+    const run = ThreadManagementService.latestActiveRun(parent);
+    if (run?.providerInstanceId !== scope.thread.providerInstanceId) {
+      return yield* failure(
+        "parent_not_active",
+        "The project Lead must have an active provider run.",
+      );
+    }
+    return {
+      projectId,
+      leadThreadId: scope.thread.threadId,
+      revision: lead.revision,
+      providerInstanceId: scope.thread.providerInstanceId,
+      runId: run.id,
+    } satisfies ProjectLeadWorkerAuthority;
   });
 
   const resolveProjectTarget = (
@@ -3485,23 +3533,49 @@ const make = Effect.gen(function* () {
           );
         }
         const parentNodeId = parentRun.rootNodeId;
+        const workerAuthority =
+          input.projectWorkers === true ? yield* requireLead(scope, parent) : undefined;
+        if (
+          workerAuthority !== undefined &&
+          input.threads.some((request) => !request.title?.trim())
+        ) {
+          return yield* failure("invalid_request", "Give each project worker a task title.");
+        }
+        if (
+          input.threads.some(
+            (request) =>
+              request.worktreeBase !== undefined &&
+              (workerAuthority === undefined || request.prompt === undefined),
+          )
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "A separate worker worktree requires projectWorkers and a prompt.",
+          );
+        }
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
+        const launchScope =
+          workerAuthority === undefined
+            ? scope
+            : { ...scope, requestNamespace: `project-lead:${workerAuthority.leadThreadId}` };
         const created = yield* Effect.forEach(
           input.threads,
           (request, index) =>
             Effect.gen(function* () {
               const commandId = stableCommandId({
-                scope,
+                scope: launchScope,
                 requestKey: key,
-                operation: "create-thread",
+                operation:
+                  workerAuthority === undefined ? "create-thread" : "create-project-worker",
                 index,
               });
               const threadId = stableThreadId({
-                scope,
+                scope: launchScope,
                 requestKey: key,
                 index,
+                projectWorker: workerAuthority !== undefined,
               });
               const isRetryOfAcceptedCreation = yield* threadManagement.hasReceipt(commandId);
               const committedThread = isRetryOfAcceptedCreation
@@ -3509,6 +3583,18 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              const workspaceStrategy =
+                request.worktreeBase === undefined
+                  ? undefined
+                  : ({ type: "worktree", baseRef: request.worktreeBase } as const);
+              if (workspaceStrategy !== undefined && !isRetryOfAcceptedCreation) {
+                yield* threadLaunch
+                  .checkWorktreeBase({
+                    projectId: parent.thread.projectId,
+                    workspaceStrategy,
+                  })
+                  .pipe(Effect.mapError((error) => failure("invalid_request", error.message)));
+              }
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
@@ -3545,12 +3631,14 @@ const make = Effect.gen(function* () {
                   : {
                       senderThreadId: scope.thread.threadId,
                       messageId: stableMessageId({
-                        scope,
+                        scope: launchScope,
                         requestKey: key,
                         index,
+                        projectWorker: workerAuthority !== undefined,
                       }),
                       text: request.prompt,
                       attachments: [],
+                      ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
                     };
               const created = yield* threadManagement
                 .dispatch({
@@ -3565,14 +3653,26 @@ const make = Effect.gen(function* () {
                   modelSelection: target.modelSelection,
                   runtimeMode,
                   interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
+                  branch: workspaceStrategy === undefined ? parent.thread.branch : null,
+                  worktreePath: workspaceStrategy === undefined ? parent.thread.worktreePath : null,
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
                   ...(initialMessage === undefined ? {} : { initialMessage }),
                 })
                 .pipe(
+                  Effect.provideService(CurrentLeadWorkerCommand, workerAuthority),
+                  Effect.tap((result) => {
+                    if (workerAuthority === undefined) return Effect.void;
+                    const run = result.storedEvents.find(
+                      ({ event }) => event.type === "run.created",
+                    )?.event;
+                    return run?.type === "run.created" &&
+                      run.payload.workspacePreparation !== undefined
+                      ? threadLaunch.prepareRun({ commandId, threadId, runId: run.payload.id })
+                      : Effect.void;
+                  }),
+                  workerAuthority === undefined ? (effect) => effect : Effect.uninterruptible,
                   Effect.mapError((error) =>
                     failure(
                       "orchestration_error",
@@ -3587,6 +3687,7 @@ const make = Effect.gen(function* () {
               // A replayed creation that carried no prompt has no run yet.
               if (
                 initialMessage !== undefined &&
+                workerAuthority === undefined &&
                 !created.storedEvents.some(({ event }) => event.type === "run.created")
               ) {
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
@@ -3643,9 +3744,12 @@ const make = Effect.gen(function* () {
                 .dispatch({
                   type: "thread.created.record",
                   commandId: stableCommandId({
-                    scope,
+                    scope: launchScope,
                     requestKey: key,
-                    operation: "record-created-thread",
+                    operation:
+                      workerAuthority === undefined
+                        ? "record-created-thread"
+                        : "record-created-worker",
                     index,
                   }),
                   parentThreadId: scope.thread.threadId,
@@ -3682,6 +3786,35 @@ const make = Effect.gen(function* () {
         return { threads: created };
       },
     ),
+    listWorkers: Effect.fn("OrchestratorMcpService.listWorkers")(function* (caller, input) {
+      const { scope, parent } = yield* loadThreadCaller(caller, "t3_project_workers");
+      const authority = yield* requireLead(scope, parent);
+      const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+      const rows = yield* projects
+        .listLeadWorkers({
+          ...authority,
+          after: input.after ?? 0,
+          limit: limit + 1,
+        })
+        .pipe(Effect.mapError((cause) => failure("orchestration_error", cause.message)));
+      const now = yield* Clock.currentTimeMillis;
+      const page = rows.slice(0, limit);
+      const threads = yield* Effect.forEach(page, ({ threadId }) =>
+        threadManagement.getThreadShell(threadId).pipe(
+          Effect.mapError(threadManagementFailure),
+          Effect.map((shell) =>
+            shell === null || shell.deletedAt !== null
+              ? []
+              : [listItemFromShell(scope, shell, now)],
+          ),
+        ),
+      );
+      return {
+        projectId: authority.projectId,
+        threads: threads.flat(),
+        nextCursor: rows.length > limit ? (page.at(-1)?.position ?? null) : null,
+      };
+    }),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
       const projectId = input.allProjects
