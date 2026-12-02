@@ -11,13 +11,15 @@ import { T } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { randomUUID } from "~/lib/utils";
-import { serverEnvironment } from "~/state/server";
+import { boardRefreshAvailableAtom, serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { Button } from "../ui/button";
 
 const isBoardRefreshError = Schema.is(BoardRefreshError);
 const POLL_MS = 1_000;
+const MAX_STATUS_INTERVAL_MS = 10_000;
+const MAX_STATUS_RETRIES = 3;
 const JOB_WAIT_MS = 12 * 60_000;
 const PUBLICATION_WAIT_MS = 15_000;
 
@@ -34,7 +36,9 @@ export function useBoardRefresh({
   view: BoardPublishedView | null;
   reload: () => void;
 }) {
-  const canRefresh = useAtomValue(serverEnvironment.boardRefresh.permissionAtom(environmentId));
+  const hasPermission = useAtomValue(serverEnvironment.boardRefresh.permissionAtom(environmentId));
+  const available = useAtomValue(boardRefreshAvailableAtom(environmentId));
+  const canRefresh = hasPermission && available;
   const run = useAtomCommand(serverEnvironment.boardRefresh, {
     reportFailure: false,
     reportDefect: false,
@@ -42,7 +46,7 @@ export function useBoardRefresh({
   const [state, setState] = useState<RefreshState>({ phase: "idle" });
   const [publicationTimedOut, setPublicationTimedOut] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
-  const requestId = useRef<string | null>(null);
+  const request = useRef<{ id: string; acknowledged: boolean } | null>(null);
   const reloadView = useEffectEvent(reload);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel in-flight reads when the environment-keyed Board unmounts
@@ -65,6 +69,7 @@ export function useBoardRefresh({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wait for the published file to catch up with the job result
   useEffect(() => {
     if (!awaitingPublication) return;
+    reloadView();
     const timer = window.setInterval(() => {
       if (Date.now() >= readBy) setPublicationTimedOut(true);
       else reloadView();
@@ -78,39 +83,51 @@ export function useBoardRefresh({
     const controller = new AbortController();
     const signal = controller.signal;
     inFlight.current = controller;
-    const id = requestId.current ?? randomUUID();
-    requestId.current = id;
+    const current = request.current ?? { id: randomUUID(), acknowledged: false };
+    request.current = current;
     setPublicationTimedOut(false);
     setState({ phase: "starting" });
     const deadline = Date.now() + JOB_WAIT_MS;
     const track = async () => {
-      let op: "request" | "status" = "request";
+      let interval = POLL_MS;
+      let failures = 0;
       while (!signal.aborted) {
-        const result = await run({ environmentId, input: { id, op } }, { signal });
+        const op = current.acknowledged ? "status" : "request";
+        const result = await run({ environmentId, input: { id: current.id, op } }, { signal });
         if (signal.aborted) return;
         if (result._tag !== "Success") {
           const error = squashAtomCommandFailure(result);
+          const unregistered = isBoardRefreshError(error) && error.reason === "unregistered";
+          if (
+            current.acknowledged &&
+            !unregistered &&
+            failures < MAX_STATUS_RETRIES &&
+            Date.now() < deadline
+          ) {
+            failures += 1;
+            await new Promise<void>((resolve) => window.setTimeout(resolve, interval));
+            interval = Math.min(interval * 2, MAX_STATUS_INTERVAL_MS);
+            continue;
+          }
           setState({
-            phase:
-              isBoardRefreshError(error) && error.reason === "unregistered"
-                ? "unregistered"
-                : "unavailable",
+            phase: unregistered ? "unregistered" : current.acknowledged ? "timeout" : "unavailable",
           });
           return;
         }
         const job = result.value;
+        failures = 0;
         setState({ phase: "job", job, readBy: Date.now() + PUBLICATION_WAIT_MS });
         if (job.state !== "queued" && job.state !== "running") {
-          requestId.current = null;
-          if (job.generation !== null) reload();
+          request.current = null;
           return;
         }
         if (Date.now() >= deadline) {
           setState({ phase: "timeout" });
           return;
         }
-        op = "status";
-        await new Promise<void>((resolve) => window.setTimeout(resolve, POLL_MS));
+        current.acknowledged = true;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, interval));
+        interval = Math.min(interval * 2, MAX_STATUS_INTERVAL_MS);
       }
     };
     await track().catch(() => {

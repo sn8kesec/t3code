@@ -1,5 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -41,11 +42,13 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
 }));
 
 const refreshPermission = Atom.make(false);
+const boardRefreshAvailable = Atom.make(false);
 
 vi.mock(import("~/state/server"), async (original) => {
   const module = await original();
   return {
     ...module,
+    boardRefreshAvailableAtom: () => boardRefreshAvailable,
     serverEnvironment: {
       ...module.serverEnvironment,
       boardRefresh: {
@@ -190,6 +193,7 @@ it("preserves Markdown and its scroll position during a reload and reports a fai
     ].join("\n\n"),
   );
   using fixture = setup(missing, markdown);
+  fixture.registry.set(refreshPermission, true);
   await using screen = await render(
     <RegistryContext.Provider value={fixture.registry}>
       <BoardPage requestedEnvironmentId={environmentId} />
@@ -242,7 +246,7 @@ it("preserves Markdown and its scroll position during a reload and reports a fai
   expect(scroll.scrollTop).toBe(250);
 });
 
-it("requests one job on the selected host and rereads the newly published Board", async () => {
+it("retries the acknowledged job on the selected host and rereads its published generation", async () => {
   const publication = (generation: number, decision: string) =>
     file(
       "board-view.json",
@@ -280,18 +284,26 @@ it("requests one job on the selected host and rereads the newly published Board"
     );
   using fixture = setup(publication(1, "Previous generation"));
   fixture.registry.set(refreshPermission, true);
+  fixture.registry.set(boardRefreshAvailable, true);
   onRefresh.mockReset();
-  onRefresh.mockImplementation(async ({ input }) => ({
-    _tag: "Success",
-    value: {
-      schema: 1,
-      id: input.id,
-      state: input.op === "request" ? "running" : "done",
-      lineage: "fixture",
-      generation: input.op === "request" ? null : 2,
-      sources: [],
-    },
-  }));
+  let failStatusOnce = true;
+  onRefresh.mockImplementation(async ({ input }) => {
+    if (input.op === "status" && failStatusOnce) {
+      failStatusOnce = false;
+      return { _tag: "Failure", cause: Cause.fail(new Error("Temporary connection failure")) };
+    }
+    return {
+      _tag: "Success",
+      value: {
+        schema: 1,
+        id: input.id,
+        state: input.op === "request" ? "running" : "done",
+        lineage: "fixture",
+        generation: input.op === "request" ? null : 2,
+        sources: [],
+      },
+    };
+  });
   await using screen = await render(
     <RegistryContext.Provider value={fixture.registry}>
       <BoardPage requestedEnvironmentId={environmentId} />
@@ -303,9 +315,12 @@ it("requests one job on the selected host and rereads the newly published Board"
   await button.click();
   await expect.element(button).toBeDisabled();
   await expect.element(screen.getByText("Refreshing Board…")).toBeVisible();
-  await expect.element(screen.getByText("Loading refreshed Board…")).toBeVisible();
+  await expect
+    .element(screen.getByText("Loading refreshed Board…"), { timeout: 5_000 })
+    .toBeVisible();
   expect(onRefresh.mock.calls.map(([call]) => call)).toEqual([
     { environmentId, input: { id: expect.any(String), op: "request" } },
+    { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
     { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
   ]);
   await act(() => fixture.registry.set(fixture.view, publication(2, "New generation")));

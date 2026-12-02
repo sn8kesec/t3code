@@ -18,7 +18,17 @@ const response = {
   sources: [{ name: "fixture/repo", result: "ok" }],
 };
 
-const fixture = (executable: string, output = response) =>
+const fixture = (
+  executable: string,
+  output: {
+    schema: number;
+    id: string;
+    state: string;
+    lineage: string | null;
+    generation: number | null;
+    sources: Array<{ name: string; result: string }>;
+  } = response,
+) =>
   Effect.gen(function* () {
     const calls: ProcessRunner.ProcessRunInput[] = [];
     const service = yield* BoardRefresh.BoardRefresh.pipe(
@@ -83,6 +93,18 @@ it.effect("rejects an answer for another request", () =>
       id: "another-board-id",
     });
     expect(yield* service.job({ id, op: "request" }).pipe(Effect.flip)).toMatchObject({
+      reason: "invalid_response",
+    });
+  }),
+);
+
+it.effect("rejects a committed generation without its lineage", () =>
+  Effect.gen(function* () {
+    const { service } = yield* fixture("/opt/chief/chief-board", {
+      ...response,
+      lineage: null,
+    });
+    expect(yield* service.job({ id, op: "status" }).pipe(Effect.flip)).toMatchObject({
       reason: "invalid_response",
     });
   }),

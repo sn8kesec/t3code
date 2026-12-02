@@ -62,7 +62,23 @@ Restart `vp run dev --share` and open its printed pairing URL once per browser p
 
 ## Chief Board refresh
 
-To enable the Chief Board's Refresh control on a host, set `T3CODE_CHIEF_BOARD_EXECUTABLE` in that host's server environment to the absolute path of its trusted Chief Board executable. Restart the server after setting it. T3 invokes that executable with the single argument `job` and sends the request on standard input. The publisher should write to the host user's `~/.local/share/chief/board` directory.
+To enable the Chief Board's Refresh control on a host, set `T3CODE_CHIEF_BOARD_EXECUTABLE` in that
+host's server environment to the absolute path of the trusted Chief Board executable. Restart the
+server after setting it. The publisher writes to the host user's `~/.local/share/chief/board` directory.
+
+Use a publisher that supports the Chief Board `job` protocol v1. T3 calls the executable with
+the single argument `job` and sends `{"schema":1,"id":"t3-board-example","op":"status"}` on stdin.
+The other operation is `request`. A request queues and returns immediately. Retrying a request
+with the same ID must return the existing job. Both calls print a single JSON object with the
+same `id`, `schema: 1`, `state`, `lineage`, `generation`, and the `sources` array. A committed generation
+requires its lineage. Exit 0 returns a known state. Exit 3 is reserved for `status` returning
+`unknown`. T3 discards other exits and malformed responses. Each call has a 15-second timeout
+and a 128 KiB output limit.
+
+Check compatibility in a disposable Chief home before registering a publisher. Send a status
+request with an unused ID. It should return `unknown` with exit 3. A request with that same ID
+should return a queued or running job, and subsequent status calls should eventually show its
+publication generation.
 
 ## Checks
 

@@ -80,8 +80,8 @@ function BoardEnvironmentPage({ environmentId }: { environmentId: EnvironmentId 
     (markdown.isPending && markdown.data === null && markdown.error === null);
   const loading = access.isPending || published.isPending || markdown.isPending;
   const reload = () => {
-    published.refresh();
-    if (needsFallback) markdown.refresh();
+    if (!published.isPending) published.refresh();
+    if (needsFallback && !markdown.isPending) markdown.refresh();
   };
   useLiveRefresh(canRead && !loading ? reload : null, {
     enabled: canRead,
@@ -108,7 +108,6 @@ function BoardEnvironmentPage({ environmentId }: { environmentId: EnvironmentId 
           )}
         </div>
         {canRead &&
-          !hostMismatch &&
           (refresh?.button ?? (
             <Button
               size="sm"
