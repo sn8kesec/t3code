@@ -13200,5 +13200,13 @@
   "a412636059265be1": "Inicia Tailscale en este equipo y activa Tailscale Serve aquí.",
   "a054a05aa2f3120a": "Configurar MagicDNS y los certificados HTTPS",
   "d7f0876d8bb2aebd": "Tailscale Serve está activado en T3 Code. La dirección HTTPS aparece una vez verificada.",
-  "3fb0bbdfb986a534": "En un equipo de escritorio, activa Tailscale HTTPS en T3 Code. En un equipo con CLI, ejecuta {command}. Para vincular, copia la dirección HTTPS anterior a {path} en la línea Pairing URL."
+  "3fb0bbdfb986a534": "En un equipo de escritorio, activa Tailscale HTTPS en T3 Code. En un equipo con CLI, ejecuta {command}. Para vincular, copia la dirección HTTPS anterior a {path} en la línea Pairing URL.",
+  "355d55d6f64d343f": "Actualizando el tablero…",
+  "42b55f61cd03cb13": "Cargando el tablero actualizado…",
+  "8c8160b81cd3c123": "Tablero actualizado",
+  "17586442837bd509": "La actualización del tablero no está configurada en este entorno.",
+  "a1fa7e12b3eee32d": "La actualización del tablero sigue pendiente. Vuelve a intentarlo para consultar su estado.",
+  "a33e6add752c5fde": "La actualización terminó, pero no se pudo cargar el nuevo tablero.",
+  "82bdfe88ec8a281b": "Tablero actualizado con errores en algunas fuentes.",
+  "60582ac2306a6b1f": "No se pudo actualizar el tablero. Vuelve a intentarlo."
 }

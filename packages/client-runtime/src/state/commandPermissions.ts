@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type AuthSessionState,
   type AuthEnvironmentScope,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,6 +19,10 @@ function makeCommandPermissions<R, E>(
 ) {
   const sessions = createEnvironmentSessionAtoms(runtime);
   const requiredScopes = (input?: unknown) => clientRpcRequiredScopes(method, input);
+  const grants = (session: AuthSessionState, scope: AuthEnvironmentScope) =>
+    method === WS_METHODS.serverBoardRefresh
+      ? session.authenticated && (session.permissions ?? session.scopes)?.includes(scope) === true
+      : sessionGrantsScope(session, scope);
   const atomsByEnvironment = Atom.family((environmentId: EnvironmentId | null) =>
     Atom.family((scopeKey: string) =>
       Atom.make((get) => {
@@ -29,7 +34,7 @@ function makeCommandPermissions<R, E>(
         return (
           result._tag !== "Failure" &&
           session !== null &&
-          scopes.every((scope) => sessionGrantsScope(session, scope))
+          scopes.every((scope) => grants(session, scope))
         );
       }),
     ),
@@ -55,7 +60,7 @@ function makeCommandPermissions<R, E>(
             Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
           );
           const missing = scopes.find(
-            (scope) => Option.isNone(session) || !sessionGrantsScope(session.value, scope),
+            (scope) => Option.isNone(session) || !grants(session.value, scope),
           );
           if (missing !== undefined) return yield* scopeRequiredError(missing);
         }),

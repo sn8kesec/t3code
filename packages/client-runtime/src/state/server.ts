@@ -1551,6 +1551,10 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     databaseStorage,
     databaseCompactionRecommendations,
+    boardRefresh: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:board-refresh",
+      tag: WS_METHODS.serverBoardRefresh,
+    }),
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",
       tag: WS_METHODS.serverReclaimDatabaseSpace,

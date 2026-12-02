@@ -13205,5 +13205,13 @@
   "a412636059265be1": "Inicie o Tailscale neste computador e ative o Tailscale Serve aqui.",
   "a054a05aa2f3120a": "Configurar MagicDNS e os certificados HTTPS",
   "d7f0876d8bb2aebd": "O Tailscale Serve está ativado no T3 Code. O endereço HTTPS aparece após a verificação.",
-  "3fb0bbdfb986a534": "Em um host com o aplicativo de desktop, ative o Tailscale HTTPS no T3 Code. Em um host com CLI, execute {command}. Para vincular, copie o endereço HTTPS antes de {path} na linha Pairing URL."
+  "3fb0bbdfb986a534": "Em um host com o aplicativo de desktop, ative o Tailscale HTTPS no T3 Code. Em um host com CLI, execute {command}. Para vincular, copie o endereço HTTPS antes de {path} na linha Pairing URL.",
+  "355d55d6f64d343f": "Atualizando o quadro…",
+  "42b55f61cd03cb13": "Carregando o quadro atualizado…",
+  "8c8160b81cd3c123": "Quadro atualizado",
+  "17586442837bd509": "A atualização do quadro não está configurada neste ambiente.",
+  "a1fa7e12b3eee32d": "A atualização do quadro ainda está pendente. Tente novamente para consultar o status.",
+  "a33e6add752c5fde": "A atualização terminou, mas não foi possível carregar o novo quadro.",
+  "82bdfe88ec8a281b": "Quadro atualizado com falhas em algumas fontes.",
+  "60582ac2306a6b1f": "Não foi possível atualizar o quadro. Tente novamente."
 }

@@ -37,6 +37,11 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   hostPressure: true,
   usageLimitsCommand: true,
 });
+export const boardRefreshAvailableAtom = Atom.family((environmentId: EnvironmentId | null) =>
+  Atom.make(
+    (get) => get(serverEnvironment.configValueAtom(environmentId))?.boardRefreshAvailable === true,
+  ),
+);
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
   serverEnvironment.updateStateAtom,

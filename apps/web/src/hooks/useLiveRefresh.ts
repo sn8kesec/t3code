@@ -77,6 +77,7 @@ export function useLiveRefresh(
     readonly key?: string;
     /** `null` turns off the periodic refresh, for a read too costly to repeat unasked. */
     readonly intervalMs?: number | null;
+    readonly refreshWhileIdle?: boolean;
     /**
      * Refresh every time the view is enabled unless it read within the floor, skipping the
      * first-read rule: for a view that stays mounted while hidden, so its mount-time read can be
@@ -90,6 +91,7 @@ export function useLiveRefresh(
     key,
     intervalMs = LIVE_REFRESH_INTERVAL_MS,
     refreshOnShow = false,
+    refreshWhileIdle = false,
   } = options;
   const runRefresh = useEffectEvent((viewId: string, now: number) => {
     if (refresh === null) return;
@@ -103,10 +105,12 @@ export function useLiveRefresh(
   useEffect(() => {
     if (!enabled) return;
     const read = (now: number) => runRefresh(viewId, now);
-    const visible = () => document.visibilityState === "visible";
+    // A focused desktop preview can report its document as hidden.
+    const visible = () =>
+      document.visibilityState === "visible" || (refreshWhileIdle && document.hasFocus());
     const onArrival = () => {
       const now = Date.now();
-      if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
+      if (!refreshWhileIdle && now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
       if (lastRefreshedAt === undefined) {
         lastRefreshedAtByView.set(viewId, now);
@@ -117,7 +121,14 @@ export function useLiveRefresh(
     const onInterval = () => {
       const now = Date.now();
       const lastRefreshedAt = lastRefreshedAtByView.get(viewId) ?? now;
-      if (shouldRefreshOnInterval({ visible: visible(), now, lastRefreshedAt, lastInteractedAt })) {
+      if (
+        shouldRefreshOnInterval({
+          visible: visible(),
+          now,
+          lastRefreshedAt,
+          lastInteractedAt: refreshWhileIdle ? now : lastInteractedAt,
+        })
+      ) {
         read(now);
       }
     };
@@ -132,6 +143,11 @@ export function useLiveRefresh(
       syncTimer();
     };
 
+    const onFocus = () => {
+      onArrival();
+      if (refreshWhileIdle && timer === undefined) syncTimer();
+    };
+
     const stopWatchingInteraction = watchInteraction(() => {
       onArrival();
       syncTimer();
@@ -144,13 +160,13 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
-    window.addEventListener("focus", onArrival);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", onArrival);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopWatchingInteraction();
     };
-  }, [enabled, viewId, intervalMs, refreshOnShow]);
+  }, [enabled, viewId, intervalMs, refreshOnShow, refreshWhileIdle]);
 }

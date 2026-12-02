@@ -1,5 +1,6 @@
 import {
   AuthEnvironmentMaintainScope,
+  AuthPreviewOperateScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
@@ -122,6 +123,51 @@ it("requires operate permission for tool updates even alongside a read-only chec
     AuthOrchestrationOperateScope,
   );
   expect(requiredScopeForDeviceList({ updateTool: "hub" })).toBe(AuthOrchestrationOperateScope);
+});
+
+describe("Board refresh authorization", () => {
+  const method = WS_METHODS.serverBoardRefresh;
+  const group = WsRpcGroup.omit(
+    ...[...WsRpcGroup.requests.keys()].filter(
+      (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+    ),
+  );
+
+  it.effect.each(["request", "status"] as const)("requires exact maintenance for %s", (op) =>
+    Effect.gen(function* () {
+      const authorized = {
+        schema: 1,
+        id: "board-test-id",
+        state: "queued",
+        lineage: "test",
+        generation: null,
+        sources: [],
+      } as const;
+      const handler = group.toLayerHandler(method, () => Effect.succeed(authorized));
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(handler, RpcAuthorization.layer([AuthEnvironmentMaintainScope])),
+        ),
+      );
+      expect(yield* client[method]({ id: authorized.id, op })).toEqual(authorized);
+      const readOnly = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handler,
+            RpcAuthorization.layer([
+              AuthFilesystemReadScope,
+              AuthOrchestrationOperateScope,
+              AuthPreviewOperateScope,
+            ]),
+          ),
+        ),
+      );
+      expect(yield* readOnly[method]({ id: authorized.id, op }).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthEnvironmentMaintainScope,
+      });
+    }),
+  );
 });
 
 describe("RPC scope middleware", () => {
