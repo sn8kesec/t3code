@@ -13219,5 +13219,13 @@
   "a412636059265be1": "在这台计算机上启动 Tailscale，然后在此开启 Tailscale Serve。",
   "a054a05aa2f3120a": "设置 MagicDNS 和 HTTPS 证书",
   "d7f0876d8bb2aebd": "T3 Code 已启用 Tailscale Serve。验证通过后会显示 HTTPS 地址。",
-  "3fb0bbdfb986a534": "如果主机使用桌面应用，请在 T3 Code 中启用 Tailscale HTTPS。如果主机使用 CLI，请运行 {command}。链接时，请复制 Pairing URL 行中 {path} 之前的 HTTPS 地址。"
+  "3fb0bbdfb986a534": "如果主机使用桌面应用，请在 T3 Code 中启用 Tailscale HTTPS。如果主机使用 CLI，请运行 {command}。链接时，请复制 Pairing URL 行中 {path} 之前的 HTTPS 地址。",
+  "355d55d6f64d343f": "正在刷新看板…",
+  "42b55f61cd03cb13": "正在加载已刷新的看板…",
+  "8c8160b81cd3c123": "看板已刷新",
+  "17586442837bd509": "此环境尚未配置看板刷新。",
+  "a1fa7e12b3eee32d": "看板仍在等待刷新。请重试以查看状态。",
+  "a33e6add752c5fde": "刷新已完成，但无法加载新看板。",
+  "82bdfe88ec8a281b": "看板已刷新，但部分数据源出现错误。",
+  "60582ac2306a6b1f": "看板刷新失败。请重试。"
 }

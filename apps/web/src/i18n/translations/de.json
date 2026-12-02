@@ -13205,5 +13205,13 @@
   "a412636059265be1": "Starte Tailscale auf diesem Rechner und aktiviere Tailscale Serve hier.",
   "a054a05aa2f3120a": "MagicDNS und HTTPS-Zertifikate einrichten",
   "d7f0876d8bb2aebd": "Tailscale Serve ist in T3 Code aktiviert. Die HTTPS-Adresse wird nach der Prüfung angezeigt.",
-  "3fb0bbdfb986a534": "Aktiviere Tailscale HTTPS auf einem Desktop-Host in T3 Code. Führe auf einem CLI-Host {command} aus. Kopiere zum Verknüpfen die HTTPS-Adresse vor {path} aus der Zeile Pairing URL."
+  "3fb0bbdfb986a534": "Aktiviere Tailscale HTTPS auf einem Desktop-Host in T3 Code. Führe auf einem CLI-Host {command} aus. Kopiere zum Verknüpfen die HTTPS-Adresse vor {path} aus der Zeile Pairing URL.",
+  "355d55d6f64d343f": "Übersicht wird aktualisiert…",
+  "42b55f61cd03cb13": "Aktualisierte Übersicht wird geladen…",
+  "8c8160b81cd3c123": "Übersicht aktualisiert",
+  "17586442837bd509": "Die Aktualisierung der Übersicht ist in dieser Umgebung nicht eingerichtet.",
+  "a1fa7e12b3eee32d": "Die Aktualisierung läuft noch. Versuche es erneut, um den Status zu prüfen.",
+  "a33e6add752c5fde": "Die Aktualisierung ist abgeschlossen, aber die neue Übersicht konnte nicht geladen werden.",
+  "82bdfe88ec8a281b": "Übersicht aktualisiert. Einige Quellen konnten nicht gelesen werden.",
+  "60582ac2306a6b1f": "Die Aktualisierung ist fehlgeschlagen. Versuche es erneut."
 }

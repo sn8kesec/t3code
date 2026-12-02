@@ -1,0 +1,158 @@
+import { useAtomValue } from "@effect/atom-react";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  BoardRefreshError,
+  type BoardPublishedView,
+  type BoardRefreshStatus,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { T } from "gt-react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+
+import { randomUUID } from "~/lib/utils";
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
+
+import { Button } from "../ui/button";
+
+const isBoardRefreshError = Schema.is(BoardRefreshError);
+const POLL_MS = 1_000;
+const JOB_WAIT_MS = 12 * 60_000;
+const PUBLICATION_WAIT_MS = 15_000;
+
+type RefreshState =
+  | { readonly phase: "idle" | "starting" | "unavailable" | "unregistered" | "timeout" }
+  | { readonly phase: "job"; readonly job: BoardRefreshStatus; readonly readBy: number };
+
+export function useBoardRefresh({
+  environmentId,
+  view,
+  reload,
+}: {
+  environmentId: EnvironmentId | null;
+  view: BoardPublishedView | null;
+  reload: () => void;
+}) {
+  const canRefresh = useAtomValue(serverEnvironment.boardRefresh.permissionAtom(environmentId));
+  const run = useAtomCommand(serverEnvironment.boardRefresh, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [state, setState] = useState<RefreshState>({ phase: "idle" });
+  const [publicationTimedOut, setPublicationTimedOut] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
+  const requestId = useRef<string | null>(null);
+  const reloadView = useEffectEvent(reload);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel in-flight reads when the environment-keyed Board unmounts
+  useEffect(() => {
+    return () => {
+      inFlight.current?.abort();
+      inFlight.current = null;
+    };
+  }, []);
+
+  const job = state.phase === "job" ? state.job : null;
+  const readBy = state.phase === "job" ? state.readBy : 0;
+  const published =
+    job?.generation != null &&
+    view !== null &&
+    view.lineage === job.lineage &&
+    view.generation >= job.generation;
+  const awaitingPublication = job?.generation != null && !published && !publicationTimedOut;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wait for the published file to catch up with the job result
+  useEffect(() => {
+    if (!awaitingPublication) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() >= readBy) setPublicationTimedOut(true);
+      else reloadView();
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [awaitingPublication, readBy]);
+
+  const start = async () => {
+    if (!canRefresh || environmentId === null || inFlight.current !== null || awaitingPublication)
+      return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    inFlight.current = controller;
+    const id = requestId.current ?? randomUUID();
+    requestId.current = id;
+    setPublicationTimedOut(false);
+    setState({ phase: "starting" });
+    const deadline = Date.now() + JOB_WAIT_MS;
+    const track = async () => {
+      let op: "request" | "status" = "request";
+      while (!signal.aborted) {
+        const result = await run({ environmentId, input: { id, op } }, { signal });
+        if (signal.aborted) return;
+        if (result._tag !== "Success") {
+          const error = squashAtomCommandFailure(result);
+          setState({
+            phase:
+              isBoardRefreshError(error) && error.reason === "unregistered"
+                ? "unregistered"
+                : "unavailable",
+          });
+          return;
+        }
+        const job = result.value;
+        setState({ phase: "job", job, readBy: Date.now() + PUBLICATION_WAIT_MS });
+        if (job.state !== "queued" && job.state !== "running") {
+          requestId.current = null;
+          if (job.generation !== null) reload();
+          return;
+        }
+        if (Date.now() >= deadline) {
+          setState({ phase: "timeout" });
+          return;
+        }
+        op = "status";
+        await new Promise<void>((resolve) => window.setTimeout(resolve, POLL_MS));
+      }
+    };
+    await track().catch(() => {
+      if (!signal.aborted) setState({ phase: "unavailable" });
+    });
+    if (inFlight.current === controller) inFlight.current = null;
+  };
+
+  if (!canRefresh) return null;
+
+  const running = state.phase === "starting" || job?.state === "queued" || job?.state === "running";
+  const failedSources =
+    job?.sources.filter(({ result }) => result !== "ok" && result !== "superseded") ?? [];
+  let status: ReactNode;
+  if (running) status = <T>Refreshing Board…</T>;
+  else if (awaitingPublication) status = <T>Loading refreshed Board…</T>;
+  else if (published && job?.state === "done" && failedSources.length === 0)
+    status = <T>Board refreshed</T>;
+  else if (state.phase === "unregistered")
+    status = <T>Board refresh is not configured on this environment.</T>;
+  else if (state.phase === "timeout")
+    status = <T>The Board refresh is still pending. Try again to check its status.</T>;
+  else if (publicationTimedOut && !published)
+    status = <T>The refresh finished, but the new Board could not be loaded.</T>;
+  else if (job?.state === "done" && failedSources.length > 0)
+    status = <T>Board refreshed with source failures.</T>;
+  else if (state.phase === "unavailable" || job !== null)
+    status = <T>Board refresh failed. Try again.</T>;
+
+  return {
+    status,
+    failedSources: failedSources.map(({ name }) => name),
+    button: (
+      <Button
+        size="sm"
+        variant="ghost"
+        className="[-webkit-app-region:no-drag]"
+        disabled={running || awaitingPublication}
+        onClick={() => void start()}
+      >
+        <T>Refresh</T>
+      </Button>
+    ),
+  };
+}

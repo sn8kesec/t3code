@@ -13213,5 +13213,13 @@
   "a412636059265be1": "Uruchom Tailscale na tym komputerze, a następnie włącz tutaj Tailscale Serve.",
   "a054a05aa2f3120a": "Skonfiguruj MagicDNS i certyfikaty HTTPS",
   "d7f0876d8bb2aebd": "Tailscale Serve jest włączony w T3 Code. Adres HTTPS pojawi się po weryfikacji.",
-  "3fb0bbdfb986a534": "Na hoście z aplikacją komputerową włącz Tailscale HTTPS w T3 Code. Na hoście z CLI uruchom {command}. Aby połączyć środowiska, skopiuj z wiersza Pairing URL adres HTTPS przed {path}."
+  "3fb0bbdfb986a534": "Na hoście z aplikacją komputerową włącz Tailscale HTTPS w T3 Code. Na hoście z CLI uruchom {command}. Aby połączyć środowiska, skopiuj z wiersza Pairing URL adres HTTPS przed {path}.",
+  "355d55d6f64d343f": "Odświeżanie tablicy…",
+  "42b55f61cd03cb13": "Wczytywanie odświeżonej tablicy…",
+  "8c8160b81cd3c123": "Tablica odświeżona",
+  "17586442837bd509": "W tym środowisku nie skonfigurowano odświeżania tablicy.",
+  "a1fa7e12b3eee32d": "Odświeżanie tablicy nadal trwa. Spróbuj ponownie, aby sprawdzić stan.",
+  "a33e6add752c5fde": "Odświeżanie zakończono, ale nie udało się wczytać nowej tablicy.",
+  "82bdfe88ec8a281b": "Tablica odświeżona, ale wystąpiły błędy w niektórych źródłach.",
+  "60582ac2306a6b1f": "Nie udało się odświeżyć tablicy. Spróbuj ponownie."
 }

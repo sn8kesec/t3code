@@ -13138,5 +13138,13 @@
   "a412636059265be1": "이 컴퓨터에서 Tailscale을 시작한 후 여기에서 Tailscale Serve를 켜세요.",
   "a054a05aa2f3120a": "MagicDNS 및 HTTPS 인증서 설정",
   "d7f0876d8bb2aebd": "T3 Code에서 Tailscale Serve가 활성화되어 있습니다. 확인이 완료되면 HTTPS 주소가 표시됩니다.",
-  "3fb0bbdfb986a534": "데스크톱 호스트에서는 T3 Code에서 Tailscale HTTPS를 켜세요. CLI 호스트에서는 {command}를 실행하세요. 연결할 때 Pairing URL 줄에서 {path} 앞에 있는 HTTPS 주소를 복사하세요."
+  "3fb0bbdfb986a534": "데스크톱 호스트에서는 T3 Code에서 Tailscale HTTPS를 켜세요. CLI 호스트에서는 {command}를 실행하세요. 연결할 때 Pairing URL 줄에서 {path} 앞에 있는 HTTPS 주소를 복사하세요.",
+  "355d55d6f64d343f": "보드 새로 고치는 중…",
+  "42b55f61cd03cb13": "갱신된 보드를 불러오는 중…",
+  "8c8160b81cd3c123": "보드를 새로 고쳤습니다",
+  "17586442837bd509": "이 환경에는 보드 새로 고침이 설정되어 있지 않습니다.",
+  "a1fa7e12b3eee32d": "보드 새로 고침이 아직 진행 중입니다. 다시 시도하여 상태를 확인하세요.",
+  "a33e6add752c5fde": "새로 고침은 끝났지만 새 보드를 불러오지 못했습니다.",
+  "82bdfe88ec8a281b": "보드를 새로 고쳤지만 일부 소스에서 오류가 발생했습니다.",
+  "60582ac2306a6b1f": "보드 새로 고침에 실패했습니다. 다시 시도하세요."
 }

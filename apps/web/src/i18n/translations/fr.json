@@ -13205,5 +13205,13 @@
   "a412636059265be1": "Démarrez Tailscale sur cette machine, puis activez Tailscale Serve ici.",
   "a054a05aa2f3120a": "Configurer MagicDNS et les certificats HTTPS",
   "d7f0876d8bb2aebd": "Tailscale Serve est activé dans T3 Code. Son adresse HTTPS s’affiche après vérification.",
-  "3fb0bbdfb986a534": "Sur un hôte avec l’application de bureau, activez Tailscale HTTPS dans T3 Code. Sur un hôte en ligne de commande, exécutez {command}. Pour créer le lien, copiez l’adresse HTTPS qui précède {path} dans la ligne Pairing URL."
+  "3fb0bbdfb986a534": "Sur un hôte avec l’application de bureau, activez Tailscale HTTPS dans T3 Code. Sur un hôte en ligne de commande, exécutez {command}. Pour créer le lien, copiez l’adresse HTTPS qui précède {path} dans la ligne Pairing URL.",
+  "355d55d6f64d343f": "Actualisation du tableau…",
+  "42b55f61cd03cb13": "Chargement du tableau actualisé…",
+  "8c8160b81cd3c123": "Tableau actualisé",
+  "17586442837bd509": "L’actualisation du tableau n’est pas configurée dans cet environnement.",
+  "a1fa7e12b3eee32d": "L’actualisation du tableau est toujours en cours. Réessayez pour consulter son état.",
+  "a33e6add752c5fde": "L’actualisation est terminée, mais le nouveau tableau n’a pas pu être chargé.",
+  "82bdfe88ec8a281b": "Tableau actualisé avec des erreurs dans certaines sources.",
+  "60582ac2306a6b1f": "L’actualisation du tableau a échoué. Réessayez."
 }

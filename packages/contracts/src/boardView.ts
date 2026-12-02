@@ -9,6 +9,34 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 
+const BoardRefreshId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/));
+
+export const BoardRefreshInput = Schema.Struct({
+  id: BoardRefreshId,
+  op: Schema.Literals(["request", "status"]),
+});
+export type BoardRefreshInput = typeof BoardRefreshInput.Type;
+
+export const BoardRefreshStatus = Schema.Struct({
+  schema: Schema.Literal(1),
+  id: BoardRefreshId,
+  state: Schema.Literals(["queued", "running", "done", "failed", "interrupted", "unknown"]),
+  lineage: Schema.NullOr(TrimmedNonEmptyString),
+  generation: Schema.NullOr(NonNegativeInt),
+  sources: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      result: Schema.Literals(["ok", "failed", "cancelled", "not_reached", "superseded"]),
+    }),
+  ),
+});
+export type BoardRefreshStatus = typeof BoardRefreshStatus.Type;
+
+export class BoardRefreshError extends Schema.TaggedError<BoardRefreshError>()(
+  "BoardRefreshError",
+  { reason: Schema.Literals(["unregistered", "job_unavailable", "invalid_response"]) },
+) {}
+
 const GitHubRepository = Schema.String.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/));
 
 const GitHubSourceIdentity = Schema.Struct({

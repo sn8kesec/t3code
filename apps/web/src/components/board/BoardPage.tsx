@@ -16,6 +16,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { BoardPanel } from "./BoardPanel";
+import { useBoardRefresh } from "./BoardRefresh";
 
 const BOARD_DIRECTORY = "~/.local/share/chief/board";
 const decodeView = Schema.decodeUnknownOption(Schema.fromJsonString(BoardPublishedView));
@@ -35,6 +36,10 @@ export function BoardPage({
 }) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentId = requestedEnvironmentId ?? primaryEnvironmentId;
+  return <BoardEnvironmentPage key={environmentId} environmentId={environmentId} />;
+}
+
+function BoardEnvironmentPage({ environmentId }: { environmentId: EnvironmentId | null }) {
   const environment = useEnvironment(environmentId);
   const access = useFilesystemReadAccess(environmentId);
   const canRead = environmentId !== null && access.canReadFiles;
@@ -78,7 +83,18 @@ export function BoardPage({
     published.refresh();
     if (needsFallback) markdown.refresh();
   };
-  useLiveRefresh(canRead ? reload : null, { enabled: canRead, key: `board-${environmentId}` });
+  useLiveRefresh(canRead && !loading ? reload : null, {
+    enabled: canRead,
+    key: `board-${environmentId}`,
+    intervalMs: 10_000,
+    refreshWhileIdle: true,
+  });
+
+  const refresh = useBoardRefresh({
+    environmentId: canRead && !hostMismatch ? environmentId : null,
+    view,
+    reload,
+  });
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -91,18 +107,28 @@ export function BoardPage({
             <span className="truncate text-xs text-muted-foreground">{environment.label}</span>
           )}
         </div>
-        {canRead && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="[-webkit-app-region:no-drag]"
-            onClick={reload}
-            disabled={loading}
-          >
-            <T>Reload</T>
-          </Button>
-        )}
+        {canRead &&
+          !hostMismatch &&
+          (refresh?.button ?? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="[-webkit-app-region:no-drag]"
+              onClick={reload}
+              disabled={loading}
+            >
+              <T>Reload</T>
+            </Button>
+          ))}
       </WorkspacePageHeader>
+      {refresh?.status && (
+        <BoardMessage>
+          {refresh.status}
+          {refresh.failedSources.length > 0 && (
+            <span className="block">{refresh.failedSources.join(", ")}</span>
+          )}
+        </BoardMessage>
+      )}
       {canRead && published.error !== null && (
         <BoardMessage role="alert">{published.error}</BoardMessage>
       )}

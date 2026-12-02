@@ -10,7 +10,8 @@ import { act, render } from "../../../test/render";
 
 type FileResult = AsyncResult.AsyncResult<ProjectReadFileResult, Error>;
 
-const { files, onRead } = vi.hoisted(() => ({
+const { files, onRead, onRefresh } = vi.hoisted(() => ({
+  onRefresh: vi.fn(),
   files: new Map<string, Atom.Atom<FileResult>>(),
   onRead: vi.fn<(environmentId: string, filename: string) => void>(),
 }));
@@ -38,6 +39,33 @@ vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
 }));
+
+const refreshPermission = Atom.make(false);
+
+vi.mock(import("~/state/server"), async (original) => {
+  const module = await original();
+  return {
+    ...module,
+    serverEnvironment: {
+      ...module.serverEnvironment,
+      boardRefresh: {
+        ...module.serverEnvironment.boardRefresh,
+        permissionAtom: () => refreshPermission,
+      },
+    },
+  };
+});
+
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const module = await original();
+  return {
+    ...module,
+    useAtomCommand: ((command, options) =>
+      command.label === "environment-data:server:board-refresh"
+        ? onRefresh
+        : module.useAtomCommand(command, options)) as typeof module.useAtomCommand,
+  };
+});
 
 import { BoardPage } from "./BoardPage";
 
@@ -212,4 +240,76 @@ it("preserves Markdown and its scroll position during a reload and reports a fai
   await expect.element(alert).toHaveTextContent("Markdown read failed");
   expect(heading.element().closest(".overflow-y-auto")).toBe(scroll);
   expect(scroll.scrollTop).toBe(250);
+});
+
+it("requests one job on the selected host and rereads the newly published Board", async () => {
+  const publication = (generation: number, decision: string) =>
+    file(
+      "board-view.json",
+      JSON.stringify({
+        schema: 1,
+        lineage: "fixture",
+        host: { environment: environmentId },
+        generation,
+        written: "2026-12-01T18:00:00Z",
+        sources: [],
+        hidden: [],
+        sections: {
+          move: [
+            {
+              id: "review-export",
+              decision,
+              reason: "",
+              who_acts_next: "you",
+              blocker: null,
+              lead: null,
+              pr: null,
+              stack: [],
+              folded_under: null,
+              notes: [],
+              depends_on: [],
+              stale: [],
+            },
+          ],
+          stuck: [],
+          working: [],
+          waiting: [],
+          closed: [],
+        },
+      }),
+    );
+  using fixture = setup(publication(1, "Previous generation"));
+  fixture.registry.set(refreshPermission, true);
+  onRefresh.mockReset();
+  onRefresh.mockImplementation(async ({ input }) => ({
+    _tag: "Success",
+    value: {
+      schema: 1,
+      id: input.id,
+      state: input.op === "request" ? "running" : "done",
+      lineage: "fixture",
+      generation: input.op === "request" ? null : 2,
+      sources: [],
+    },
+  }));
+  await using screen = await render(
+    <RegistryContext.Provider value={fixture.registry}>
+      <BoardPage requestedEnvironmentId={environmentId} />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByRole("heading", { name: "Previous generation" })).toBeVisible();
+  const button = screen.getByRole("button", { name: "Refresh", exact: true });
+  await button.click();
+  await expect.element(button).toBeDisabled();
+  await expect.element(screen.getByText("Refreshing Board…")).toBeVisible();
+  await expect.element(screen.getByText("Loading refreshed Board…")).toBeVisible();
+  expect(onRefresh.mock.calls.map(([call]) => call)).toEqual([
+    { environmentId, input: { id: expect.any(String), op: "request" } },
+    { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
+  ]);
+  await act(() => fixture.registry.set(fixture.view, publication(2, "New generation")));
+  await expect.element(screen.getByRole("heading", { name: "New generation" })).toBeVisible();
+  await expect.element(screen.getByText("Board refreshed", { exact: true })).toBeVisible();
+  await expect.element(button).toBeEnabled();
 });

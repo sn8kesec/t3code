@@ -60,6 +60,10 @@ openssl rand -hex 32
 
 Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
 
+## Chief Board refresh
+
+To enable the Chief Board's Refresh control on a host, set `T3CODE_CHIEF_BOARD_EXECUTABLE` in that host's server environment to the absolute path of its trusted Chief Board executable. Restart the server after setting it. T3 invokes that executable with the single argument `job` and sends the request on standard input. The publisher should write to the host user's `~/.local/share/chief/board` directory.
+
 ## Checks
 
 - `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, affected typechecks, nearby tests, and React Compiler coverage).
