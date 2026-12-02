@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   BoardRefreshError,
@@ -17,6 +19,9 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 
 const isBoardRefreshError = Schema.is(BoardRefreshError);
+const isTransportFailure = Schema.is(
+  Schema.Union([ConnectionTransientError, EnvironmentRpcUnavailableError]),
+);
 const POLL_MS = 1_000;
 const MAX_STATUS_INTERVAL_MS = 10_000;
 const MAX_STATUS_RETRIES = 3;
@@ -97,10 +102,11 @@ export function useBoardRefresh({
         if (signal.aborted) return;
         if (result._tag !== "Success") {
           const error = squashAtomCommandFailure(result);
-          const unregistered = isBoardRefreshError(error) && error.reason === "unregistered";
+          const reason = isBoardRefreshError(error) ? error.reason : null;
+          const retryable = reason === "job_unavailable" || isTransportFailure(error);
           if (
             current.acknowledged &&
-            !unregistered &&
+            retryable &&
             failures < MAX_STATUS_RETRIES &&
             Date.now() < deadline
           ) {
@@ -110,7 +116,7 @@ export function useBoardRefresh({
             continue;
           }
           setState({
-            phase: unregistered ? "unregistered" : current.acknowledged ? "timeout" : "unavailable",
+            phase: reason === "unregistered" ? "unregistered" : "unavailable",
           });
           return;
         }
@@ -121,11 +127,11 @@ export function useBoardRefresh({
           request.current = null;
           return;
         }
+        current.acknowledged = true;
         if (Date.now() >= deadline) {
           setState({ phase: "timeout" });
           return;
         }
-        current.acknowledged = true;
         await new Promise<void>((resolve) => window.setTimeout(resolve, interval));
         interval = Math.min(interval * 2, MAX_STATUS_INTERVAL_MS);
       }

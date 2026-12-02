@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { BoardRefreshError, EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -246,85 +246,95 @@ it("preserves Markdown and its scroll position during a reload and reports a fai
   expect(scroll.scrollTop).toBe(250);
 });
 
-it("retries the acknowledged job on the selected host and rereads its published generation", async () => {
-  const publication = (generation: number, decision: string) =>
-    file(
-      "board-view.json",
-      JSON.stringify({
-        schema: 1,
-        lineage: "fixture",
-        host: { environment: environmentId },
-        generation,
-        written: "2026-12-01T18:00:00Z",
-        sources: [],
-        hidden: [],
-        sections: {
-          move: [
-            {
-              id: "review-export",
-              decision,
-              reason: "",
-              who_acts_next: "you",
-              blocker: null,
-              lead: null,
-              pr: null,
-              stack: [],
-              folded_under: null,
-              notes: [],
-              depends_on: [],
-              stale: [],
-            },
-          ],
-          stuck: [],
-          working: [],
-          waiting: [],
-          closed: [],
+it.each(["job_unavailable", "invalid_response"] as const)(
+  "tracks an acknowledged job after %s on the selected host",
+  async (reason) => {
+    const publication = (generation: number, decision: string) =>
+      file(
+        "board-view.json",
+        JSON.stringify({
+          schema: 1,
+          lineage: "fixture",
+          host: { environment: environmentId },
+          generation,
+          written: "2026-12-01T18:00:00Z",
+          sources: [],
+          hidden: [],
+          sections: {
+            move: [
+              {
+                id: "review-export",
+                decision,
+                reason: "",
+                who_acts_next: "you",
+                blocker: null,
+                lead: null,
+                pr: null,
+                stack: [],
+                folded_under: null,
+                notes: [],
+                depends_on: [],
+                stale: [],
+              },
+            ],
+            stuck: [],
+            working: [],
+            waiting: [],
+            closed: [],
+          },
+        }),
+      );
+    using fixture = setup(publication(1, "Previous generation"));
+    fixture.registry.set(refreshPermission, true);
+    fixture.registry.set(boardRefreshAvailable, true);
+    onRefresh.mockReset();
+    let failStatusOnce = true;
+    onRefresh.mockImplementation(async ({ input }) => {
+      if (input.op === "status" && failStatusOnce) {
+        failStatusOnce = false;
+        return { _tag: "Failure", cause: Cause.fail(new BoardRefreshError({ reason })) };
+      }
+      return {
+        _tag: "Success",
+        value: {
+          schema: 1,
+          id: input.id,
+          state: input.op === "request" ? "running" : "done",
+          lineage: "fixture",
+          generation: input.op === "request" ? null : 2,
+          sources: [],
         },
-      }),
+      };
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={fixture.registry}>
+        <BoardPage requestedEnvironmentId={environmentId} />
+      </RegistryContext.Provider>,
     );
-  using fixture = setup(publication(1, "Previous generation"));
-  fixture.registry.set(refreshPermission, true);
-  fixture.registry.set(boardRefreshAvailable, true);
-  onRefresh.mockReset();
-  let failStatusOnce = true;
-  onRefresh.mockImplementation(async ({ input }) => {
-    if (input.op === "status" && failStatusOnce) {
-      failStatusOnce = false;
-      return { _tag: "Failure", cause: Cause.fail(new Error("Temporary connection failure")) };
-    }
-    return {
-      _tag: "Success",
-      value: {
-        schema: 1,
-        id: input.id,
-        state: input.op === "request" ? "running" : "done",
-        lineage: "fixture",
-        generation: input.op === "request" ? null : 2,
-        sources: [],
-      },
-    };
-  });
-  await using screen = await render(
-    <RegistryContext.Provider value={fixture.registry}>
-      <BoardPage requestedEnvironmentId={environmentId} />
-    </RegistryContext.Provider>,
-  );
 
-  await expect.element(screen.getByRole("heading", { name: "Previous generation" })).toBeVisible();
-  const button = screen.getByRole("button", { name: "Refresh", exact: true });
-  await button.click();
-  await expect.element(button).toBeDisabled();
-  await expect.element(screen.getByText("Refreshing Board…")).toBeVisible();
-  await expect
-    .element(screen.getByText("Loading refreshed Board…"), { timeout: 5_000 })
-    .toBeVisible();
-  expect(onRefresh.mock.calls.map(([call]) => call)).toEqual([
-    { environmentId, input: { id: expect.any(String), op: "request" } },
-    { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
-    { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
-  ]);
-  await act(() => fixture.registry.set(fixture.view, publication(2, "New generation")));
-  await expect.element(screen.getByRole("heading", { name: "New generation" })).toBeVisible();
-  await expect.element(screen.getByText("Board refreshed", { exact: true })).toBeVisible();
-  await expect.element(button).toBeEnabled();
-});
+    await expect
+      .element(screen.getByRole("heading", { name: "Previous generation" }))
+      .toBeVisible();
+    const button = screen.getByRole("button", { name: "Refresh", exact: true });
+    await button.click();
+    await expect.element(button).toBeDisabled();
+    await expect.element(screen.getByText("Refreshing Board…")).toBeVisible();
+    if (reason === "invalid_response") {
+      await expect.element(screen.getByText("Board refresh failed. Try again.")).toBeVisible();
+      expect(onRefresh).toHaveBeenCalledTimes(2);
+      await button.click();
+    }
+    await expect
+      .element(screen.getByText("Loading refreshed Board…"), { timeout: 5_000 })
+      .toBeVisible();
+    expect(onRefresh.mock.calls.map(([call]) => call)).toEqual([
+      { environmentId, input: { id: expect.any(String), op: "request" } },
+      { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
+      { environmentId, input: { id: onRefresh.mock.calls[0]![0].input.id, op: "status" } },
+    ]);
+    await act(() => fixture.registry.set(fixture.view, publication(2, "New generation")));
+    await expect.element(screen.getByRole("heading", { name: "New generation" })).toBeVisible();
+    await expect.element(screen.getByText("Board refreshed", { exact: true })).toBeVisible();
+    await expect.element(button).toBeEnabled();
+  },
+);
