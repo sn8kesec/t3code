@@ -50,6 +50,7 @@ const layerServices = Layer.mergeAll(
   ProjectionReplay.layer.pipe(Layer.provide(layerEventPersistence)),
   ProjectStore.layer,
   IdAllocator.layer,
+  NodeCrypto.layerDigest,
   ThreadCommandExecutor.layer,
   Layer.succeed(WorkspacePaths.WorkspacePaths, {
     normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
@@ -130,6 +131,92 @@ function nativeThreadCreated(projectId: ProjectId, threadId: ThreadId) {
     payload,
   };
 }
+
+it.effect(
+  "adopts an archived thread in place and restores it only on explicit project reactivation",
+  () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:lead-adoption");
+      const threadId = ThreadId.make("thread:maintainer");
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      yield* seedProject(projectId);
+      const created = nativeThreadCreated(projectId, threadId);
+      yield* sink.write({ events: [created] });
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("archive-original-lead"),
+            type: "thread.archived",
+            threadId,
+            occurredAt: created.occurredAt,
+            payload: { ...created.payload, archivedAt: created.occurredAt },
+          },
+        ],
+      });
+      const before = yield* service.getLead(projectId);
+      assert.equal(before.state, "needs_adoption");
+      const preview = yield* service.listLeadCandidates({ projectId });
+      assert.equal(preview.revision, before.revision);
+      assert.deepEqual(
+        preview.candidates.map((candidate) => candidate.threadId),
+        [threadId],
+      );
+      assert.isNotNull(preview.candidates[0]!.archivedAt);
+      const adopt = service.decideLead({
+        projectId,
+        revision: before.revision,
+        decision: { type: "adopt", threadId },
+      });
+      const adopted = yield* adopt;
+      assert.deepEqual(yield* adopt, adopted);
+      assert.equal(adopted.threadId, threadId);
+      assert.equal(adopted.availability, "archived");
+      assert.equal((yield* projections.getThread(threadId)).title, "Lead");
+      assert.deepEqual(
+        yield* sql`
+      SELECT previous_state, candidate_thread_id, candidate_title
+      FROM project_lead_adoption_backups WHERE project_id = ${projectId}
+    `,
+        [
+          {
+            previous_state: "needs_adoption",
+            candidate_thread_id: threadId,
+            candidate_title: threadId,
+          },
+        ],
+      );
+      assert.deepEqual(
+        yield* service.ensureLead({
+          projectId,
+          resolveModel: () => Effect.die("An archived binding must be preserved on open."),
+        }),
+        adopted,
+      );
+      yield* service.update({
+        projectId,
+        commandId: CommandId.make("archive-lead-project"),
+        archived: true,
+      });
+      yield* service.update({
+        projectId,
+        commandId: CommandId.make("restore-lead-project"),
+        archived: false,
+      });
+      assert.equal((yield* service.getLead(projectId)).availability, "available");
+      assert.isNull((yield* projections.getThread(threadId)).archivedAt);
+      const events = yield* sql`
+      SELECT event_type FROM orchestration_events WHERE command_id = 'restore-lead-project'
+      ORDER BY sequence
+    `;
+      assert.deepEqual(events, [
+        { event_type: "project.meta-updated" },
+        { event_type: "thread.unarchived" },
+      ]);
+    }).pipe(Effect.provide(layerServices.pipe(Layer.provideMerge(layerDatabase)))),
+);
 
 it.effect("retries a partial project deletion without repeating child events or cleanup", () =>
   Effect.gen(function* () {

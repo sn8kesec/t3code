@@ -5775,5 +5775,9 @@
   "5f2880bcab957d87": "Modo de planejamento",
   "177128d4193ea54a": "Não foi possível iniciar a implementação do plano.",
   "3bd1f95f0b24ee75": "Entrar no modo de planejamento",
-  "760f231320988ef3": "Não é possível alterar o modo de planejamento agora."
+  "760f231320988ef3": "Não é possível alterar o modo de planejamento agora.",
+  "879c44868ae31cbc": "Não foi possível abrir o Lead do projeto",
+  "e838c9a57fe889b2": "Abrir Lead",
+  "a5e0ba5fc12d1189": "O Lead está indisponível.",
+  "a029aa66c53e248f": "Escolha o Lead do projeto nas configurações da web ou do desktop."
 }

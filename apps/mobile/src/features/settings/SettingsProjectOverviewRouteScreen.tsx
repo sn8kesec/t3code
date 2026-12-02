@@ -5,7 +5,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
@@ -22,7 +22,7 @@ import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useThreadShells } from "../../state/entities";
+import { useEnvironmentServerConfig, useThreadShells } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   clearComposerDraft,
@@ -48,6 +48,61 @@ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-sto
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { m } from "../../i18n/messages";
+import { useOpenThreadLink } from "../threads/useOpenThreadLink";
+
+function OpenProjectLead({ member }: { readonly member: EnvironmentProject }) {
+  const gt = useGT();
+  const config = useEnvironmentServerConfig(member.environmentId);
+  const canRead = useEnvironmentScope(member.environmentId, AuthOrchestrationReadScope);
+  const canEdit = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
+  const openThread = useOpenThreadLink(member.environmentId);
+  const getLead = useAtomCommand(projectEnvironment.getLead, { reportFailure: false });
+  const ensureLead = useAtomCommand(projectEnvironment.ensureLead, { reportFailure: false });
+  const [pending, setPending] = useState(false);
+  if (!canRead || config?.environment.capabilities.projectLeads !== true) return null;
+
+  const open = () => {
+    setPending(true);
+    const run = async () => {
+      const result = await (canEdit ? ensureLead : getLead)({
+        environmentId: member.environmentId,
+        input: { projectId: member.id },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        Dialog.alert(gt("Could not open the project Lead"), errorDisplayMessage(error, m));
+      }
+      if (result._tag !== "Success") return;
+      const lead = result.value;
+      if (lead.threadId !== null && lead.availability !== "reconcile") {
+        openThread({ environmentId: member.environmentId, threadId: lead.threadId });
+        return;
+      }
+      Dialog.alert(
+        gt("The Lead is unavailable."),
+        lead.state === "needs_adoption" ||
+          lead.state === "conflict" ||
+          lead.state === "suppressed" ||
+          lead.availability === "reconcile"
+          ? gt("Choose the project Lead in web or desktop settings.")
+          : undefined,
+      );
+    };
+    void run()
+      .catch((error: unknown) => {
+        Dialog.alert(gt("Could not open the project Lead"), errorDisplayMessage(error, m));
+      })
+      .finally(() => setPending(false));
+  };
+  return (
+    <Button
+      label={gt("Open Lead")}
+      tone="secondary"
+      disabled={pending}
+      onPress={() => void open()}
+    />
+  );
+}
 
 export function SettingsProjectOverviewRouteScreen() {
   const gt = useGT();
@@ -429,6 +484,7 @@ function ProjectOverviewContent(props: {
               <Text className="text-sm leading-normal text-foreground-muted" selectable>
                 {member.workspaceRoot}
               </Text>
+              <OpenProjectLead member={member} />
               {props.members.length > 1 || props.hasOtherMembers ? (
                 <RemoveCheckoutAction
                   member={member}

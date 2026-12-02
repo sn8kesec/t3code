@@ -5,6 +5,7 @@ import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   CommandId,
+  EnvironmentId,
   ForwardCompatibleUnion,
   isUnknownUnionMember,
   IsoDateTime,
@@ -22,6 +23,77 @@ const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
 const PROJECT_WRITE_FILE_PATH_MAX_LENGTH = 512;
 const PROJECT_READ_FILE_PATH_MAX_LENGTH = 512;
+
+export const ProjectLeadState = Schema.Literals([
+  "needs_adoption",
+  "conflict",
+  "eligible",
+  "bound",
+  "replacement_pending",
+  "suppressed",
+]);
+export type ProjectLeadState = typeof ProjectLeadState.Type;
+
+export const ProjectLead = Schema.Struct({
+  projectId: ProjectId,
+  state: ProjectLeadState,
+  threadId: Schema.NullOr(ThreadId),
+  revision: NonNegativeInt,
+  availability: Schema.Literals(["available", "archived", "reconcile", "unavailable"]),
+});
+export type ProjectLead = typeof ProjectLead.Type;
+
+export const ProjectLeadInput = Schema.Struct({ projectId: ProjectId });
+
+export const ProjectLeadCandidate = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  branch: Schema.NullOr(Schema.String),
+  updatedAt: IsoDateTime,
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
+export type ProjectLeadCandidate = typeof ProjectLeadCandidate.Type;
+
+export const ProjectLeadCandidatesInput = Schema.Struct({
+  ...ProjectLeadInput.fields,
+  after: Schema.optional(ThreadId),
+});
+export type ProjectLeadCandidatesInput = typeof ProjectLeadCandidatesInput.Type;
+
+export const ProjectLeadCandidates = Schema.Struct({
+  ownerEnvironmentId: EnvironmentId,
+  version: Schema.Literal(1),
+  projectId: ProjectId,
+  revision: NonNegativeInt,
+  candidateVersion: TrimmedNonEmptyString,
+  candidates: Schema.Array(ProjectLeadCandidate),
+  nextAfter: Schema.NullOr(ThreadId),
+});
+export type ProjectLeadCandidates = typeof ProjectLeadCandidates.Type;
+
+export const ProjectLeadDecision = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("adopt"), threadId: ThreadId }),
+  Schema.Struct({
+    type: Schema.Literal("no_existing_lead"),
+    candidateVersion: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ type: Schema.Literals(["conflict", "suppress"]) }),
+]);
+export type ProjectLeadDecision = typeof ProjectLeadDecision.Type;
+
+export const ProjectLeadDecideInput = Schema.Struct({
+  ...ProjectLeadInput.fields,
+  version: Schema.Literal(1),
+  ownerEnvironmentId: EnvironmentId,
+  revision: NonNegativeInt,
+  decision: ProjectLeadDecision,
+});
+export type ProjectLeadDecideInput = typeof ProjectLeadDecideInput.Type;
+
+export class ProjectLeadError extends Schema.TaggedError<ProjectLeadError>()("ProjectLeadError", {
+  projectId: ProjectId,
+  message: Schema.String,
+}) {}
 
 export const ProjectScriptIcon = Schema.Literals([
   "play",

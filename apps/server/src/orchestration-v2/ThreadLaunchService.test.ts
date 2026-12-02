@@ -224,6 +224,11 @@ function makeHarness(options: HarnessOptions = {}) {
       bootstrap: () => Effect.die("unused"),
       update: () => Effect.die("unused"),
       delete: () => Effect.die("unused"),
+      getLead: () => Effect.die("unused"),
+      listLeadCandidates: () => Effect.die("unused"),
+      ensureLead: () => Effect.die("unused"),
+      decideLead: () => Effect.die("unused"),
+      listLeadWorkers: () => Effect.die("unused"),
       listPage: () => Effect.die("unused"),
       getById: (id) =>
         Effect.succeed(

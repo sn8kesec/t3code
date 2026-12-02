@@ -5,13 +5,18 @@ import type {
 } from "@t3tools/client-runtime/state/projects";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  ThreadId,
   type AuthEnvironmentScope,
   type AuthSessionState,
+  type ProjectLead,
+  type ProjectLeadCandidates,
+  type ProjectLeadCandidatesInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -49,6 +54,13 @@ const state = vi.hoisted(() => ({
       }) => Promise<AsyncResult.Success<void>>
     >(),
   confirm: vi.fn<() => Promise<boolean>>(),
+  ensureLead: vi.fn<() => Promise<AsyncResult.Success<ProjectLead>>>(),
+  listLeadCandidates:
+    vi.fn<
+      (request: {
+        input: ProjectLeadCandidatesInput;
+      }) => Promise<AsyncResult.Success<ProjectLeadCandidates>>
+    >(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
@@ -70,6 +82,8 @@ vi.mock(import("@t3tools/client-runtime/state/session"), async (original) => {
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({ environments })) as never,
+  useEnvironment: ((id: EnvironmentId) =>
+    environments.find((environment) => environment.environmentId === id) ?? null) as never,
   readEnvironment: ((id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id) ?? null) as never,
   usePrimaryEnvironmentId: () => primaryId,
@@ -92,12 +106,15 @@ vi.mock(import("~/state/projects"), async (original) => {
       ...actual.projectEnvironment,
       update: "update",
       delete: "delete",
+      ensureLead: "ensureLead",
+      listLeadCandidates: "listLeadCandidates",
     } as unknown as typeof actual.projectEnvironment,
   };
 });
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
+  useAtomCommand: ((command: "update" | "delete" | "ensureLead" | "listLeadCandidates") =>
+    state[command]) as never,
 }));
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -154,7 +171,10 @@ const environments = [primaryId, remoteId].map((environmentId) => ({
   serverConfig: {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     settings: DEFAULT_SERVER_SETTINGS,
-    environment: { platform: { machine: "server" }, capabilities: { projectOrganization: true } },
+    environment: {
+      platform: { machine: "server" },
+      capabilities: { projectOrganization: true, projectLeads: true },
+    },
   },
 }));
 const session = (scopes: ReadonlyArray<AuthEnvironmentScope>): AuthSessionState => ({
@@ -348,6 +368,54 @@ describe("project organization", () => {
       [remoteId, true],
     ]);
   });
+});
+
+describe("project Lead adoption", () => {
+  it.each([1, 2])(
+    "requires a complete candidate list when the last page has version %i",
+    async (version) => {
+      setup();
+      await grant(
+        primaryId,
+        AsyncResult.success(session([AuthOrchestrationReadScope, AuthOrchestrationOperateScope])),
+      );
+      const projectId = state.projects[0]!.id;
+      const after = ThreadId.make("thread:first-page");
+      state.ensureLead.mockResolvedValue(
+        AsyncResult.success({
+          projectId,
+          revision: 1,
+          state: "needs_adoption",
+          threadId: null,
+          availability: "unavailable",
+        }),
+      );
+      state.listLeadCandidates.mockImplementation(async ({ input }) =>
+        AsyncResult.success({
+          projectId,
+          ownerEnvironmentId: primaryId,
+          version: 1,
+          revision: 1,
+          candidateVersion: String(input.after === undefined ? 1 : version),
+          candidates: [],
+          nextAfter: input.after === undefined ? after : null,
+        }),
+      );
+
+      await using _screen = await mountPanel({ machine: primaryId });
+      const open = page.getByRole("button", { name: "Open Lead" });
+      const confirm = page.getByRole("button", { name: "Confirm no Lead exists" });
+      await open.click();
+      await expect.element(confirm).toBeDisabled();
+      await page.getByRole("button", { name: "Load more" }).click();
+      await expect.element(open).toBeEnabled();
+      if (version === 1) {
+        await expect.element(confirm).toBeEnabled();
+      } else {
+        await expect.element(confirm).not.toBeInTheDocument();
+      }
+    },
+  );
 });
 
 describe("project settings permissions", () => {

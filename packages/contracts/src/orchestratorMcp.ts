@@ -7,6 +7,7 @@ import {
   ContextTransferId,
   EnvironmentId,
   DelegatedTaskExecutionTimeoutMs,
+  GitRefName,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -299,6 +300,9 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  worktreeBase: Schema.optional(GitRefName).annotate({
+    description: "Create a separate worktree from this ref. Requires projectWorkers and a prompt.",
+  }),
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 
@@ -308,6 +312,7 @@ export const OrchestratorMcpCreateThreadsInput = Schema.Struct({
     Schema.isMaxLength(20),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  projectWorkers: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpCreateThreadsInput = typeof OrchestratorMcpCreateThreadsInput.Type;
 
@@ -391,6 +396,12 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadListInput = typeof OrchestratorMcpThreadListInput.Type;
 
+export const OrchestratorMcpListWorkersInput = Schema.Struct({
+  after: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpListWorkersInput = typeof OrchestratorMcpListWorkersInput.Type;
+
 /** state is null until the host is read. */
 export const OrchestratorMcpThreadPullRequest = Schema.Struct({
   ...ThreadPullRequestKey.fields,
@@ -450,6 +461,13 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
+
+export const OrchestratorMcpListWorkersResult = Schema.Struct({
+  projectId: ProjectId,
+  threads: Schema.Array(OrchestratorMcpThreadListItem),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorMcpListWorkersResult = typeof OrchestratorMcpListWorkersResult.Type;
 
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
