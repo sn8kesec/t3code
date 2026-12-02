@@ -9,6 +9,8 @@ import {
   OrchestratorMcpEnvironmentUnlinkResult,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
+  OrchestratorMcpListWorkersInput,
+  OrchestratorMcpListWorkersResult,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpDeleteScheduledTaskInput,
@@ -223,7 +225,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
+    "Create top-level threads in this checkout. The project Lead sets projectWorkers to track workers and worktreeBase to isolate a worker. Other threads inherit the checkout. For other worktree launches use t3_thread_launch.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
@@ -248,6 +250,21 @@ const ThreadListTool = Tool.make("t3_thread_list", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const ListWorkersTool = Tool.make("t3_project_workers", {
+  description:
+    "List this project's workers, including settled workers. Only the current Lead can call this. Read results by thread link. Pass nextCursor as after to continue.",
+  parameters: OrchestratorMcpListWorkersInput,
+  success: OrchestratorMcpListWorkersResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "List project workers")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
@@ -375,6 +392,7 @@ export const OrchestratorToolkit = Toolkit.make(
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
+  ListWorkersTool,
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,
