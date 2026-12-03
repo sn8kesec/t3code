@@ -602,6 +602,9 @@ it.effect("sql: a project's Lead thread is never a settlement candidate", () =>
       store.getSettlementCandidates(threadId).pipe(Effect.map((rows) => rows.map((row) => row.id)));
     assert.deepEqual(yield* ids(), [worker]);
     assert.deepEqual(yield* ids(lead), []);
+    yield* sql`UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
+      revision = 2 WHERE lead_thread_id = ${lead}`;
+    assert.deepEqual(new Set(yield* ids()), new Set([lead, worker]));
   }).pipe(Effect.provide(layerSql)),
 );
 

@@ -291,7 +291,11 @@ it.effect("rejects an automatic settle once its thread is the bound Lead", () =>
         ],
         effects: [],
       });
-    yield* settle("thread.auto-settle", "auto-settle-lead").pipe(Effect.flip);
+    const rejected = yield* settle("thread.auto-settle", "auto-settle-lead").pipe(Effect.flip);
+    assert.include(
+      String(rejected.cause ?? rejected),
+      "A project Lead never settles automatically.",
+    );
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     assert.equal((yield* projections.getThread(leadThreadId)).settledOverride, null);
     assert.isTrue((yield* settle("thread.settle", "settle-lead")).committed);
