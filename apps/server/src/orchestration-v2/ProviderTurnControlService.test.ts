@@ -449,19 +449,22 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
 
     yield* Effect.gen(function* () {
       const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
-      yield* control.steer({
-        threadId,
-        providerSessionId: sessionId,
-        providerThreadId: providerThread.id,
-        providerTurnId,
-        messageId: MessageId.make("message:steer-app-context"),
-      });
+      for (const message of ["message:steer-app-context", "message:steer-again"]) {
+        yield* control.steer({
+          threadId,
+          providerSessionId: sessionId,
+          providerThreadId: providerThread.id,
+          providerTurnId,
+          messageId: MessageId.make(message),
+        });
+      }
     }).pipe(Effect.provide(layerControl));
 
-    assert.equal(steered.length, 1);
-    assert.equal(
-      steered[0]!.message.text,
-      '[T3 Code: the agent in T3 thread "thread:steer-sender" sent this message, not the user.]\n\nWhat did the app report?',
+    const expectedText =
+      '[T3 Code: the agent in T3 thread "thread:steer-sender" sent this message, not the user.]\n\nWhat did the app report?';
+    assert.deepEqual(
+      steered.map(({ message }) => message.text),
+      [expectedText, expectedText],
     );
     assert.deepEqual("appContext" in steered[0]! ? steered[0].appContext : undefined, [
       {

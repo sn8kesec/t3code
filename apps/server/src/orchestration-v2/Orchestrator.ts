@@ -17137,6 +17137,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               replacementId,
               provision.selection,
               acceptedAt,
+              provision.runtimeMode,
             );
             const events = [
               yield* makeEvent(command, {

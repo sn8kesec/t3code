@@ -1212,12 +1212,25 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
 it.effect("creating a project through MCP refuses a model default instead of dropping it", () =>
   Effect.gen(function* () {
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const provisioned: ProjectId[] = [];
     const named: Array<{ readonly scripts?: readonly unknown[] }> = [];
     const dependencies = Layer.merge(
       harness.dependencies,
       Layer.mergeAll(
         Layer.mock(Project.ProjectService)({
-          create: () => Effect.die("the project was created without its model default"),
+          create: ({ projectId, workspaceRoot }) =>
+            Effect.succeed({ ...deletedProject(projectId), workspaceRoot, deletedAt: null }),
+          ensureLead: ({ projectId }) =>
+            Effect.sync(() => {
+              provisioned.push(projectId);
+              return {
+                projectId,
+                state: "eligible",
+                threadId: null,
+                revision: 0,
+                availability: "unavailable",
+              };
+            }),
           getById: (id) => Effect.succeedSome({ ...deletedProject(id), deletedAt: null }),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -1253,6 +1266,19 @@ it.effect("creating a project through MCP refuses a model default instead of dro
       });
     }
 
+    expect(provisioned).toEqual([]);
+    const existingFolder = yield* toolkit
+      .handle("t3_project_create", {
+        title: "Existing folder",
+        workspaceRoot: "/projects/existing",
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(existingFolder.at(-1)?.result).toMatchObject({
+      id: provisioned[0],
+      workspaceRoot: "/projects/existing",
+    });
+    expect(provisioned).toHaveLength(1);
+
     const accepted = yield* toolkit
       .handle("t3_project_create", { title: "client-target", defaultModelSelection: null })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
@@ -1261,6 +1287,7 @@ it.effect("creating a project through MCP refuses a model default instead of dro
       id: harness.projectId,
       defaultModelSelection: null,
     });
+    expect(provisioned.slice(1)).toEqual([harness.projectId]);
 
     // An empty scripts list is an override (no scripts), not a request for the defaults.
     for (const empty of [{ scripts: [] }, { trackedFolders: [] }]) {

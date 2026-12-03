@@ -82,11 +82,9 @@ import {
   type ProjectFileOperation,
   type ProjectMutation,
   type ProjectId,
-  type ModelSelection,
   ProjectLeadError,
   type ProjectLeadDecideInput,
   type ProjectLeadCandidatesInput,
-  isRuntimeModeAbove,
   ProjectListEntriesError,
   ProjectReadFileError,
   ProjectSearchContentsError,
@@ -248,14 +246,12 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
-import {
-  resolveProjectLeadModel,
-  ResolveProjectLeadReplacement,
-} from "./orchestration-v2/ProjectLeads.ts";
+import { ResolveProjectLeadReplacement } from "./orchestration-v2/ProjectLeads.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
+import * as ProjectLeadProvisioning from "./project/ProjectLeadProvisioning.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
@@ -2049,8 +2045,15 @@ export const layerWsRpc = (
         },
       );
 
+      const { resolveLeadModel, provisionLeadAfterCreate } = yield* ProjectLeadProvisioning.make;
+
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
+        return yield* mutateProjectWithClone(
+          projectService,
+          projectCloneTracker,
+          mutation,
+          provisionLeadAfterCreate,
+        );
       });
 
       const withProjectLeadError =
@@ -2059,32 +2062,6 @@ export const layerWsRpc = (
             projectId,
             message: userFacingDispatchErrorMessage(cause) ?? cause.message,
           });
-
-      const resolveLeadModel = Effect.fn("ws.projects.resolveLeadModel")(function* (project: {
-        readonly projectId: ProjectId;
-        readonly workspaceRoot: string;
-        readonly defaultModelSelection: ModelSelection | null;
-      }) {
-        const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-        if (maxRuntimeMode !== undefined && isRuntimeModeAbove("approval-required", maxRuntimeMode))
-          return null;
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProjectService.ProjectOperationError({
-                operation: "update-lead",
-                projectId: project.projectId,
-                cause,
-              }),
-          ),
-        );
-        return yield* resolveProjectLeadModel(
-          settings,
-          project,
-          yield* providerRegistry.getProviders,
-          providerRegistry.runtimeModeLimits,
-        );
-      });
 
       const resolveLeadReplacement: typeof ResolveProjectLeadReplacement.Service = Effect.fn(
         "ws.projects.resolveLeadReplacement",
@@ -3148,6 +3125,7 @@ export const layerWsRpc = (
                 Effect.andThen(projectEnrichment.invalidate([project.workspaceRoot])),
                 Effect.andThen(projectEnrichment.request(project.workspaceRoot)),
                 Effect.ignoreCause({ log: true }),
+                Effect.andThen(provisionLeadAfterCreate(project.projectId)),
               ),
           }),
         [WS_METHODS.projectsEnsureScratch]: () =>
@@ -3157,13 +3135,12 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.projectsCreateNew]: (input) =>
-          managedFolders
-            .createNamedProject(input)
-            .pipe(
-              Effect.mapError(
-                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
-              ),
+          managedFolders.createNamedProject(input).pipe(
+            Effect.tap(({ projectId }) => provisionLeadAfterCreate(projectId)),
+            Effect.mapError(
+              (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
             ),
+          ),
         [WS_METHODS.projectsCreateFromThread]: (input) =>
           scratchThreadPromotion
             .promote(input)

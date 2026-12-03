@@ -1051,7 +1051,7 @@ export const make = Effect.gen(function* () {
         const now = yield* DateTime.now;
         yield* commitLeadThread(
           lead,
-          makeProjectLeadThread(input.projectId, id, model.selection, now),
+          makeProjectLeadThread(input.projectId, id, model.selection, now, model.runtimeMode),
           "create",
           model.fallbackReason,
         );

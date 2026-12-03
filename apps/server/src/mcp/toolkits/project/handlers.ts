@@ -24,6 +24,7 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
+import * as ProjectLeadProvisioning from "../../../project/ProjectLeadProvisioning.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
@@ -594,6 +595,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   }),
               ),
             );
+          yield* (yield* ProjectLeadProvisioning.make).provisionLeadAfterCreate(created.projectId);
           const project = yield* projects
             .getById(created.projectId)
             .pipe(
@@ -617,6 +619,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const created = yield* projects
           .create({ ...input, workspaceRoot, commandId, projectId: ProjectId.make(commandId) })
           .pipe(Effect.mapError(projectFailure));
+        yield* (yield* ProjectLeadProvisioning.make).provisionLeadAfterCreate(created.id);
         return (yield* withSavedProjectSettingsAfterCreate)(created);
       }),
     // Linked work may bring the repository it works in; an existing

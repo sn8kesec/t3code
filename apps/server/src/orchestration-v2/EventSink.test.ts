@@ -43,7 +43,13 @@ it.effect.each([false, true])(
       const threadId = ThreadId.make("lead-deletion:before");
       const replacementId = ThreadId.make("lead-deletion:after");
       const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
-      const original = makeProjectLeadThread(projectId, threadId, selection, now);
+      const original = makeProjectLeadThread(
+        projectId,
+        threadId,
+        selection,
+        now,
+        "approval-required",
+      );
       yield* sql`
       INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
       VALUES (${projectId}, 'Work', '/tmp/lead-deletion', '[]', '2026-10-01', '2026-10-01')
@@ -87,7 +93,13 @@ it.effect.each([false, true])(
             type: "thread.created",
             threadId: replacementId,
             occurredAt: now,
-            payload: makeProjectLeadThread(projectId, replacementId, selection, now),
+            payload: makeProjectLeadThread(
+              projectId,
+              replacementId,
+              selection,
+              now,
+              "approval-required",
+            ),
           },
         ],
         effects: [],
@@ -118,7 +130,13 @@ it.effect("commits worker launch and settlement only under the current Lead's au
       VALUES (${projectId}, 'Work', '/tmp/worker-project', '[]', '2026-10-01', '2026-10-01')
     `;
     yield* sql`INSERT INTO project_leads (project_id, state) VALUES (${projectId}, 'eligible')`;
-    const lead = makeProjectLeadThread(projectId, leadThreadId, selection, now);
+    const lead = makeProjectLeadThread(
+      projectId,
+      leadThreadId,
+      selection,
+      now,
+      "approval-required",
+    );
     yield* sink.commitCommand({
       commandId: CommandId.make("create-worker-lead"),
       commandType: "thread.create",
@@ -167,7 +185,7 @@ it.effect("commits worker launch and settlement only under the current Lead's au
       ],
     });
     const worker = {
-      ...makeProjectLeadThread(projectId, workerId, selection, now),
+      ...makeProjectLeadThread(projectId, workerId, selection, now, "approval-required"),
       title: "Update tests",
     };
     const authority = { projectId, leadThreadId, revision: 1, providerInstanceId, runId };

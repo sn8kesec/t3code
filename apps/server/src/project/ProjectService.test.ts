@@ -15,7 +15,11 @@ import {
   type ProjectTrackedFolder,
   ProviderDriverKind,
   ProviderInstanceId,
+  SourceControlProviderKind,
+  SourceControlRepositoryError,
   type ServerProvider,
+  type ManagedPolicySummary,
+  type ProviderRuntimeModeLimit,
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -32,6 +36,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -54,10 +59,15 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import * as ProjectLeadProvisioning from "./ProjectLeadProvisioning.ts";
+import * as ProjectCloneTracker from "./ProjectCloneTracker.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import { mutateProjectWithClone } from "./ProjectMutation.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
@@ -272,7 +282,10 @@ it.effect("rejects a Lead decision when a thread is inserted before the candidat
         type: "thread.created" as const,
         threadId,
         occurredAt: now,
-        payload: { ...makeProjectLeadThread(projectId, threadId, selection, now), title: threadId },
+        payload: {
+          ...makeProjectLeadThread(projectId, threadId, selection, now, "approval-required"),
+          title: threadId,
+        },
       };
     };
     yield* service.create({
@@ -332,6 +345,183 @@ const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* 
   );
 });
 
+it.effect.each([
+  { name: "auto allowed", modes: ["approval-required", "auto"], expected: "auto" },
+  { name: "managed ceiling", ceiling: "approval-required", expected: "approval-required" },
+  { name: "provider without auto", modes: ["approval-required"], expected: "approval-required" },
+  { name: "folder blocks auto", blocked: "auto", expected: "approval-required" },
+  { name: "folder blocks approval", blocked: "approval-required", expected: null },
+  { name: "no provider", noProvider: true, expected: null },
+] as const)("creates an idle Lead after explicit project creation ($name)", (testCase) =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:provisioned");
+    const policy: ManagedPolicySummary | undefined =
+      "ceiling" in testCase
+        ? {
+            organization: "Example Corp",
+            lockedSettings: [],
+            limits: { maxRuntimeMode: testCase.ceiling },
+          }
+        : undefined;
+    const limits: ReadonlyArray<ProviderRuntimeModeLimit> =
+      "blocked" in testCase ? [{ mode: testCase.blocked, reason: "project-settings" }] : [];
+    const { provisionLeadAfterCreate } = yield* ProjectLeadProvisioning.make.pipe(
+      Effect.provide(
+        Layer.merge(
+          ServerSettings.layerTest({}, policy),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed(
+              "noProvider" in testCase
+                ? []
+                : [
+                    {
+                      ...claudeProvider,
+                      ...("modes" in testCase ? { supportedRuntimeModes: testCase.modes } : {}),
+                    },
+                  ],
+            ),
+            runtimeModeLimits: () => Effect.succeed(limits),
+          }),
+        ),
+      ),
+    );
+    const create = mutateProjectWithClone(
+      projects,
+      { discard: () => Effect.void },
+      {
+        type: "project.create",
+        commandId: CommandId.make("project:provisioned:create"),
+        projectId,
+        title: "Project",
+        workspaceRoot: "/work/provisioned",
+      },
+      provisionLeadAfterCreate,
+    );
+    assert.equal((yield* create).id, projectId);
+    assert.equal((yield* create).id, projectId);
+
+    const lead = yield* projects.getLead(projectId);
+    const threads = yield* sql`
+        SELECT thread_id, title, runtime_mode, active_provider_thread_id
+        FROM orchestration_v2_projection_threads WHERE project_id = ${projectId}
+      `;
+    if (testCase.expected === null) {
+      assert.equal(lead.state, "eligible");
+      assert.deepEqual(threads, []);
+    } else {
+      assert.equal(lead.availability, "available");
+      assert.isNotNull(lead.threadId);
+      assert.deepEqual(threads, [
+        {
+          thread_id: lead.threadId,
+          title: "Lead",
+          runtime_mode: testCase.expected,
+          active_provider_thread_id: null,
+        },
+      ]);
+    }
+    assert.deepEqual(yield* sql`SELECT run_id FROM orchestration_v2_projection_runs`, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("provisions the cloned project's Lead only after a successful retry", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:retry-clone");
+    const destinationPath = "/work/retry-clone";
+    const remoteUrl = "https://example.test/repo.git";
+    const shouldFailFirst = yield* Ref.make(true);
+    const provisioned = yield* Deferred.make<void>();
+    const { provisionLeadAfterCreate } = yield* ProjectLeadProvisioning.make.pipe(
+      Effect.provide(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([claudeProvider]),
+          runtimeModeLimits: ({ scanCwd }) =>
+            Effect.sync(() => {
+              assert.equal(scanCwd, destinationPath);
+              return [];
+            }),
+        }),
+      ),
+    );
+    const layerClones = ProjectCloneTracker.layer.pipe(
+      Layer.provide(
+        Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
+          prepareClone: ({ destinationPath }) =>
+            Effect.succeed({ destinationPath, remoteUrl, cloneUrl: remoteUrl, repository: null }),
+          cloneRepository: ({ destinationPath }) =>
+            Ref.getAndSet(shouldFailFirst, false).pipe(
+              Effect.flatMap((shouldFail) =>
+                shouldFail
+                  ? Effect.fail(
+                      new SourceControlRepositoryError({
+                        operation: "cloneRepository",
+                        provider: SourceControlProviderKind.make("unknown"),
+                        detail: "clone transfer failed",
+                      }),
+                    )
+                  : Effect.succeed({
+                      cwd: destinationPath,
+                      remoteUrl,
+                      repository: null,
+                    }),
+              ),
+            ),
+          discardClone: () => Effect.void,
+        }),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(
+        {
+          projectId,
+          title: "Project",
+          destinationPath,
+          createdAt: "2026-12-02T00:00:00.000Z",
+          remoteUrl,
+        },
+        {
+          createProject: ({ projectId, title, workspaceRoot }) =>
+            projects
+              .create({
+                commandId: CommandId.make("command:retry-clone:create"),
+                projectId,
+                title,
+                workspaceRoot,
+              })
+              .pipe(Effect.asVoid, Effect.orDie),
+          onCloned: ({ projectId }) =>
+            provisionLeadAfterCreate(projectId).pipe(
+              Effect.andThen(Deferred.succeed(provisioned, undefined)),
+              Effect.asVoid,
+            ),
+        },
+      );
+      yield* tracker.stream.pipe(
+        Stream.filter((clones) =>
+          clones.some((clone) => clone.projectId === projectId && clone.phase === "failed"),
+        ),
+        Stream.runHead,
+      );
+      assert.equal((yield* projects.getLead(projectId)).state, "eligible");
+      assert.deepEqual(yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads`, []);
+      assert.isTrue(yield* tracker.retry(projectId));
+      yield* Deferred.await(provisioned);
+      const lead = yield* projects.getLead(projectId);
+      assert.equal(lead.availability, "available");
+      assert.deepEqual(
+        yield* sql`SELECT thread_id, title FROM orchestration_v2_projection_threads WHERE project_id = ${projectId}`,
+        [{ thread_id: lead.threadId, title: "Lead" }],
+      );
+    }).pipe(Effect.provide(layerClones));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("ProjectService", (it) => {
   it.effect("provisions one Lead across concurrent opens and respects a suppressed binding", () =>
     Effect.gen(function* () {
@@ -379,7 +569,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         [
           {
             title: "Lead",
-            runtime_mode: "approval-required",
+            runtime_mode: "auto",
             interaction_mode: "default",
             active_provider_thread_id: null,
           },
@@ -429,6 +619,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         );
       assert.deepEqual(yield* resolve(settings), {
         selection: { instanceId: alternateClaude, ...opusHigh },
+        runtimeMode: "auto",
       });
       assert.deepEqual(
         yield* resolve({
@@ -436,7 +627,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           leadModelSelection: { instanceId: alternateClaude, ...opusHigh },
           projectSettingsOverrides: { [projectId]: { leadModelSelection: codexSelection } },
         }),
-        { selection: codexSelection },
+        { selection: codexSelection, runtimeMode: "auto" },
       );
     }),
   );
@@ -833,6 +1024,7 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.isTrue(first.created);
       assert.isFalse(second.created);
       assert.equal(second.project.id, first.project.id);
+      assert.isNull((yield* service.getLead(first.project.id)).threadId);
     }),
   );
 

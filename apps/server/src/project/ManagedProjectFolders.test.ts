@@ -3,6 +3,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProjectId,
   ThreadId,
   VcsProcessSpawnError,
@@ -20,13 +23,23 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ScratchThreadPromotion from "./ScratchThreadPromotion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as ProjectHandlers from "../mcp/toolkits/project/handlers.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -98,6 +111,8 @@ const withScratch = <A, E>(
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
     | NodeServices.NodeServices
+    | ServerSettings.ServerSettingsService
+    | SqlClient.SqlClient
     | Scope.Scope
   >,
   options?: HarnessOptions,
@@ -238,11 +253,64 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
       const scratchProjects = snapshot.projects.filter((project) => project.workspaceRoot === root);
       assert.lengthOf(scratchProjects, 1);
       assert.equal(scratchProjects[0]?.title, "No project");
+      assert.isNull((yield* projects.getLead(again.projectId)).threadId);
       assert.deepEqual(scratchProjects[0]?.projectIcon, {
         kind: "lucide",
         name: "message-square-dashed",
         color: "gray",
       });
+    }),
+  ),
+);
+
+it.effect("promotes a scratch thread without creating a Lead", () =>
+  withScratch(() =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const { projectId: scratchId } = yield* scratch.ensureScratchProject;
+      const threadId = ThreadId.make("scratch-thread-to-promote");
+      const workspaceRoot = Option.getOrThrow(
+        yield* scratch.folderForThread({
+          projectId: scratchId,
+          threadId,
+          text: "Project from scratch",
+        }),
+      );
+      let movedTo: ProjectId | undefined;
+      const layerPromotion = ScratchThreadPromotion.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  id: threadId,
+                  projectId: scratchId,
+                  worktreePath: workspaceRoot,
+                  title: "Project from scratch",
+                } as never),
+              readShellSnapshot: () =>
+                Effect.succeed(Effect.succeed({ threads: [], archivedThreads: [] } as never)),
+              getThreadRecords: () => Effect.succeed({ runs: [], runtimeRequests: [] } as never),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  if (command.type === "thread.project.adopt-folder") movedTo = command.projectId;
+                  return {} as never;
+                }),
+            }),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+              moveThreadTasks: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      const { projectId } = yield* ScratchThreadPromotion.ScratchThreadPromotion.pipe(
+        Effect.flatMap((service) => service.promote({ threadId })),
+        Effect.provide(layerPromotion.pipe(Layer.provide(NodeCrypto.layer))),
+      );
+
+      assert.equal(movedTo, projectId);
+      assert.isNull((yield* projects.getLead(projectId)).threadId);
     }),
   ),
 );
@@ -423,6 +491,84 @@ const TEST_IDENTITY = {
 
 const gitOutput = (cwd: string, args: ReadonlyArray<string>) =>
   git(cwd, args).pipe(Effect.map((result) => result.stdout.trim()));
+
+it.effect("creates one idle Lead through each MCP project creation form", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const projects = yield* ProjectService.ProjectService;
+        const sql = yield* SqlClient.SqlClient;
+        const workspaceRoot = path.join(baseDir, "existing");
+        yield* fileSystem.makeDirectory(workspaceRoot);
+        const dependencies = Layer.mergeAll(
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagement.ThreadManagementService)({}),
+          Layer.succeed(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("lead-test"),
+            requestNamespace: "client:lead-test",
+            thread: undefined,
+            client: { sessionId: "lead-test", label: "MCP test", access: "full-access" },
+            issuedAt: 0,
+            capabilities: new Set(["orchestration" as const]),
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: true,
+                installed: true,
+                version: null,
+                status: "ready",
+                auth: { status: "authenticated" },
+                checkedAt: "2026-12-02T00:00:00.000Z",
+                models: [],
+                slashCommands: [],
+                skills: [],
+              },
+            ]),
+            runtimeModeLimits: () => Effect.succeed([]),
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          const toolkit = yield* ProjectToolkit;
+          for (const input of [{ title: "Existing", workspaceRoot }, { title: "Scaffolded" }]) {
+            const results = yield* toolkit
+              .handle("t3_project_create", input)
+              .pipe(Stream.unwrap, Stream.runCollect);
+            const project = results.at(-1)?.result;
+            if (project === undefined || !("id" in project)) {
+              return yield* Effect.die(
+                new Error(`Project creation failed: ${JSON.stringify(project)}`),
+              );
+            }
+            const lead = yield* projects.getLead(project.id);
+            assert.equal(lead.availability, "available");
+            assert.isNotNull(lead.threadId);
+            assert.deepEqual(
+              yield* sql`
+                SELECT thread_id AS id, title, active_provider_thread_id
+                FROM orchestration_v2_projection_threads WHERE project_id = ${project.id}
+              `,
+              [{ id: lead.threadId, title: "Lead", active_provider_thread_id: null }],
+            );
+          }
+          assert.deepEqual(yield* sql`SELECT run_id FROM orchestration_v2_projection_runs`, []);
+        }).pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provideMerge(dependencies),
+            ),
+          ),
+        );
+      }),
+    ),
+  ),
+);
 
 it.effect("starts a named project as a committed repository, and suffixes a taken name", () =>
   withScratch(({ baseDir }) =>

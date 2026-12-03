@@ -2,6 +2,7 @@ import {
   DEFAULT_LEAD_MODEL_PREFERENCE,
   PROVIDER_DISPLAY_NAMES,
   TurnItemId,
+  isRuntimeModeAbove,
   type ProjectId,
   type ProjectLead,
   type ProjectLeadState,
@@ -10,6 +11,7 @@ import {
   type OrchestrationV2DomainEvent,
   type ProviderInstanceId,
   type RunId,
+  type RuntimeMode,
   type ServerProvider,
   type ServerSettings,
   type ThreadId,
@@ -21,6 +23,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { providerRuntimeMode } from "./RuntimePolicy.ts";
 
 interface ProjectLeadRow {
   readonly state: ProjectLeadState;
@@ -52,6 +55,7 @@ export const CurrentLeadWorkerCommand = Context.Reference<ProjectLeadWorkerComma
 
 export interface ProjectLeadModel {
   readonly selection: ModelSelection;
+  readonly runtimeMode: "approval-required" | "auto";
   readonly fallbackReason?: string;
 }
 
@@ -74,7 +78,9 @@ export const resolveProjectLeadModel = Effect.fn("ProjectLeads.resolveModel")(fu
   },
   providers: ReadonlyArray<ServerProvider>,
   runtimeModeLimits: ProviderRegistry["Service"]["runtimeModeLimits"],
+  maxRuntimeMode?: RuntimeMode,
 ) {
+  if (isRuntimeModeAbove("approval-required", maxRuntimeMode)) return null;
   const { projectId, workspaceRoot } = project;
   const { leadModelSelection, defaultModelSelection } = resolveProjectSettings(
     settings,
@@ -90,14 +96,25 @@ export const resolveProjectLeadModel = Effect.fn("ProjectLeads.resolveModel")(fu
   const available = providers.filter((provider) =>
     isLeadProviderAvailable(settings, projectId, provider),
   );
-  const supportsApproval = (instanceId: ProviderInstanceId) =>
-    runtimeModeLimits({ instanceId, scanCwd: workspaceRoot }).pipe(
-      Effect.map((limits) => !limits.some(({ mode }) => mode === "approval-required")),
-    );
+  const resolveRuntimeMode = Effect.fnUntraced(function* (provider: ServerProvider) {
+    const limits = yield* runtimeModeLimits({
+      instanceId: provider.instanceId,
+      scanCwd: workspaceRoot,
+    });
+    if (limits.some(({ mode }) => mode === "approval-required")) return null;
+    return !isRuntimeModeAbove("auto", maxRuntimeMode) &&
+      providerRuntimeMode("auto", provider.supportedRuntimeModes) === "auto" &&
+      !limits.some(({ mode }) => mode === "auto")
+      ? "auto"
+      : "approval-required";
+  });
 
   for (const provider of preferred) {
-    if (!available.includes(provider) || !(yield* supportsApproval(provider.instanceId))) continue;
+    if (!available.includes(provider)) continue;
+    const runtimeMode = yield* resolveRuntimeMode(provider);
+    if (runtimeMode === null) continue;
     return {
+      runtimeMode,
       selection: leadModelSelection ?? {
         instanceId: provider.instanceId,
         model: preference.model,
@@ -113,7 +130,9 @@ export const resolveProjectLeadModel = Effect.fn("ProjectLeads.resolveModel")(fu
       provider.models.find((candidate) => candidate.isDefault && !candidate.isCustom)?.slug ??
       provider.models.find((candidate) => !candidate.isCustom)?.slug ??
       provider.models[0]?.slug;
-    if (model === undefined || !(yield* supportsApproval(provider.instanceId))) continue;
+    if (model === undefined) continue;
+    const runtimeMode = yield* resolveRuntimeMode(provider);
+    if (runtimeMode === null) continue;
     const preferredProvider =
       leadModelSelection === null
         ? (PROVIDER_DISPLAY_NAMES[preference.driver] ?? preference.driver)
@@ -128,6 +147,7 @@ export const resolveProjectLeadModel = Effect.fn("ProjectLeads.resolveModel")(fu
       : "unavailable for this project";
     return {
       selection: defaultModelSelection ?? { instanceId: provider.instanceId, model },
+      runtimeMode,
       fallbackReason: `${preferredProvider} (${leadModelSelection?.model ?? preference.model}) is ${reason}. This Lead started with ${model}.`,
     } satisfies ProjectLeadModel;
   }
@@ -170,6 +190,7 @@ export function makeProjectLeadThread(
   id: ThreadId,
   modelSelection: ModelSelection,
   now: DateTime.Utc,
+  runtimeMode: ProjectLeadModel["runtimeMode"],
 ): OrchestrationV2AppThread {
   return {
     id,
@@ -180,7 +201,7 @@ export function makeProjectLeadThread(
     creationSource: "server",
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
-    runtimeMode: "approval-required",
+    runtimeMode,
     interactionMode: "default",
     branch: null,
     worktreePath: null,

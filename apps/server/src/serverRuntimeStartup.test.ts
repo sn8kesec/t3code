@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
   CommandId,
+  ThreadId,
   EnvironmentId,
   type ServerLifecycleStreamEvent,
 } from "@t3tools/contracts";
@@ -49,6 +50,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 
 it.effect.each([
+  "existing-welcome-thread",
   "disabled-codex",
   "disabled-default",
   "launch-failure",
@@ -57,6 +59,12 @@ it.effect.each([
 ] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("bootstrap-project");
+    const firstThreadId = ThreadId.make("first-existing-thread");
+    const existingThreads = [firstThreadId, ThreadId.make("second-existing-thread")].map((id) => ({
+      id,
+      projectId,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+    }));
     const instanceId = ProviderInstanceId.make(
       scenario === "disabled-default" ? "custom" : "codex",
     );
@@ -182,8 +190,9 @@ it.effect.each([
                 }),
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
-        countThreads: () => Effect.succeed(0),
-        listActiveShellIndex: () => Effect.succeed([]),
+        countThreads: () => Effect.succeed(scenario === "existing-welcome-thread" ? 2 : 0),
+        listActiveShellIndex: () =>
+          Effect.succeed(scenario === "existing-welcome-thread" ? (existingThreads as never) : []),
       }),
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
@@ -236,7 +245,10 @@ it.effect.each([
             welcome.payload.bootstrapProjectId,
             scenario === "project-refused" ? undefined : projectId,
           );
-          assert.isUndefined(welcome.payload.bootstrapThreadId);
+          assert.equal(
+            welcome.payload.bootstrapThreadId,
+            scenario === "existing-welcome-thread" ? firstThreadId : undefined,
+          );
         }
       }
     }).pipe(

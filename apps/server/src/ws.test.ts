@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  CommandId,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -195,6 +196,7 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import {
   layerWsRpc,
   resolveOpenDiscoveryForConfig,
@@ -942,6 +944,132 @@ const layerConfigSources = Layer.mergeAll(
     ),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("project creation RPC binds a single idle Lead", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const browser = yield* ServerBrowser.ServerBrowser;
+    const projectId = ProjectId.make("project:rpc-lead");
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-02T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+      supportedRuntimeModes: ["approval-required", "auto"],
+    };
+    const projectLayer = RuntimeLayer.layerProjectService.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(WorkspacePaths.WorkspacePaths)({
+            normalizeWorkspaceRoot: (root) => Effect.succeed(root),
+          }),
+          Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({
+            invalidate: () => Effect.void,
+            getAvailable: () =>
+              Effect.succeed({
+                repositoryIdentity: null,
+                faviconPath: null,
+                repositoryIdentityResolved: true,
+              }),
+          }),
+        ),
+      ),
+    );
+    const projectContext = yield* Layer.build(projectLayer);
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.succeed(
+        ProjectService.ProjectService,
+        Context.get(projectContext, ProjectService.ProjectService),
+      ),
+      Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+        enqueueCommand: (effect) => effect,
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([provider]),
+        runtimeModeLimits: () => Effect.succeed([]),
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const rpcs = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (
+          tag,
+        ): tag is Exclude<
+          keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.projectsMutate | typeof WS_METHODS.projectsGetLead
+        > => tag !== WS_METHODS.projectsMutate && tag !== WS_METHODS.projectsGetLead,
+      ),
+    );
+    const scopes = [AuthOrchestrationOperateScope, AuthOrchestrationReadScope];
+    const client = yield* RpcTest.makeClient(rpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("project-lead-test"),
+            subject: "project-lead-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          {},
+          browser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+    const mutation = {
+      type: "project.create",
+      commandId: CommandId.make("rpc-lead-create"),
+      projectId,
+      title: "Project",
+      workspaceRoot: "/work/project-rpc",
+    } as const;
+    yield* client[WS_METHODS.projectsMutate](mutation);
+    yield* client[WS_METHODS.projectsMutate](mutation);
+    const lead = yield* client[WS_METHODS.projectsGetLead]({ projectId });
+    assert.equal(lead.availability, "available");
+    assert.isNotNull(lead.threadId);
+    assert.deepEqual(
+      yield* sql`
+        SELECT thread_id, title, runtime_mode, active_provider_thread_id
+        FROM orchestration_v2_projection_threads WHERE project_id = ${projectId}
+      `,
+      [
+        {
+          thread_id: lead.threadId,
+          title: "Lead",
+          runtime_mode: "auto",
+          active_provider_thread_id: null,
+        },
+      ],
+    );
+    assert.deepEqual(yield* sql`SELECT run_id FROM orchestration_v2_projection_runs`, []);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        layerConfigSources,
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
 );
 
 it.live.each([

@@ -64,6 +64,8 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { withProjectLeadNote } from "./ProjectLeadPrompt.ts";
+import { planClaudeSkillDispatch } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -104,6 +106,15 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
+const getUnboundProjectLead: ProjectService.ProjectService["Service"]["getLead"] = (projectId) =>
+  Effect.succeed({
+    projectId,
+    state: "eligible",
+    threadId: null,
+    revision: 0,
+    availability: "unavailable",
+  });
+
 const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
   Layer.mergeAll(
     Path.layer,
@@ -207,6 +218,7 @@ function startWithMissingWorktree(
           listLocalBranchNames,
         }),
         Layer.mock(ProjectService.ProjectService)({
+          getLead: getUnboundProjectLead,
           getById: () =>
             Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
         }),
@@ -334,6 +346,7 @@ const layerRestoreLeaseTest = layerThreadWorktreeRestore.pipe(
         listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
       }),
       Layer.mock(ProjectService.ProjectService)({
+        getLead: getUnboundProjectLead,
         getById: () =>
           Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
       }),
@@ -412,6 +425,7 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
             }),
             Layer.mock(ProjectService.ProjectService)({
+              getLead: getUnboundProjectLead,
               getById: () =>
                 Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
             }),
@@ -460,6 +474,7 @@ it.each([
             ServerSettings.layerTest(),
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(ProjectService.ProjectService)({
+              getLead: getUnboundProjectLead,
               getById: () =>
                 Effect.succeedSome({
                   workspaceRoot: input.workspaceRoot ?? "/tmp/t3-home/scratch",
@@ -477,6 +492,7 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly manualContinuation?: boolean;
+  readonly leadThread?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
   readonly nativeGoals?: boolean;
@@ -1402,6 +1418,14 @@ function makeLocalCommandHarness(input: {
             })
           : Layer.succeed(GitWorkflow.GitWorkflowService, input.gitWorkflow),
         Layer.mock(ProjectService.ProjectService)({
+          getLead: (projectId) =>
+            Effect.succeed({
+              projectId,
+              state: "bound",
+              threadId: input.leadThread ? threadId : ThreadId.make("project-lead"),
+              revision: 1,
+              availability: "available",
+            }),
           getById: () =>
             Effect.succeedSome({
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
@@ -2466,6 +2490,55 @@ effectIt.effect.each([
       },
     );
     expect(source).toBe(input.source);
+  }),
+);
+
+effectIt.effect.each([
+  {
+    leadThread: true,
+    text: "What's your role?",
+    expected: withProjectLeadNote("What's your role?"),
+  },
+  { leadThread: false, text: "What's your role?", expected: "What's your role?" },
+  { leadThread: true, text: "$deploy ship it", expected: withProjectLeadNote("$deploy ship it") },
+  {
+    leadThread: true,
+    text: "",
+    resume: "prompted",
+    expected: withInlineContext(
+      "SIDE_CHAT_CONTEXT",
+      withProjectLeadNote("Continue where you left off."),
+    ),
+  },
+  { leadThread: true, text: "", resume: "native", expected: "" },
+] as const)("identifies the project Lead when the turn sends a prompt: %j", (testCase) =>
+  Effect.gen(function* () {
+    const resume = "resume" in testCase ? testCase.resume : undefined;
+    const harness = makeLocalCommandHarness({
+      text: testCase.text,
+      leadThread: testCase.leadThread,
+      manualContinuation: resume !== undefined,
+      sideChat: { contextRun: resume === "prompted" ? "current" : "delivered" },
+    });
+    yield* harness.start;
+    expect(harness.startTurn.mock.calls.map(([turn]) => turn.message.text)).toEqual([
+      testCase.expected,
+    ]);
+    const turn = harness.startTurn.mock.calls[0]?.[0];
+    expect(turn?.resume === true).toBe(resume === "native");
+    if (testCase.text.startsWith("$deploy")) {
+      const skills = new Map([["deploy", { path: "/skills/deploy/SKILL.md" }]]);
+      expect(planClaudeSkillDispatch(turn!.message.text, skills)?.commandText).toBe(
+        "/deploy ship it",
+      );
+    }
+    if (resume === "prompted") {
+      const context = withInlineContext("SIDE_CHAT_CONTEXT", "");
+      expect(turn?.inlineContextLength).toBe(context.length);
+      expect(turn?.message.text.slice(turn.inlineContextLength)).toBe(
+        withProjectLeadNote("Continue where you left off."),
+      );
+    }
   }),
 );
 

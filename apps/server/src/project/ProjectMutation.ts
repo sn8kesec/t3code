@@ -1,4 +1,4 @@
-import { type ProjectMutation } from "@t3tools/contracts";
+import { type ProjectId, type ProjectMutation } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { type ProjectCloneTracker } from "./ProjectCloneTracker.ts";
@@ -65,16 +65,25 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
   }
 });
 
-// A disconnect after deletion commits must not leave the in-memory clone record behind.
 export const mutateProjectWithClone = Effect.fn("mutateProjectWithClone")(function* (
   projects: ProjectMutations,
   clones: Pick<ProjectCloneTracker["Service"], "discard">,
   mutation: ProjectMutation,
+  provisionLeadAfterCreate?: (projectId: ProjectId) => Effect.Effect<void>,
 ) {
-  if (mutation.type !== "project.delete")
-    return yield* projectMutationOperation(projects, mutation);
-  return yield* projectMutationOperation(projects, mutation).pipe(
-    Effect.tap(() => clones.discard(mutation.projectId)),
-    Effect.uninterruptible,
-  );
+  const operation = projectMutationOperation(projects, mutation);
+  switch (mutation.type) {
+    case "project.create":
+      return yield* operation.pipe(
+        Effect.tap(() => provisionLeadAfterCreate?.(mutation.projectId) ?? Effect.void),
+      );
+    case "project.delete":
+      // A disconnect after deletion commits must not leave the in-memory clone record behind.
+      return yield* operation.pipe(
+        Effect.tap(() => clones.discard(mutation.projectId)),
+        Effect.uninterruptible,
+      );
+    case "project.update":
+      return yield* operation;
+  }
 });

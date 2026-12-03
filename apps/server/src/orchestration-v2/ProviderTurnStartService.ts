@@ -73,6 +73,7 @@ import {
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
+import { withProjectLeadNote } from "./ProjectLeadPrompt.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1344,9 +1345,25 @@ export const layer: Layer.Layer<
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
+      const providerCommand = isProviderCommand(providerMessage);
+      const addLeadNote = Effect.fnUntraced(function* (text: string) {
+        if (goalCommand || providerCommand || slashCommand) return text;
+        const lead = yield* projects
+          .getLead(projection.thread.projectId)
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Unable to read the project Lead for turn start", cause).pipe(
+                Effect.as(null),
+              ),
+            ),
+          );
+        return lead?.availability === "available" && lead.threadId === projection.thread.id
+          ? withProjectLeadNote(text)
+          : text;
+      });
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+        run.outputSchema === undefined || goalCommand || providerCommand
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
@@ -2516,32 +2533,32 @@ export const layer: Layer.Layer<
                 );
           // Like pending history, pending images need a prompt; native resume carries none.
           const prompted = context !== "" || missedAttachments.length > 0;
-          // A resume that must be prompted still needs a request, or the agent has nothing to do.
+          // Rebuild from the original text here, even when a failed start already added the Lead note.
+          const nativeResume = turnInput.resume && !prompted;
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
-          const operation =
-            turnInput.resume && !prompted
-              ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
-                Effect.fail(
-                  new ProviderAdapter.ProviderResumeUnsupportedError({
-                    driver: session.driver,
-                    providerThreadId: providerThread.id,
-                  }),
-                ))
-              : start({
-                  ...(prompted ? contextInput : startInput),
-                  message: {
-                    ...turnInput.message,
-                    text,
-                    ...(missedAttachments.length === 0
-                      ? {}
-                      : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
-                  },
-                  ...(text === userText
+          const leadText = nativeResume ? requestText : yield* addLeadNote(requestText);
+          const text = slashCommand ? userText : withInlineContext(context, leadText);
+          const inlineContextLength = text.length - leadText.length;
+          const operation = nativeResume
+            ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
+              Effect.fail(
+                new ProviderAdapter.ProviderResumeUnsupportedError({
+                  driver: session.driver,
+                  providerThreadId: providerThread.id,
+                }),
+              ))
+            : start({
+                ...(prompted ? contextInput : startInput),
+                message: {
+                  ...turnInput.message,
+                  text,
+                  ...(missedAttachments.length === 0
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
-                });
+                    : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
+                },
+                ...(inlineContextLength === 0 ? {} : { inlineContextLength }),
+              });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
@@ -2717,6 +2734,8 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const resume = manualResume && unsentResumeMessage === undefined;
+      const promptText = carriesPendingContext || resume ? userText : yield* addLeadNote(userText);
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2744,7 +2763,7 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: manualResume && unsentResumeMessage === undefined,
+        resume,
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&
@@ -2765,7 +2784,7 @@ export const layer: Layer.Layer<
         loadUnsettledWork: runControls.loadUnsettledWork,
         message: {
           messageId: message.id,
-          text: userText,
+          text: promptText,
           attachments: providerMessage.attachments,
           createdBy: message.createdBy,
           creationSource: message.creationSource,
