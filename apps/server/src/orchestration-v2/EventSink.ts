@@ -979,6 +979,13 @@ const layerBase: Layer.Layer<
                   return yield* Effect.fail("A project Lead must be named Lead.");
               }
             }
+            if (input.commandType === "thread.auto-settle" && event.type === "thread.settled") {
+              const bound = yield* sql`
+                SELECT 1 FROM project_leads WHERE lead_thread_id = ${event.threadId}
+              `;
+              if (bound.length > 0)
+                return yield* Effect.fail("A project Lead never settles automatically.");
+            }
             if (event.type !== "thread.deleted") continue;
             if (
               input.replaceProjectLead?.projectId === event.payload.projectId &&
