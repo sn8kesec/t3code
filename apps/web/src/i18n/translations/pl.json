@@ -13266,5 +13266,12 @@
   "f09ac584f503dbc1": "Brak udanych aktualizacji",
   "ba945e91f318efd5": "Do {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Kamień milowy: {name}"
+  "f03d7b84b13f1b59": "Kamień milowy: {name}",
+  "63aa66fabaf6a1f6": "Skrzynka Chief · nieprzeczytane: {count}",
+  "77c8f210153825d1": "Nie udało się zaktualizować skrzynki Chief",
+  "38518c3e93f6d23a": "Wątki mogą zostawiać raporty, które Chief przeczyta podczas trwającej tury. Dodanie raportu nigdy nie rozpoczyna tury.",
+  "d172e54a7dc5070b": "Wybierz wątek Chief",
+  "30fdd31d496cf139": "Wątek Chief jest niedostępny",
+  "951e30c4cd9539f3": "Usuń przypisanie Chief",
+  "6308a63b6f28b522": "Skrzynka Chief"
 }

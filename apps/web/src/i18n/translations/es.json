@@ -13253,5 +13253,12 @@
   "f09ac584f503dbc1": "Aún no se ha actualizado correctamente",
   "ba945e91f318efd5": "Hasta {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Hito: {name}"
+  "f03d7b84b13f1b59": "Hito: {name}",
+  "63aa66fabaf6a1f6": "Bandeja de Chief · {count} sin leer",
+  "77c8f210153825d1": "No se pudo actualizar la bandeja de Chief",
+  "38518c3e93f6d23a": "Los hilos pueden dejar informes para que Chief los lea durante un turno en curso. Publicar un informe nunca inicia un turno.",
+  "d172e54a7dc5070b": "Elegir el hilo de Chief",
+  "30fdd31d496cf139": "Hilo de Chief no disponible",
+  "951e30c4cd9539f3": "Quitar la designación de Chief",
+  "6308a63b6f28b522": "Bandeja de Chief"
 }

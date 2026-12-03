@@ -13258,5 +13258,12 @@
   "f09ac584f503dbc1": "Noch keine erfolgreiche Aktualisierung",
   "ba945e91f318efd5": "Bis {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Meilenstein: {name}"
+  "f03d7b84b13f1b59": "Meilenstein: {name}",
+  "63aa66fabaf6a1f6": "Chief-Posteingang · {count} ungelesen",
+  "77c8f210153825d1": "Der Chief-Posteingang konnte nicht aktualisiert werden",
+  "38518c3e93f6d23a": "Threads können Berichte für Chief hinterlegen. Chief liest sie während eines laufenden Durchgangs. Ein Bericht startet keinen Durchgang.",
+  "d172e54a7dc5070b": "Chief-Thread auswählen",
+  "30fdd31d496cf139": "Chief-Thread nicht verfügbar",
+  "951e30c4cd9539f3": "Chief-Zuordnung aufheben",
+  "6308a63b6f28b522": "Chief-Posteingang"
 }

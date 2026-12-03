@@ -1,3 +1,4 @@
+import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
@@ -12,6 +13,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  AuthRelayConfigureScope,
   type ManagedPolicySummary,
   type WorkflowRun,
   type WorkflowStep,
@@ -832,6 +834,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
+  Layer.mock(ChiefInbox.ChiefInbox)({}),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
@@ -3060,6 +3063,84 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.fresh(layerConfigSources),
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
+);
+
+const chiefInboxRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof WS_METHODS.chiefInboxSet
+    > => tag !== WS_METHODS.chiefInboxSet,
+  ),
+);
+
+it.effect("requires desktop bootstrap and relay:configure for Chief designation", () =>
+  Effect.gen(function* () {
+    const changes: Array<ThreadId | null> = [];
+    const chiefId = ThreadId.make("chief");
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      ServerSettings.layerTest(),
+    ).pipe(
+      Layer.merge(
+        Layer.mock(ChiefInbox.ChiefInbox)({
+          designate: (threadId) =>
+            Effect.sync(() => {
+              changes.push(threadId);
+              return undefined;
+            }),
+        }),
+      ),
+    );
+    const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    for (const [subject, scopes, allowed] of [
+      ["one-time-token", [AuthRelayConfigureScope], false],
+      ["mcp-client", [AuthRelayConfigureScope], false],
+      ["scheduled-task", [AuthRelayConfigureScope], false],
+      ["peer-link", [AuthRelayConfigureScope], false],
+      ["desktop-bootstrap", [AuthOrchestrationReadScope], false],
+      ["desktop-bootstrap", [AuthRelayConfigureScope], true],
+    ] as const) {
+      const client = yield* RpcTest.makeClient(chiefInboxRpcs).pipe(
+        Effect.provide(
+          layerWsRpc(
+            {
+              sessionId: AuthSessionId.make(subject),
+              subject,
+              method: "browser-session-cookie",
+              scopes: [...scopes],
+            },
+            {},
+            serverBrowser,
+            () => Effect.void,
+            { secretReferences: true },
+          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+        ),
+      );
+      for (const threadId of [chiefId, null]) {
+        const result = yield* Effect.result(client[WS_METHODS.chiefInboxSet]({ threadId }));
+        if (allowed) assert.strictEqual(result._tag, "Success");
+        else {
+          assert.strictEqual(result._tag, "Failure");
+          if (result._tag === "Failure") {
+            assert.strictEqual(result.failure._tag, "EnvironmentAuthorizationError");
+          }
+        }
+      }
+    }
+    assert.deepStrictEqual(changes, [chiefId, null]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */

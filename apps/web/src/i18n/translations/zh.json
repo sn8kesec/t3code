@@ -13272,5 +13272,12 @@
   "f09ac584f503dbc1": "尚未成功更新",
   "ba945e91f318efd5": "直到 {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "里程碑：{name}"
+  "f03d7b84b13f1b59": "里程碑：{name}",
+  "63aa66fabaf6a1f6": "Chief 收件箱 · {count} 条未读",
+  "77c8f210153825d1": "无法更新 Chief 收件箱",
+  "38518c3e93f6d23a": "线程可以留下报告，供 Chief 在进行中的轮次里阅读。提交报告不会启动新轮次。",
+  "d172e54a7dc5070b": "选择 Chief 线程",
+  "30fdd31d496cf139": "Chief 线程不可用",
+  "951e30c4cd9539f3": "取消指定 Chief",
+  "6308a63b6f28b522": "Chief 收件箱"
 }

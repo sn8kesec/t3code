@@ -1539,6 +1539,16 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    chiefInboxStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:chief-inbox-status",
+      tag: WS_METHODS.chiefInboxSubscribe,
+      idleTtlMs: 0,
+    }),
+    setChief: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-chief",
+      tag: WS_METHODS.chiefInboxSet,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
