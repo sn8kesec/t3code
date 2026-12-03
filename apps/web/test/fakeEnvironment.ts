@@ -614,6 +614,7 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly newProjectsRoot?: string;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly primaryProject?: Partial<
       Pick<OrchestrationProjectShell, "repositoryIdentity" | "pinnedAt">
@@ -634,6 +635,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;

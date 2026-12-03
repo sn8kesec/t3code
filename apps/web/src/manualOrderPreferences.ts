@@ -1,3 +1,4 @@
+import { getProjectOrderKey } from "@t3tools/client-runtime/state/project-grouping";
 import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts/settings";
 import { getClientSettings, persistClientSettingsPatch } from "./hooks/useSettings";
 import { moveManualOrder } from "./manualOrder";
@@ -15,6 +16,21 @@ export function saveProjectOrder(
     useUiStateStore.setState({ previousProjectSort: sort });
     void persistClientSettingsPatch({ sidebarProjectSortOrder: "manual" });
   }
+}
+
+export function revealCreatedProject(project: Parameters<typeof getProjectOrderKey>[0]) {
+  const key = getProjectOrderKey(project);
+  const { sidebarProjectSortOrder } = getClientSettings();
+  useUiStateStore.setState(({ projectOrder, sidebarProjectScopeKeys }) => ({
+    projectOrder:
+      sidebarProjectSortOrder === "manual"
+        ? [key, ...projectOrder.filter((candidate) => candidate !== key)]
+        : projectOrder,
+    sidebarProjectScopeKeys:
+      sidebarProjectScopeKeys.length > 0 && !sidebarProjectScopeKeys.includes(key)
+        ? [key, ...sidebarProjectScopeKeys]
+        : sidebarProjectScopeKeys,
+  }));
 }
 
 export function resetProjectOrder() {

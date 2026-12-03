@@ -13,6 +13,7 @@ import { msg } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
+import { revealCreatedProject } from "~/manualOrderPreferences";
 import { waitForProject } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { sourceControlEnvironment } from "~/state/sourceControl";
@@ -98,6 +99,8 @@ export function useNewProject() {
     }
 
     const { projectId, workspaceRoot, commitError } = result.value;
+    // Publishing can change the logical group after creation. Keep the host and folder in the scope.
+    revealCreatedProject({ environmentId: input.environmentId, workspaceRoot });
     toastManager.add(
       stackedThreadToast(
         commitError === undefined
