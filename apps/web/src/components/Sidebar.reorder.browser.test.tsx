@@ -1,3 +1,4 @@
+import "~/index.css";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { THREAD_CONTEXT_DROP_EVENT } from "./chat/threadContextDrag";
 import { ProjectId } from "@t3tools/contracts";

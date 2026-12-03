@@ -1,3 +1,4 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { keyboardReorder, pointerReorder } from "../../../test/reorder";

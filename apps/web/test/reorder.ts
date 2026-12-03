@@ -1,5 +1,4 @@
-import { userEvent } from "vite-plus/test/browser";
-import { act } from "./render";
+import { commands, userEvent } from "vite-plus/test/browser";
 
 export async function keyboardReorder(
   source: Element,
@@ -13,27 +12,18 @@ export async function keyboardReorder(
 }
 
 export async function pointerReorder(source: Element, target: Element, across = false) {
+  await userEvent.hover(source);
   const from = source.getBoundingClientRect();
   const to = target.getBoundingClientRect();
   const x = from.left + from.width / 2;
   const start = from.top + from.height / 2;
   const end = to.top + to.height / 2;
   const endX = across ? to.left + to.width / 2 : x;
-  const pointer = (type: string, clientX: number, clientY: number) =>
-    new PointerEvent(type, {
-      bubbles: true,
-      cancelable: true,
-      pointerId: 1,
-      isPrimary: true,
-      button: 0,
-      buttons: type === "pointerup" ? 0 : 1,
-      clientX,
-      clientY,
-    });
-  await act(() => source.dispatchEvent(pointer("pointerdown", x, start)));
-  await act(() =>
-    document.dispatchEvent(pointer("pointermove", x, start + Math.sign(end - start) * 8)),
-  );
-  await act(() => document.dispatchEvent(pointer("pointermove", endX, end)));
-  await act(() => document.dispatchEvent(pointer("pointerup", endX, end)));
+  await commands.moveTestPointer(x, start, 1);
+  await commands.pointerDown();
+  try {
+    await commands.moveTestPointer(endX, end, 8);
+  } finally {
+    await commands.pointerUp();
+  }
 }

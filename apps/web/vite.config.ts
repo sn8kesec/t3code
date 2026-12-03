@@ -161,6 +161,9 @@ const browserTestProject = {
         pointerUp: async ({ page }) => {
           await page.mouse.up();
         },
+        moveTestPointer: async ({ page }, x: number, y: number, steps: number) => {
+          await page.mouse.move(x, y, { steps });
+        },
       },
     },
   },
