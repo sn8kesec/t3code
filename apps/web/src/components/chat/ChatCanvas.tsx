@@ -113,6 +113,10 @@ export function ChatCanvas({
       const canvasBounds = element.getBoundingClientRect();
       const findBarBounds = findBar?.getBoundingClientRect();
       const styles = getComputedStyle(probe);
+      const detailsStyles = getComputedStyle(detailsCardProbe);
+      const detailsCardWidth = detailsStyles.getPropertyValue("--thread-details-panel-width")
+        ? Number.parseFloat(detailsStyles.width)
+        : 0;
       store.getState().setMeasurements(
         {
           findBar:
@@ -128,7 +132,7 @@ export function ChatCanvas({
           height: element.clientHeight,
           padding: Number.parseFloat(styles.paddingLeft),
           maxChatWidth: Number.parseFloat(styles.width),
-          detailsCardWidth: Number.parseFloat(getComputedStyle(detailsCardProbe).width),
+          ...(detailsCardWidth > 0 ? { detailsCardWidth } : {}),
           maxHtmlPreviewWidth: Number.parseFloat(getComputedStyle(htmlPreviewProbe).width),
           minChatWidth: Number.parseFloat(styles.minWidth),
           composerHeight: composerOverlayElement?.getBoundingClientRect().height ?? 0,
