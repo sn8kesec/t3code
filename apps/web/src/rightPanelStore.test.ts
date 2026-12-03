@@ -12,7 +12,7 @@ import {
   pullRequestSurfaceId,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
-  selectThreadPanelVisibility,
+  selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "./rightPanelStore";
@@ -814,47 +814,56 @@ describe("rightPanelStore", () => {
     });
   });
 
-  it("persists inline preference without restoring an open popover", () => {
+  it("migrates explicitly hidden details and preserves new pins", () => {
     expect(
       migratePersistedRightPanelState({
         threadPanelVisibilityByThreadKey: {
           "env-1:thread-A": { inlineOpen: false, popoverOpen: true },
           "env-1:thread-B": { inlineOpen: true, popoverOpen: true },
+          "env-1:thread-C": true,
         },
       }),
     ).toEqual({
       byThreadKey: {},
       threadPanelVisibilityByThreadKey: {
-        "env-1:thread-A": { inlineOpen: false, popoverOpen: false },
+        "env-1:thread-A": false,
+        "env-1:thread-C": true,
       },
     });
   });
 
-  it("closes the popover atomically when the real right panel opens", () => {
-    useRightPanelStore.getState().setThreadPanelOpen(refA, "popover", true);
-    useRightPanelStore.getState().open(refA, "diff");
-
-    expect(
-      selectThreadPanelVisibility(
+  it("keeps an explicit details choice across right panel and layout changes", () => {
+    const store = useRightPanelStore.getState();
+    const open = (mode: "inline" | "popover") =>
+      selectThreadPanelOpen(
         useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
         refA,
-      ),
-    ).toEqual({ inlineOpen: true, popoverOpen: false });
+        mode,
+      );
+
+    expect(open("inline")).toBe(true);
+    expect(open("popover")).toBe(false);
+    store.open(refA, "diff");
+    store.toggleThreadPanel(refA, "popover");
+    expect(open("popover")).toBe(true);
+
+    store.close(refA);
+    expect(open("inline")).toBe(true);
+    store.open(refA, "diff");
+    expect(open("popover")).toBe(true);
+
+    store.toggleThreadPanel(refA, "popover");
+    expect(open("popover")).toBe(false);
+    expect(open("inline")).toBe(false);
   });
 
-  it("keeps an open popover visible by promoting it to inline when the real panel closes", () => {
+  it("preserves an explicit inline choice after the layout gets narrower", () => {
     const store = useRightPanelStore.getState();
-    store.open(refA, "diff");
-    store.setThreadPanelOpen(refA, "inline", false);
-    store.setThreadPanelOpen(refA, "popover", true);
-    store.close(refA);
-
-    expect(
-      selectThreadPanelVisibility(
-        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
-        refA,
-      ),
-    ).toEqual({ inlineOpen: true, popoverOpen: true });
+    store.toggleThreadPanel(refA, "inline");
+    store.toggleThreadPanel(refA, "inline");
+    const state = useRightPanelStore.getState().threadPanelVisibilityByThreadKey;
+    expect(selectThreadPanelOpen(state, refA, "popover")).toBe(true);
+    expect(selectThreadPanelOpen(state, refB, "popover")).toBe(false);
   });
 
   it("opens workspace-root links as the singleton files explorer", () => {
