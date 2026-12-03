@@ -13221,5 +13221,11 @@
   "a1fa7e12b3eee32d": "The Board refresh is still pending. Try again to check its status.",
   "a33e6add752c5fde": "The refresh finished, but the new Board could not be loaded.",
   "82bdfe88ec8a281b": "Board refreshed with source failures.",
-  "60582ac2306a6b1f": "Board refresh failed. Try again."
+  "60582ac2306a6b1f": "Board refresh failed. Try again.",
+  "5c2e3b41ca376d26": "This provider does not support approval-required mode for Leads.",
+  "773b1a1a8125e5aa": "Model for new project Leads. The built-in preference is Claude Opus 5.5 with high effort.",
+  "715ff739c67ec651": "Claude is unavailable. New Leads use the default model for new threads.",
+  "331e5e5b3370d717": "Reset Lead model to default",
+  "65e0630084716b28": "Lead model",
+  "169fd1123d7385cd": "project lead model provider reasoning effort"
 }

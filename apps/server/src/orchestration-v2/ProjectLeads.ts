@@ -1,17 +1,26 @@
 import {
+  DEFAULT_LEAD_MODEL_PREFERENCE,
+  PROVIDER_DISPLAY_NAMES,
+  TurnItemId,
   type ProjectId,
   type ProjectLead,
   type ProjectLeadState,
   type ModelSelection,
   type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
   type ProviderInstanceId,
   type RunId,
+  type ServerProvider,
+  type ServerSettings,
   type ThreadId,
+  resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
+import { isLeadProviderAvailable, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 
 interface ProjectLeadRow {
   readonly state: ProjectLeadState;
@@ -41,9 +50,13 @@ export const CurrentLeadWorkerCommand = Context.Reference<ProjectLeadWorkerComma
   { defaultValue: () => undefined },
 );
 
-export interface ProjectLeadReplacement {
-  readonly revision: number;
+export interface ProjectLeadModel {
   readonly selection: ModelSelection;
+  readonly fallbackReason?: string;
+}
+
+export interface ProjectLeadReplacement extends ProjectLeadModel {
+  readonly revision: number;
 }
 
 export const ResolveProjectLeadReplacement = Context.Reference<
@@ -51,6 +64,106 @@ export const ResolveProjectLeadReplacement = Context.Reference<
 >("t3/orchestration-v2/ProjectLeads/ResolveReplacement", {
   defaultValue: () => () => Effect.succeed(null),
 });
+
+export const resolveProjectLeadModel = Effect.fn("ProjectLeads.resolveModel")(function* (
+  settings: ServerSettings,
+  project: {
+    readonly projectId: ProjectId;
+    readonly workspaceRoot: string;
+    readonly defaultModelSelection: ModelSelection | null;
+  },
+  providers: ReadonlyArray<ServerProvider>,
+  runtimeModeLimits: ProviderRegistry["Service"]["runtimeModeLimits"],
+) {
+  const { projectId, workspaceRoot } = project;
+  const { leadModelSelection, defaultModelSelection } = resolveProjectSettings(
+    settings,
+    projectId,
+    project,
+  ).settings;
+  const preference = DEFAULT_LEAD_MODEL_PREFERENCE;
+  const preferred = providers.filter((provider) =>
+    leadModelSelection === null
+      ? provider.driver === preference.driver
+      : provider.instanceId === leadModelSelection.instanceId,
+  );
+  const available = providers.filter((provider) =>
+    isLeadProviderAvailable(settings, projectId, provider),
+  );
+  const supportsApproval = (instanceId: ProviderInstanceId) =>
+    runtimeModeLimits({ instanceId, scanCwd: workspaceRoot }).pipe(
+      Effect.map((limits) => !limits.some(({ mode }) => mode === "approval-required")),
+    );
+
+  for (const provider of preferred) {
+    if (!available.includes(provider) || !(yield* supportsApproval(provider.instanceId))) continue;
+    return {
+      selection: leadModelSelection ?? {
+        instanceId: provider.instanceId,
+        model: preference.model,
+        options: preference.options,
+      },
+    } satisfies ProjectLeadModel;
+  }
+
+  for (const provider of available) {
+    if (defaultModelSelection && defaultModelSelection.instanceId !== provider.instanceId) continue;
+    const model =
+      defaultModelSelection?.model ??
+      provider.models.find((candidate) => candidate.isDefault && !candidate.isCustom)?.slug ??
+      provider.models.find((candidate) => !candidate.isCustom)?.slug ??
+      provider.models[0]?.slug;
+    if (model === undefined || !(yield* supportsApproval(provider.instanceId))) continue;
+    const preferredProvider =
+      leadModelSelection === null
+        ? (PROVIDER_DISPLAY_NAMES[preference.driver] ?? preference.driver)
+        : (preferred[0]?.displayName ?? leadModelSelection.instanceId);
+    const disabledForProject =
+      preferred.length > 0 &&
+      preferred.every(
+        ({ instanceId }) => !resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
+      );
+    const reason = disabledForProject
+      ? "turned off for this project"
+      : "unavailable for this project";
+    return {
+      selection: defaultModelSelection ?? { instanceId: provider.instanceId, model },
+      fallbackReason: `${preferredProvider} (${leadModelSelection?.model ?? preference.model}) is ${reason}. This Lead started with ${model}.`,
+    } satisfies ProjectLeadModel;
+  }
+  return null;
+});
+
+export function makeProjectLeadFallbackEvent(
+  thread: OrchestrationV2AppThread,
+  message: string,
+): Omit<Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>, "id"> {
+  return {
+    type: "turn-item.updated",
+    threadId: thread.id,
+    providerInstanceId: thread.providerInstanceId,
+    occurredAt: thread.createdAt,
+    payload: {
+      id: TurnItemId.make(`turn-item:lead-model:${thread.id}`),
+      threadId: thread.id,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      type: "system_notice",
+      status: "completed",
+      title: "Lead model fallback",
+      message,
+      level: "warning",
+      startedAt: null,
+      completedAt: thread.createdAt,
+      updatedAt: thread.createdAt,
+    },
+  };
+}
 
 export function makeProjectLeadThread(
   projectId: ProjectId,

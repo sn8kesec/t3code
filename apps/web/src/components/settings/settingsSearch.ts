@@ -327,6 +327,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("new thread project provider reasoning effort")],
   },
   {
+    id: "lead-model",
+    title: msg("Lead model"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("project lead model provider reasoning effort")],
+  },
+  {
     id: "fallback-model",
     title: msg("Fallback model"),
     to: "/settings/threads",

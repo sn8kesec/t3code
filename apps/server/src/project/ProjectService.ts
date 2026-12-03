@@ -1,7 +1,7 @@
 import {
   CommandId,
   isRuntimeModeAbove,
-  type ModelSelection,
+  type OrchestrationV2DomainEvent,
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
   PROJECT_TRACKED_FOLDERS_MAX,
@@ -51,7 +51,9 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   backupProjectLeadDecision,
+  makeProjectLeadFallbackEvent,
   makeProjectLeadThread,
+  type ProjectLeadModel,
   readProjectLead,
   transitionProjectLead,
 } from "../orchestration-v2/ProjectLeads.ts";
@@ -187,7 +189,7 @@ export class ProjectService extends Context.Service<
       readonly projectId: ProjectId;
       readonly resolveModel: (
         project: ProjectStore.ProjectRow,
-      ) => Effect.Effect<ModelSelection | null, ProjectServiceError>;
+      ) => Effect.Effect<ProjectLeadModel | null, ProjectServiceError>;
     }) => Effect.Effect<ProjectLead, ProjectServiceError>;
     readonly decideLead: (input: {
       readonly projectId: ProjectId;
@@ -974,6 +976,7 @@ export const make = Effect.gen(function* () {
     lead: ProjectLead,
     thread: OrchestrationV2AppThread,
     mode: "create" | "adopt",
+    fallbackReason?: string,
   ) {
     const commandId = CommandId.make(`project-lead:${mode}:${lead.projectId}:${lead.revision}`);
     const mapError = leadError(lead.projectId, "update-lead");
@@ -981,6 +984,28 @@ export const make = Effect.gen(function* () {
     const id = yield* idAllocator.allocate
       .event({ threadId: thread.id, commandId })
       .pipe(Effect.mapError(mapError));
+    const events: OrchestrationV2DomainEvent[] = [
+      {
+        id,
+        type: mode === "create" ? "thread.created" : "thread.metadata-updated",
+        threadId: thread.id,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...thread,
+          title: "Lead",
+          titleRenamed: true,
+          titleRegeneration: null,
+          updatedAt: now,
+        },
+      },
+    ];
+    if (fallbackReason !== undefined) {
+      const noticeId = yield* idAllocator.allocate
+        .event({ threadId: thread.id, commandId })
+        .pipe(Effect.mapError(mapError));
+      events.push({ ...makeProjectLeadFallbackEvent(thread, fallbackReason), id: noticeId });
+    }
     const result = yield* eventSink
       .commitCommand({
         commandId,
@@ -988,22 +1013,7 @@ export const make = Effect.gen(function* () {
         commandType: mode === "create" ? "thread.create" : "thread.metadata.update",
         acceptedAt: now,
         bindProjectLead: { projectId: lead.projectId, revision: lead.revision },
-        events: [
-          {
-            id,
-            type: mode === "create" ? "thread.created" : "thread.metadata-updated",
-            threadId: thread.id,
-            providerInstanceId: thread.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              ...thread,
-              title: "Lead",
-              titleRenamed: true,
-              titleRegeneration: null,
-              updatedAt: now,
-            },
-          },
-        ],
+        events,
         effects: [],
       })
       .pipe(Effect.mapError(mapError));
@@ -1033,16 +1043,17 @@ export const make = Effect.gen(function* () {
         const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
         if (maxRuntimeMode !== undefined && isRuntimeModeAbove("approval-required", maxRuntimeMode))
           return lead;
-        const modelSelection = yield* input.resolveModel(current.value);
-        if (modelSelection === null) return lead;
+        const model = yield* input.resolveModel(current.value);
+        if (model === null) return lead;
         const id = yield* idAllocator.allocate
           .thread({ projectId: input.projectId })
           .pipe(Effect.mapError(leadError(input.projectId, "update-lead")));
         const now = yield* DateTime.now;
         yield* commitLeadThread(
           lead,
-          makeProjectLeadThread(input.projectId, id, modelSelection, now),
+          makeProjectLeadThread(input.projectId, id, model.selection, now),
           "create",
+          model.fallbackReason,
         );
         return yield* getLead(input.projectId);
       }),

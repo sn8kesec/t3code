@@ -7,11 +7,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EventId,
+  ModelSelection,
   type Project,
   ProjectId,
   type ProjectTrackedFolder,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -27,6 +31,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -36,7 +41,10 @@ import {
   orchestrationCommandsTotal,
 } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import { makeProjectLeadThread } from "../orchestration-v2/ProjectLeads.ts";
+import {
+  makeProjectLeadThread,
+  resolveProjectLeadModel,
+} from "../orchestration-v2/ProjectLeads.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -125,6 +133,30 @@ const layerTestFor = (
   );
 
 const layerTest = layerTestFor(layerMetadata);
+
+const codexSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" };
+const claude = ProviderInstanceId.make("claudeAgent");
+const alternateClaude = ProviderInstanceId.make("claude-team");
+const makeLeadProvider = (instanceId: ProviderInstanceId, driver: string): ServerProvider => ({
+  instanceId,
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-12-02T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+});
+const codexProvider = makeLeadProvider(codexSelection.instanceId, "codex");
+const claudeProvider = makeLeadProvider(claude, "claudeAgent");
+const alternateProvider = makeLeadProvider(alternateClaude, "claudeAgent");
+const opusHigh = { model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] };
+const decodeLeadThreadModel = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Struct({ modelSelection: ModelSelection })),
+);
 
 it.effect("resolves only the requested active project page in creation order", () =>
   Effect.gen(function* () {
@@ -314,17 +346,31 @@ it.layer(layerTest)("ProjectService", (it) => {
       });
       const ensure = service.ensureLead({
         projectId,
-        resolveModel: () =>
-          Effect.succeed({
-            instanceId: ProviderInstanceId.make("codex"),
-            model: "gpt-5.1-codex",
-          }),
+        resolveModel: (project) =>
+          resolveProjectLeadModel(
+            { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: codexSelection },
+            project,
+            [codexProvider, claudeProvider, alternateProvider],
+            () => Effect.succeed([]),
+          ),
       });
       const leads = yield* Effect.all([ensure, ensure, ensure], { concurrency: "unbounded" });
       const lead = leads[0]!;
       assert.isNotNull(lead.threadId);
       assert.deepEqual(leads, [lead, lead, lead]);
       assert.equal(lead.state, "bound");
+      const unchanged = yield* service.ensureLead({
+        projectId,
+        resolveModel: () => Effect.die("An existing Lead must keep its model."),
+      });
+      assert.deepEqual(unchanged, lead);
+      const [row] = yield* sql<{ payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${lead.threadId}
+      `;
+      assert.deepEqual(decodeLeadThreadModel(row!.payload_json).modelSelection, {
+        instanceId: claude,
+        ...opusHigh,
+      });
       assert.deepEqual(
         yield* sql`
         SELECT title, runtime_mode, interaction_mode, active_provider_thread_id
@@ -360,6 +406,100 @@ it.layer(layerTest)("ProjectService", (it) => {
         force: true,
       });
     }),
+  );
+
+  it.effect("uses the first available Claude instance and honors a project Lead override", () =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:lead-model");
+      const project = { projectId, workspaceRoot: "/work/lead", defaultModelSelection: null };
+      const settings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultModelSelection: codexSelection,
+        providerInstances: {
+          ...DEFAULT_SERVER_SETTINGS.providerInstances,
+          [alternateClaude]: { driver: alternateProvider.driver, enabled: true },
+        },
+      };
+      const resolve = (current: typeof settings) =>
+        resolveProjectLeadModel(
+          current,
+          project,
+          [codexProvider, { ...claudeProvider, availability: "unavailable" }, alternateProvider],
+          () => Effect.succeed([]),
+        );
+      assert.deepEqual(yield* resolve(settings), {
+        selection: { instanceId: alternateClaude, ...opusHigh },
+      });
+      assert.deepEqual(
+        yield* resolve({
+          ...settings,
+          leadModelSelection: { instanceId: alternateClaude, ...opusHigh },
+          projectSettingsOverrides: { [projectId]: { leadModelSelection: codexSelection } },
+        }),
+        { selection: codexSelection },
+      );
+    }),
+  );
+
+  it.effect.each(["unavailable", "turned off"] as const)(
+    "puts the Lead model fallback in the timeline when Claude is %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const service = yield* ProjectService.ProjectService;
+        const sql = yield* SqlClient.SqlClient;
+        const fixture = reason === "unavailable" ? "unavailable" : "disabled";
+        const projectId = ProjectId.make(`project:lead-model-${fixture}`);
+        yield* service.create({
+          commandId: CommandId.make(`project:lead-model-${fixture}:create`),
+          projectId,
+          title: "Project",
+          workspaceRoot: "/work/lead",
+        });
+        const lead = yield* service.ensureLead({
+          projectId,
+          resolveModel: (project) =>
+            resolveProjectLeadModel(
+              {
+                ...DEFAULT_SERVER_SETTINGS,
+                defaultModelSelection: codexSelection,
+                projectSettingsOverrides:
+                  reason === "turned off"
+                    ? { [projectId]: { providerInstances: { [claude]: { enabled: false } } } }
+                    : {},
+              },
+              project,
+              [
+                codexProvider,
+                reason === "unavailable"
+                  ? { ...claudeProvider, availability: "unavailable" }
+                  : claudeProvider,
+              ],
+              () => Effect.succeed([]),
+            ),
+        });
+        assert.isNotNull(lead.threadId);
+        const [thread] = yield* sql<{ payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${lead.threadId}
+        `;
+        assert.deepEqual(
+          decodeLeadThreadModel(thread!.payload_json).modelSelection,
+          codexSelection,
+        );
+        const notices = yield* sql<{ payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id = ${lead.threadId}
+        `;
+        assert.lengthOf(notices, 1);
+        assert.include(JSON.parse(notices[0]!.payload_json), {
+          type: "system_notice",
+          runId: null,
+          message: `Claude (claude-opus-5-5) is ${reason} for this project. This Lead started with gpt-6.2-sol.`,
+        });
+        yield* service.delete({
+          projectId,
+          commandId: CommandId.make(`project:lead-model-${fixture}:delete`),
+          force: true,
+        });
+      }),
   );
 
   it.effect("requires adoption for a project created by an older build after migration", () =>

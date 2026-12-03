@@ -87,7 +87,6 @@ import {
   type ProjectLeadDecideInput,
   type ProjectLeadCandidatesInput,
   isRuntimeModeAbove,
-  resolveProjectProviderInstanceEnabled,
   ProjectListEntriesError,
   ProjectReadFileError,
   ProjectSearchContentsError,
@@ -102,7 +101,6 @@ import {
   type ServerConfigStreamEvent,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
-  isProviderAvailable,
   serverProviderDeltas,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
@@ -119,7 +117,6 @@ import {
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -251,7 +248,10 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
-import { ResolveProjectLeadReplacement } from "./orchestration-v2/ProjectLeads.ts";
+import {
+  resolveProjectLeadModel,
+  ResolveProjectLeadReplacement,
+} from "./orchestration-v2/ProjectLeads.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
@@ -2078,35 +2078,12 @@ export const layerWsRpc = (
               }),
           ),
         );
-        const selection = resolveProjectSettings(settings, project.projectId, project).settings
-          .defaultModelSelection;
-        const providers = (yield* providerRegistry.getProviders).filter(
-          (provider) =>
-            (selection === null || provider.instanceId === selection.instanceId) &&
-            isProviderAvailable(provider) &&
-            provider.enabled &&
-            provider.installed &&
-            provider.status !== "error" &&
-            provider.status !== "disabled" &&
-            provider.auth.status !== "unauthenticated" &&
-            provider.supportedRuntimeModes?.includes("approval-required") !== false &&
-            resolveProjectProviderInstanceEnabled(settings, project.projectId, provider.instanceId),
+        return yield* resolveProjectLeadModel(
+          settings,
+          project,
+          yield* providerRegistry.getProviders,
+          providerRegistry.runtimeModeLimits,
         );
-        for (const provider of providers) {
-          const model =
-            selection?.model ??
-            provider.models.find((candidate) => candidate.isDefault && !candidate.isCustom)?.slug ??
-            provider.models.find((candidate) => !candidate.isCustom)?.slug ??
-            provider.models[0]?.slug;
-          if (model === undefined) continue;
-          const limits = yield* providerRegistry.runtimeModeLimits({
-            instanceId: provider.instanceId,
-            scanCwd: project.workspaceRoot,
-          });
-          if (limits.some(({ mode }) => mode === "approval-required")) continue;
-          return selection ?? { instanceId: provider.instanceId, model };
-        }
-        return null;
       });
 
       const resolveLeadReplacement: typeof ResolveProjectLeadReplacement.Service = Effect.fn(
@@ -2117,8 +2094,8 @@ export const layerWsRpc = (
           if (lead.threadId !== threadId) return null;
           const project = yield* projectService.getById(projectId);
           if (Option.isNone(project) || project.value.archivedAt !== null) return null;
-          const selection = yield* resolveLeadModel({ ...project.value, projectId });
-          return selection === null ? null : { revision: lead.revision, selection };
+          const model = yield* resolveLeadModel({ ...project.value, projectId });
+          return model === null ? null : { revision: lead.revision, ...model };
         },
         Effect.catch((cause) =>
           Effect.logWarning("Unable to resolve project Lead replacement", cause).pipe(
