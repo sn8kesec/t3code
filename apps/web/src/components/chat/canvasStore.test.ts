@@ -60,6 +60,34 @@ describe("chat canvas model", () => {
     expect(model.detailsCardMode).toBe("popover");
   });
 
+  it("stacks an open pin when both columns cannot fit", () => {
+    const model = resolveChatCanvasModel({
+      measurements: measurements(484, 800),
+      detailsCardMeasurement: null,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+      detailsCardPinned: true,
+    });
+    expect(model.detailsCardPlacement?.stacked).toBe(true);
+    expect(model.stackedInset).toBeGreaterThan(160);
+    expect(model.layout.chat.width).toBeGreaterThan(256);
+  });
+
+  it("shortens a pinned card when a resized preview overlaps it", () => {
+    const model = resolveChatCanvasModel({
+      measurements: measurements(1200, 800),
+      detailsCardMeasurement: { threadRef, width: 280, fullContentHeight: 600 },
+      threadRef,
+      preview: { ...preview, position: { x: 868, y: 300 }, lastInteraction: "resize" },
+      detailsCardInlineOpen: true,
+      detailsCardPinned: true,
+    });
+    expect(model.layout.overlapsDetailsCard).toBe(true);
+    expect(model.detailsCardPlacement?.stacked).toBeUndefined();
+    expect(model.detailsCardPlacement?.height).toBeLessThan(300);
+  });
+
   it("ignores a details card measured for another thread", () => {
     const model = resolveChatCanvasModel({
       measurements: measurements(1100, 300),

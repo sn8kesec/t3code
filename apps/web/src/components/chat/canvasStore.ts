@@ -3,7 +3,12 @@ import { createStore } from "zustand";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import type { DetailsCardMeasurement } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
-import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+import {
+  MIN_THREAD_DETAILS_CARD_HEIGHT,
+  THREAD_DETAILS_CARD_GAP,
+  resolveStackedThreadDetailsCardLayout,
+  resolveThreadDetailsCardLayout,
+} from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
   readonly left: number;
@@ -163,10 +168,11 @@ export function resolveChatCanvasModel({
           left: preferredDetailsCard.x,
           right: preferredDetailsCard.x + preferredDetailsCard.width,
           bottom:
-            preferredDetailsCard.y + Math.min(measuredHeight || 160, preferredDetailsCard.height),
+            preferredDetailsCard.y +
+            Math.min(measuredHeight || MIN_THREAD_DETAILS_CARD_HEIGHT, preferredDetailsCard.height),
         }
       : null;
-  const layout = resolveChatCanvasLayout({
+  const layoutInput = {
     container,
     preview,
     padding: measurements.padding,
@@ -176,21 +182,39 @@ export function resolveChatCanvasModel({
     composerHeight: measurements.composerHeight,
     detailsCard,
     findBar,
+  };
+  const dockedLayout = resolveChatCanvasLayout(layoutInput);
+  const dock = resolveThreadDetailsCardLayout({
+    ...detailsOptions,
+    frame: dockedLayout.frame,
+    overlapsDetailsCard: dockedLayout.overlapsDetailsCard,
+    pinned: detailsCardPinned,
   });
-  const detailsCardPlacement = detailsCardPinned
-    ? preferredDetailsCard
-    : resolveThreadDetailsCardLayout({
-        ...detailsOptions,
-        frame: layout.frame,
-        overlapsDetailsCard: layout.overlapsDetailsCard,
-      });
+  const stack =
+    detailsCardPinned && !dock
+      ? resolveStackedThreadDetailsCardLayout({
+          container,
+          topInset: detailsCardTopInset,
+          composerHeight: measurements.composerHeight,
+        })
+      : null;
+  const detailsCardPlacement = dock ?? stack;
+  const stackedInset = stack ? stack.y + stack.height + THREAD_DETAILS_CARD_GAP : 0;
+  const layout = stack
+    ? resolveChatCanvasLayout({
+        ...layoutInput,
+        detailsCard: null,
+        findBar: { left: 0, right: container.width, bottom: stackedInset },
+      })
+    : dockedLayout;
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,
     lane,
     layout,
     detailsCardTopInset,
-    preferredDetailsCard,
+    preferredDetailsCard: stack ?? preferredDetailsCard,
+    stackedInset,
     detailsCardPlacement,
     detailsCardMode,
   };

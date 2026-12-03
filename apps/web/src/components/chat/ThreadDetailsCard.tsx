@@ -155,7 +155,7 @@ export function ThreadDetailsCard({
             maxHeight: height,
           }}
           data-density={density}
-          data-thread-details-panel="inline"
+          data-thread-details-panel={placement.stacked ? "stacked" : "inline"}
         >
           {card}
         </aside>
