@@ -29,7 +29,7 @@ export function SortableProjectPickerItem({
   } = useSortable({
     id: sidebarFolderRowId(project?.projectKey ?? "all"),
     disabled: project === null,
-    data: { label: project?.displayName, orderGroup: project?.pinned },
+    data: { label: project?.displayName },
   });
   if (!project) return children({});
   return children(

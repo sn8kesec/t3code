@@ -29,7 +29,6 @@ export const reorderCollision: CollisionDetection = (args) => {
   const containers = args.droppableContainers.filter(
     ({ data, id }) =>
       data.current?.sortable?.containerId === group &&
-      data.current?.orderGroup === args.active.data.current?.orderGroup &&
       (id === args.active.id || args.droppableRects.get(id)?.height),
   );
   const keyboardTarget = args.pointerCoordinates === null && keyboardTargets.get(args.active.data);
@@ -52,13 +51,7 @@ export const reorderKeyboardCoordinates: KeyboardCoordinateGetter = (event, args
     const id = items[index]!;
     const rect = droppableRects.get(id);
     const target = droppableContainers.get(id);
-    if (
-      !target ||
-      target.disabled ||
-      !rect?.height ||
-      target.data.current?.orderGroup !== active.data.current?.orderGroup
-    )
-      continue;
+    if (!target || target.disabled || !rect?.height) continue;
     keyboardTargets.set(active.data, id);
     return { x: args.currentCoordinates.x, y: rect.top + (rect.height - collisionRect.height) / 2 };
   }

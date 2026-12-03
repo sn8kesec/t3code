@@ -615,7 +615,13 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
-    readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    readonly primaryProject?: Partial<
+      Pick<OrchestrationProjectShell, "repositoryIdentity" | "pinnedAt">
+    >;
+    readonly extraProjects?: ReadonlyArray<
+      Pick<OrchestrationProjectShell, "id" | "title"> &
+        Partial<Pick<OrchestrationProjectShell, "repositoryIdentity" | "pinnedAt">>
+    >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
@@ -632,7 +638,7 @@ export function installFakeEnvironment(
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    { ...project, ...options?.primaryProject },
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
@@ -721,6 +727,20 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
     },
   };
 }
+
+export const emitProject = Effect.fn("fixture.emitProject")(function* (
+  input: Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot">,
+) {
+  if (!shellSubscriber) throw new Error("No live shell subscription");
+  const created = { ...project, ...input };
+  projects = [...projects, created];
+  sequence += 1;
+  yield* Queue.offer(shellSubscriber, {
+    kind: "project.updated",
+    sequence,
+    project: created,
+  });
+});
 
 export async function emitThreadInteractionMode(
   threadId: ThreadId,

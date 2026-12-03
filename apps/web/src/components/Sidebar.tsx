@@ -129,12 +129,12 @@ import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
   groupIconFallbacks,
-  pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
+  pickableSidebarProjectGroups,
   resolveSidebarProjectScopeKeys,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
@@ -881,6 +881,8 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
+  const projectSort = useClientSettings((settings) => settings.sidebarProjectSortOrder);
+  const scopeGroups = pickableSidebarProjectGroups(projectGroups, projectSort);
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
@@ -900,7 +902,7 @@ function useSidebarLookups() {
   const projectScopeItems = [
     { value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt("Add project") },
     { value: "all", label: gt("All projects") },
-    ...pickableProjectGroups(projectGroups).map((project) => ({
+    ...scopeGroups.map((project) => ({
       value: project.projectKey,
       label: project.displayName,
     })),
@@ -915,6 +917,8 @@ function useSidebarLookups() {
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems,
+    projectSort,
+    scopeGroups,
   };
 }
 
@@ -988,6 +992,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems: lookupProjectScopeItems,
+    projectSort,
+    scopeGroups,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
@@ -1057,7 +1063,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const projectSort = useClientSettings((settings) => settings.sidebarProjectSortOrder);
   const folderThreadOrders = useUiStateStore((store) => store.folderThreadOrders);
   const reorderAccessibility = useReorderAccessibility();
   const deviceProjectOrder = useUiStateStore((store) => store.projectOrder);
@@ -1160,7 +1165,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -1818,7 +1822,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dndModifiers: Modifier[] = [
     restrictToVerticalAxis,
     (args) => {
-      if (args.activatorEvent instanceof KeyboardEvent) return args.transform;
+      if (args.activatorEvent instanceof KeyboardEvent || args.active?.data.current?.projectFolder)
+        return args.transform;
       return restrictToFirstScrollableAncestor({ ...args, transform: restrictBelowPins(args) });
     },
   ];
@@ -2258,8 +2263,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleProjectDrop = (active: string, target: string) => {
     const from = projectGroups.find((group) => sidebarFolderRowId(group.projectKey) === active);
     const to = projectGroups.find((group) => sidebarFolderRowId(group.projectKey) === target);
-    if (!from || !to || from.archived || to.archived || from === to || from.pinned !== to.pinned)
-      return;
+    if (!from || !to || from.archived || to.archived || from === to) return;
     const keys = (group: SidebarProjectSnapshot) =>
       group.memberProjects.map((member) => member.physicalProjectKey);
     saveProjectOrder(
@@ -3864,7 +3868,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   id={folderRow}
                                   label={folder.group.displayName}
                                   disabled={folder.group.archived}
-                                  pinned={folder.group.pinned}
                                 >
                                   {(handle) => (
                                     <>

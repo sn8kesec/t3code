@@ -2,11 +2,13 @@ import type {
   EnvironmentId,
   ScopedProjectRef,
   SidebarProjectGroupingMode,
+  SidebarProjectSortOrder,
 } from "@t3tools/contracts";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   isPickableProjectMember,
+  pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
@@ -52,6 +54,15 @@ export interface SidebarProjectSnapshot extends Project {
   remoteEnvironmentLabels: readonly string[];
   pinned: boolean;
   archived: boolean;
+}
+
+export function pickableSidebarProjectGroups(
+  groups: readonly SidebarProjectSnapshot[],
+  sortOrder: SidebarProjectSortOrder,
+) {
+  return sortOrder === "manual"
+    ? groups.filter((group) => !group.archived)
+    : pickableProjectGroups(groups);
 }
 
 export function projectGroupsSpanEnvironments(

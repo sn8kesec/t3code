@@ -42,14 +42,28 @@ it("reorders project and thread rows and restores both orders", async () => {
   await page.viewport(1400, 900);
   const secondProject = ProjectId.make("second-project");
   const first = threadWithHistory("first", 1);
-  const second = threadWithHistory("second", 1);
+  const groupedId = ProjectId.make("render-workspace");
+  const second = { ...threadWithHistory("second", 1), projectId: groupedId };
+  const repositoryIdentity = {
+    canonicalKey: "github.com/example/render",
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: "https://github.com/example/render.git",
+    },
+  };
   const third = { ...threadWithHistory("third", 1), projectId: secondProject };
   using _environment = installFakeEnvironment([first, second, third], {
-    extraProjects: [{ id: secondProject, title: "second project" }],
+    primaryProject: { repositoryIdentity, pinnedAt: "2026-03-17T19:12:28.000Z" },
+    extraProjects: [
+      { id: secondProject, title: "second project" },
+      { id: groupedId, title: "render-workspace", repositoryIdentity },
+    ],
   });
   const settings = {
     ...DEFAULT_CLIENT_SETTINGS,
     boringSidebarEnabled: true,
+    sidebarProjectGroupingMode: "repository" as const,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   };
   __setClientSettingsForTests(settings);

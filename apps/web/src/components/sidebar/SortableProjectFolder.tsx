@@ -10,13 +10,11 @@ export function SortableProjectFolder({
   id,
   label,
   disabled,
-  pinned,
   children,
 }: {
   id: string;
   label: string;
   disabled: boolean;
-  pinned: boolean;
   children: (handle: ReactNode) => ReactNode;
 }) {
   const gt = useGT();
@@ -31,7 +29,7 @@ export function SortableProjectFolder({
   } = useSortable({
     id,
     disabled,
-    data: { label, projectFolder: true, orderGroup: pinned },
+    data: { label, projectFolder: true },
   });
   return (
     <li
