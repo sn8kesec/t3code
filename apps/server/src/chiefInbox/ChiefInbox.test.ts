@@ -39,6 +39,7 @@ import { ThreadManagementService } from "../orchestration-v2/ThreadManagementSer
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ChiefInbox, layer } from "./ChiefInbox.ts";
 
+const decodeMcpFailure = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestratorMcpFailure));
 const chiefId = ThreadId.make("chief");
 const leadId = ThreadId.make("lead");
 const linkedId = ThreadId.make("linked");
@@ -166,9 +167,7 @@ it.effect.each([null, chiefRun])(
         message: "Checks passed.",
       });
       expect(directSend.isError).toBe(true);
-      const refusal = yield* Schema.decodeUnknownEffect(
-        Schema.fromJsonString(OrchestratorMcpFailure),
-      )(contents(directSend));
+      const refusal = yield* decodeMcpFailure(contents(directSend));
       expect(refusal.code).toBe("runtime_mode_escalation_denied");
       expect(refusal.message).toBe(
         `Thread "chief" runs in full-access/default, above this caller's auto/default limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.`,
