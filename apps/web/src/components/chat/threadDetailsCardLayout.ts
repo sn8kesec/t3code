@@ -17,6 +17,8 @@ export function resolveThreadDetailsCardDensity(
 export function resolveThreadDetailsCardLayout({
   container,
   narrowestWidth = container.width,
+  preferredWidth = THREAD_DETAILS_CARD_WIDTH,
+  pinned = false,
   lane,
   frame,
   overlapsDetailsCard = false,
@@ -25,25 +27,33 @@ export function resolveThreadDetailsCardLayout({
   container: { width: number; height: number };
   // While a panel animates the container, the card fits only if it fits at both ends.
   narrowestWidth?: number;
+  preferredWidth?: number;
+  pinned?: boolean;
   lane: { padding: number; minChatWidth: number };
   frame: PreviewMiniPlayerFrame | null;
   overlapsDetailsCard?: boolean;
   topInset?: number;
 }) {
   const gap = THREAD_DETAILS_CARD_GAP;
-  const width = THREAD_DETAILS_CARD_WIDTH;
-  const x = container.width - width - gap;
   // The transition ends are sampled once, so a resize mid-animation can leave them
   // wider than the container is now.
   const fitWidth = Math.min(narrowestWidth, container.width);
-  if (fitWidth - width - gap - DETAILS_CARD_CLEARANCE - lane.padding < lane.minChatWidth)
+  const width = pinned
+    ? Math.min(
+        preferredWidth,
+        Math.floor((fitWidth - gap - DETAILS_CARD_CLEARANCE - lane.padding * 2) / 2),
+      )
+    : preferredWidth;
+  if (width <= 0) return null;
+  if (!pinned && fitWidth - width - gap - DETAILS_CARD_CLEARANCE - lane.padding < lane.minChatWidth)
     return null;
+  const x = container.width - width - gap;
   const y = gap + topInset;
   const height =
     overlapsDetailsCard && frame && frame.x + frame.width > x - gap && frame.x < x + width + gap
       ? Math.min(container.height - y - gap, frame.y - y - gap)
       : container.height - y - gap;
-  if (height < 160) return null;
+  if (height < (pinned ? 1 : 160)) return null;
   return {
     x,
     right: gap,
