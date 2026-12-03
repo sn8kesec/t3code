@@ -590,6 +590,21 @@ it.effect("sql: an unsettled-only shell read skips settled threads", () =>
   }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect("sql: a project's Lead thread is never a settlement candidate", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const lead = yield* createThread("lead", { title: "Lead" });
+    const worker = yield* createThread("worker");
+    yield* sql`INSERT INTO project_leads (project_id, state, lead_thread_id, revision)
+      VALUES (${"project:settlement"}, 'bound', ${lead}, 1)`;
+    const ids = (threadId?: ThreadId) =>
+      store.getSettlementCandidates(threadId).pipe(Effect.map((rows) => rows.map((row) => row.id)));
+    assert.deepEqual(yield* ids(), [worker]);
+    assert.deepEqual(yield* ids(lead), []);
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect("sql: a subagent thread becomes a candidate once its parent is done", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
