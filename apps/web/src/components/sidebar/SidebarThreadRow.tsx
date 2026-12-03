@@ -473,7 +473,13 @@ function SnoozeMenuButton(props: {
 
 type SortableThreadRowBag = Pick<
   ReturnType<typeof useSortable>,
-  "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
+  | "listeners"
+  | "attributes"
+  | "setActivatorNodeRef"
+  | "setNodeRef"
+  | "transform"
+  | "transition"
+  | "isDragging"
 >;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
@@ -499,8 +505,17 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const {
+    listeners,
+    attributes,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
     id: sortableId,
+    data: { label: rowProps.thread.title },
     disabled:
       sortableDisabled || !canOperateThread
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
@@ -511,6 +526,8 @@ export function SortableThreadRow(
   // rerender on every shell update without this.
   const bag = {
     listeners,
+    attributes,
+    setActivatorNodeRef,
     setNodeRef,
     transform: contextDrag ? null : transform,
     transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
@@ -725,6 +742,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(props.isActive);
   const { revealRef } = props;
   const rowRef = (row: HTMLElement | null) => {
+    props.sortable?.setActivatorNodeRef(row);
     const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
     const releaseLease = leaseRowRef(row);
     if (!stopReveal) return releaseLease;
@@ -928,6 +946,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
+    props.sortable?.listeners?.onKeyDown?.(event);
+    if (event.defaultPrevented) return;
     if (
       event.key === "F2" &&
       !isRenaming &&
@@ -1077,7 +1097,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ? ("hidden" as const)
               : undefined,
         },
-        ...sortable.listeners,
+        onPointerDown: (event: ReactPointerEvent<HTMLLIElement>) =>
+          sortable.listeners?.onPointerDown?.(event),
       }
     : {};
   const destinationVerb = sortable?.isDragging
@@ -1369,7 +1390,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
+              aria-describedby={
+                sortable?.listeners ? sortable.attributes["aria-describedby"] : undefined
+              }
               aria-current={accessibility.current}
+              data-sidebar-dragging={sortable?.isDragging || undefined}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
@@ -1583,7 +1608,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             data-sidebar-row={threadKey}
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
+            aria-describedby={
+              sortable?.listeners ? sortable.attributes["aria-describedby"] : undefined
+            }
             aria-current={accessibility.current}
+            data-sidebar-dragging={sortable?.isDragging || undefined}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}

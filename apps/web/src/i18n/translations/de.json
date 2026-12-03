@@ -13213,5 +13213,17 @@
   "a1fa7e12b3eee32d": "Die Aktualisierung läuft noch. Versuche es erneut, um den Status zu prüfen.",
   "a33e6add752c5fde": "Die Aktualisierung ist abgeschlossen, aber die neue Übersicht konnte nicht geladen werden.",
   "82bdfe88ec8a281b": "Übersicht aktualisiert. Einige Quellen konnten nicht gelesen werden.",
-  "60582ac2306a6b1f": "Die Aktualisierung ist fehlgeschlagen. Versuche es erneut."
+  "60582ac2306a6b1f": "Die Aktualisierung ist fehlgeschlagen. Versuche es erneut.",
+  "8a79cb5152dcdc2c": "Press Space to pick up an item. Use the arrow keys to move it, Space to drop it, or Escape to cancel.",
+  "639b7b2bac456cf7": "Picked up {name}, position {position} of {total}.",
+  "355481b34cd12033": "Position {position} of {total}.",
+  "089b5c5ac1314ece": "Dropped {name} at position {position} of {total}.",
+  "9741043d31172f6d": "Reordering cancelled.",
+  "15cf3c61adf6874b": "Reset project order",
+  "de572c8d396b2cac": "Reset thread order",
+  "83866924305270f2": "Reset section order",
+  "a24022322691c56b": "Reorder {name}",
+  "2273aba82be68a20": "Servers",
+  "828246dfb42a637b": "Thread relationships",
+  "90585f4150afc7b3": "Archived"
 }

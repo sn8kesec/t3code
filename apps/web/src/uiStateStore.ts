@@ -2,6 +2,7 @@ import { Debouncer } from "@tanstack/react-pacer";
 import { PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
+import type { SidebarProjectSortOrder } from "@t3tools/contracts/settings";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
 export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
@@ -21,6 +22,9 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  folderThreadOrders?: Record<string, string[]>;
+  threadDetailsOrder?: string[];
+  previousProjectSort?: Exclude<SidebarProjectSortOrder, "manual"> | null;
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -34,6 +38,9 @@ export interface PersistedUiState {
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
+  folderThreadOrders: Record<string, string[]>;
+  threadDetailsOrder: string[];
+  previousProjectSort: Exclude<SidebarProjectSortOrder, "manual"> | null;
   sidebarProjectScopeKeys: string[];
 }
 
@@ -55,6 +62,9 @@ export interface UiState
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
+  folderThreadOrders: {},
+  threadDetailsOrder: [],
+  previousProjectSort: null,
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
@@ -139,6 +149,17 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   return {
     projectExpandedById,
     projectOrder,
+    folderThreadOrders: Object.fromEntries(
+      Object.entries(parsed.folderThreadOrders ?? {}).flatMap(([key, value]) => {
+        const order = sanitizeStringArray(value);
+        return order.length > 0 ? [[key, order]] : [];
+      }),
+    ),
+    threadDetailsOrder: sanitizeStringArray(parsed.threadDetailsOrder),
+    previousProjectSort:
+      parsed.previousProjectSort === "created_at" || parsed.previousProjectSort === "updated_at"
+        ? parsed.previousProjectSort
+        : null,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
@@ -150,7 +171,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
   };
 }
 
-function readPersistedState(): UiState {
+export function readPersistedState(): UiState {
   if (typeof window === "undefined") {
     return initialState;
   }
@@ -182,6 +203,9 @@ export function persistState(state: UiState): void {
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
+        folderThreadOrders: state.folderThreadOrders,
+        threadDetailsOrder: state.threadDetailsOrder,
+        previousProjectSort: state.previousProjectSort,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,

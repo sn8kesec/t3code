@@ -1,3 +1,4 @@
+import { resetProjectOrder } from "../../manualOrderPreferences";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -923,9 +924,11 @@ export function GeneralSettingsPanel() {
               <SettingResetButton
                 ariaLabel={gt("Reset project order to default")}
                 onClick={() =>
-                  updateSettings({
-                    sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-                  })
+                  settings.sidebarProjectSortOrder === "manual"
+                    ? resetProjectOrder()
+                    : updateSettings({
+                        sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+                      })
                 }
               />
             ) : null

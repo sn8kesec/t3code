@@ -104,7 +104,12 @@ export function installSidebarTree(root: HTMLElement) {
       event.shiftKey
     )
       return;
-    if (!(row instanceof HTMLElement) || !row.matches(ROW)) return;
+    if (
+      !(row instanceof HTMLElement) ||
+      !row.matches(ROW) ||
+      row.hasAttribute("data-sidebar-dragging")
+    )
+      return;
     const rows = visibleRows();
     const index = rows.indexOf(row);
     if (index < 0) return;

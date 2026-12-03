@@ -13146,5 +13146,17 @@
   "a1fa7e12b3eee32d": "보드 새로 고침이 아직 진행 중입니다. 다시 시도하여 상태를 확인하세요.",
   "a33e6add752c5fde": "새로 고침은 끝났지만 새 보드를 불러오지 못했습니다.",
   "82bdfe88ec8a281b": "보드를 새로 고쳤지만 일부 소스에서 오류가 발생했습니다.",
-  "60582ac2306a6b1f": "보드 새로 고침에 실패했습니다. 다시 시도하세요."
+  "60582ac2306a6b1f": "보드 새로 고침에 실패했습니다. 다시 시도하세요.",
+  "8a79cb5152dcdc2c": "Press Space to pick up an item. Use the arrow keys to move it, Space to drop it, or Escape to cancel.",
+  "639b7b2bac456cf7": "Picked up {name}, position {position} of {total}.",
+  "355481b34cd12033": "Position {position} of {total}.",
+  "089b5c5ac1314ece": "Dropped {name} at position {position} of {total}.",
+  "9741043d31172f6d": "Reordering cancelled.",
+  "15cf3c61adf6874b": "Reset project order",
+  "de572c8d396b2cac": "Reset thread order",
+  "83866924305270f2": "Reset section order",
+  "a24022322691c56b": "Reorder {name}",
+  "2273aba82be68a20": "Servers",
+  "828246dfb42a637b": "Thread relationships",
+  "90585f4150afc7b3": "Archived"
 }

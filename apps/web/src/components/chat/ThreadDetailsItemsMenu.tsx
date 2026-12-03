@@ -1,3 +1,5 @@
+import { resetThreadDetailsOrder } from "../../manualOrderPreferences";
+import { useUiStateStore } from "../../uiStateStore";
 import { T, useMessages } from "gt-react";
 import {
   getClientSettings,
@@ -17,6 +19,7 @@ import {
 export function ThreadDetailsItemsMenuItems() {
   const visibility = useClientSettings(resolveThreadDetailsVisibility);
   const m = useMessages();
+  const hasCustomOrder = useUiStateStore((state) => state.threadDetailsOrder.length > 0);
   return (
     <>
       <MenuGroup>
@@ -38,6 +41,11 @@ export function ThreadDetailsItemsMenuItems() {
         ))}
       </MenuGroup>
       <MenuSeparator />
+      {hasCustomOrder ? (
+        <MenuItem onClick={resetThreadDetailsOrder}>
+          <T>Reset section order</T>
+        </MenuItem>
+      ) : null}
       <MenuItem
         disabled={isDefaultThreadDetailsVisibility(visibility)}
         onClick={() => updateClientSettings(RESET_THREAD_DETAILS_ITEMS)}
