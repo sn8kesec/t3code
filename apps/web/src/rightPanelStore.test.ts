@@ -857,6 +857,15 @@ describe("rightPanelStore", () => {
     expect(open("inline")).toBe(false);
   });
 
+  it("preserves an explicit inline choice after the layout gets narrower", () => {
+    const store = useRightPanelStore.getState();
+    store.toggleThreadPanel(refA, "inline");
+    store.toggleThreadPanel(refA, "inline");
+    const state = useRightPanelStore.getState().threadPanelVisibilityByThreadKey;
+    expect(selectThreadPanelOpen(state, refA, "popover")).toBe(true);
+    expect(selectThreadPanelOpen(state, refB, "popover")).toBe(false);
+  });
+
   it("opens workspace-root links as the singleton files explorer", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "README.md");

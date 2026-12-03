@@ -1427,6 +1427,7 @@ export function selectThreadPanelOpen(
   presentation: ThreadPanelPresentation,
 ): boolean {
   const choice = ref ? byThreadKey[scopedThreadKey(ref)] : undefined;
+  // Only an explicit choice overrides the layout default in both modes.
   return choice ?? presentation === "inline";
 }
 

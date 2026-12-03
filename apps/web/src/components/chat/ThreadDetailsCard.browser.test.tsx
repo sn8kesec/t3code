@@ -1,8 +1,9 @@
 import { StrictMode } from "react";
 import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
+import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { PanelLayoutControls } from "./PanelLayoutControls";
@@ -93,7 +94,9 @@ function Card({
         }
         onToggleRightPanel={() => {}}
       />
-      <input aria-label="Thread composer" />
+      <div {...workspaceAreaProps("composer", 2)}>
+        <input aria-label="Thread composer" />
+      </div>
       <ChatCanvasContext
         value={{
           container,
@@ -149,6 +152,7 @@ it("keeps details pinned while using the thread and across layout changes", asyn
   await expect.element(details).toBeVisible();
   await composer.click();
   await composer.fill("Keep working in the thread");
+  await userEvent.keyboard("{Escape}");
   await expect.element(details).toBeVisible();
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
 
@@ -163,6 +167,24 @@ it("keeps details pinned while using the thread and across layout changes", asyn
   expect(popoverOpen(threadB)).toBe(false);
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
   await expect.element(details).not.toBeInTheDocument();
+});
+
+it("cycles focus out of pinned details without closing them", async () => {
+  using fixture = setup();
+  const focus = createWorkspaceFocusController(document);
+  using _cleanup = { [Symbol.dispose]: focus.dispose };
+  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+  const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
+  (toggle.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  const details = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(details).toBeVisible();
+
+  expect(focus.focus("details")).toBe(true);
+  await expect.element(details).toHaveFocus();
+  expect(focus.move(1)).toBe(true);
+  await expect.element(page.getByRole("textbox", { name: "Thread composer" })).toHaveFocus();
+  await expect.element(details).toBeVisible();
 });
 
 it("removes the leaving thread's popup on a thread switch", async () => {

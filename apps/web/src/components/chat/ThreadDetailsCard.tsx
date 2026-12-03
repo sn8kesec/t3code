@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { requestWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   useLayoutEffect,
   useState,
@@ -18,7 +18,6 @@ import {
   resolveThreadDetailsCardDensity,
 } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
-import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 
 export function ThreadDetailsCard({
   threadRef,
@@ -126,7 +125,13 @@ export function ThreadDetailsCard({
       handle={handle}
       open={mode === "popover" && popoverOpen}
       onOpenChange={(open, details) => {
-        if (details.reason !== "trigger-press" && details.reason !== "escape-key") {
+        const target = details.event.target;
+        if (
+          details.reason === "outside-press" ||
+          details.reason === "focus-out" ||
+          (details.reason === "escape-key" &&
+            !(target instanceof Element && target.closest('[data-workspace-area="details"]')))
+        ) {
           details.cancel();
           return;
         }
