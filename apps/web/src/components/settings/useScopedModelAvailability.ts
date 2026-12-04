@@ -66,7 +66,7 @@ export function useScopedModelDisabledReason(
         typeof mode !== "boolean" &&
         entry?.snapshot.supportedRuntimeModes?.includes(mode.requiredRuntimeMode) === false
       ) {
-        return unavailable;
+        return gt("This provider does not support approval-required mode for Leads.");
       }
       const optionsForInstance =
         mode === true ? getTextGenerationModelOptionsByInstance : getCustomModelOptionsByInstance;
