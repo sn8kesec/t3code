@@ -83,15 +83,9 @@ it("keeps pinned details beside the timeline and composer with the right panel o
 
   await page.viewport(1600, 800);
   await expect.poll(() => canvas.clientWidth).toBeLessThan(500);
-  await expect.element(details).toHaveAttribute("data-thread-details-panel", "stacked");
-  await expect
-    .poll(() => {
-      const bottom = details.element().getBoundingClientRect().bottom;
-      return [...canvas.querySelectorAll("[data-test-lane]")].every(
-        (lane) => lane.getBoundingClientRect().top >= bottom,
-      );
-    })
-    .toBe(true);
+  // No room beside the chat: the card hides instead of covering it, and the pin stays saved.
+  await expect.element(details).not.toBeInTheDocument();
+  expect(document.querySelector('[role="dialog"][data-thread-details-card]')).toBeNull();
 
   await page.viewport(2000, 944);
   await expectSeparateLanes();

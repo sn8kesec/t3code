@@ -7,7 +7,6 @@ const THREAD_DETAILS_CARD_WIDTH = 280;
 export const MIN_THREAD_DETAILS_CARD_HEIGHT = 160;
 const MIN_PINNED_WIDTH = 192;
 const MIN_CHAT_WIDTH_WITH_PIN = 256;
-const MAX_STACKED_HEIGHT = 220;
 
 interface ThreadDetailsCardPlacement {
   x: number;
@@ -15,7 +14,6 @@ interface ThreadDetailsCardPlacement {
   width: number;
   y: number;
   height: number;
-  stacked?: true;
 }
 
 export function resolveThreadDetailsCardDensity(
@@ -76,23 +74,4 @@ export function resolveThreadDetailsCardLayout({
     y,
     height,
   };
-}
-
-export function resolveStackedThreadDetailsCardLayout({
-  container,
-  topInset,
-  composerHeight,
-}: {
-  container: { width: number; height: number };
-  topInset: number;
-  composerHeight: number;
-}): ThreadDetailsCardPlacement | null {
-  const gap = THREAD_DETAILS_CARD_GAP;
-  const width = container.width - gap * 2;
-  const height = Math.min(
-    MAX_STACKED_HEIGHT,
-    Math.floor(container.height - topInset - gap * 3 - Math.max(200, composerHeight + 84)),
-  );
-  if (width < MIN_PINNED_WIDTH || height < MIN_THREAD_DETAILS_CARD_HEIGHT) return null;
-  return { x: gap, right: gap, y: topInset + gap, width, height, stacked: true };
 }

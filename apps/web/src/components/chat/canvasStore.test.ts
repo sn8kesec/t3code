@@ -60,7 +60,7 @@ describe("chat canvas model", () => {
     expect(model.detailsCardMode).toBe("popover");
   });
 
-  it("stacks an open pin when both columns cannot fit", () => {
+  it("hides an open pin when both columns cannot fit, keeping the chat lane whole", () => {
     const model = resolveChatCanvasModel({
       measurements: measurements(484, 800),
       detailsCardMeasurement: null,
@@ -69,9 +69,24 @@ describe("chat canvas model", () => {
       detailsCardInlineOpen: true,
       detailsCardPinned: true,
     });
-    expect(model.detailsCardPlacement?.stacked).toBe(true);
-    expect(model.stackedInset).toBeGreaterThan(160);
-    expect(model.layout.chat.width).toBeGreaterThan(256);
+    expect(model.detailsCardPlacement).toBeNull();
+    expect(model.detailsCardMode).toBe("popover");
+    expect(model.layout.chat.left + model.layout.chat.width).toBeGreaterThan(400);
+  });
+
+  it("frees the reserved lane when a preview pushes a pinned card out", () => {
+    const resolve = (open: boolean) =>
+      resolveChatCanvasModel({
+        measurements: measurements(1_000, 800),
+        detailsCardMeasurement: { threadRef, width: 280, fullContentHeight: 600 },
+        threadRef,
+        preview: { ...preview, position: { x: 748, y: 60 }, lastInteraction: "resize" },
+        detailsCardInlineOpen: open,
+        detailsCardPinned: open,
+      });
+    const hidden = resolve(true);
+    expect(hidden.detailsCardPlacement).toBeNull();
+    expect(hidden.layout.chat).toEqual(resolve(false).layout.chat);
   });
 
   it("shortens a pinned card when a resized preview overlaps it", () => {
@@ -84,7 +99,6 @@ describe("chat canvas model", () => {
       detailsCardPinned: true,
     });
     expect(model.layout.overlapsDetailsCard).toBe(true);
-    expect(model.detailsCardPlacement?.stacked).toBeUndefined();
     expect(model.detailsCardPlacement?.height).toBeLessThan(300);
   });
 
