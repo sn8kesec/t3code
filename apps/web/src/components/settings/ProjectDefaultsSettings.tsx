@@ -1,11 +1,12 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  DEFAULT_LEAD_MODEL_PREFERENCE,
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isLeadProviderAvailable, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -97,6 +98,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     targets.length > 0 &&
     targets.every((candidate) => candidate.settings.defaultModelSelection === null);
   const mixedFallback = useScopedSettingsMixed(["fallbackModelSelection"]);
+  const mixedLead = useScopedSettingsMixed(["leadModelSelection"]);
   const fallbackSelection = settings.fallbackModelSelection ?? selection;
   const fallbackEntry = entries.find((entry) => entry.instanceId === fallbackSelection?.instanceId);
   const fallbackModelOptions = getCustomModelOptionsByInstance(
@@ -121,6 +123,36 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const modelDisabledReason = useScopedModelDisabledReason(settings, entries);
   const effortDisabledReason = selection
     ? modelDisabledReason(selection.instanceId, selection.model)
+    : null;
+  const leadDisabledReason = useScopedModelDisabledReason(settings, entries, {
+    requiredRuntimeMode: "approval-required",
+  });
+  const leadPreference = DEFAULT_LEAD_MODEL_PREFERENCE;
+  const automaticLeadProvider = providers.find(
+    (provider) =>
+      provider.driver === leadPreference.driver &&
+      provider.models.some(({ slug }) => slug === leadPreference.model) &&
+      isLeadProviderAvailable(settings, target?.projectId ?? null, provider),
+  );
+  const leadSelection =
+    settings.leadModelSelection ??
+    (automaticLeadProvider
+      ? {
+          instanceId: automaticLeadProvider.instanceId,
+          model: leadPreference.model,
+          options: leadPreference.options,
+        }
+      : null);
+  const leadPickerSelection = leadSelection ?? selection;
+  const leadEntry = entries.find((entry) => entry.instanceId === leadSelection?.instanceId);
+  const leadModelOptions = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    leadPickerSelection?.instanceId,
+    leadPickerSelection?.model,
+  );
+  const leadEffortDisabledReason = leadSelection
+    ? leadDisabledReason(leadSelection.instanceId, leadSelection.model)
     : null;
 
   const setModel = (value: ModelSelection | null) => {
@@ -217,6 +249,92 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               ? gt("Mixed", { $context: "values differ across targets" })
               : gt("No providers available")}
           </span>
+        )
+      }
+    />
+  );
+  const leadModelRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["leadModelSelection"]}
+      mixed={mixedLead}
+      {...searchableSetting("lead-model")}
+      description={gt(
+        "Model for new project Leads. The built-in preference is Claude Opus 5.5 with high effort.",
+      )}
+      status={
+        mixedLead || unavailable
+          ? null
+          : leadSelection === null
+            ? gt("Claude is unavailable. New Leads use the default model for new threads.")
+            : leadEffortDisabledReason
+      }
+      resetAction={
+        mixedLead || settings.leadModelSelection !== null ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset Lead model to default")}
+            onClick={() => updateSettings({ leadModelSelection: null })}
+          />
+        ) : null
+      }
+      control={
+        leadPickerSelection ? (
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            <ProviderModelPicker
+              environmentId={representative?.environmentId ?? null}
+              activeInstanceId={leadPickerSelection.instanceId}
+              model={leadPickerSelection.model}
+              lockedProvider={null}
+              instanceEntries={entries}
+              modelOptionsByInstance={leadModelOptions}
+              triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+              triggerAriaLabel={searchableSetting("lead-model").title}
+              {...(mixedLead
+                ? { triggerLabel: gt("Mixed", { $context: "values differ across targets" }) }
+                : leadSelection === null
+                  ? { triggerLabel: gt("Automatic") }
+                  : {})}
+              getModelDisabledReason={leadDisabledReason}
+              onOpenProviderSetup={(instanceId) => {
+                if (representative)
+                  void navigate({
+                    to: "/settings/providers",
+                    search: { environmentId: representative.environmentId, instanceId },
+                  });
+              }}
+              onInstanceModelChange={(instanceId, model) => {
+                if (leadDisabledReason(instanceId, model)) return;
+                updateSettings({
+                  leadModelSelection: pickModelSelection(
+                    mixedLead ? null : leadSelection,
+                    instanceId,
+                    model,
+                  ),
+                });
+              }}
+            />
+            {!mixedLead && !leadEffortDisabledReason && leadEntry && leadSelection ? (
+              <TraitsPicker
+                provider={leadEntry.driverKind}
+                models={leadEntry.models}
+                model={leadSelection.model}
+                modelOptions={leadSelection.options ?? []}
+                allowPromptInjectedEffort={false}
+                triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                onModelOptionsChange={(options) =>
+                  updateSettings({
+                    leadModelSelection: createModelSelection(
+                      leadSelection.instanceId,
+                      leadSelection.model,
+                      options,
+                    ),
+                  })
+                }
+              />
+            ) : null}
+          </div>
+        ) : (
+          <span className="text-sm text-muted-foreground">{gt("No providers available")}</span>
         )
       }
     />
@@ -358,12 +476,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       {category === "project" ? (
         <>
           {modelRow}
+          {leadModelRow}
           {fallbackRow}
           {workspaceRow}
         </>
       ) : category === "general" ? (
         <>
           {modelRow}
+          {leadModelRow}
           {fallbackRow}
           <SettingsRow
             serverScoped

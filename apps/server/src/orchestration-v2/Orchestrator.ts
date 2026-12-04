@@ -127,6 +127,7 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
   CurrentLeadWorkerCommand,
+  makeProjectLeadFallbackEvent,
   makeProjectLeadThread,
   type ProjectLeadReplacement,
   ResolveProjectLeadReplacement,
@@ -17131,26 +17132,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const replacementId = yield* mapDispatchError(command)(
               idAllocator.allocate.thread({ projectId }),
             );
-            return {
+            const thread = makeProjectLeadThread(
               projectId,
-              revision: provision.revision,
               replacementId,
-              event: yield* makeEvent(command, {
+              provision.selection,
+              acceptedAt,
+            );
+            const events = [
+              yield* makeEvent(command, {
                 type: "thread.created",
                 threadId: replacementId,
                 providerInstanceId: provision.selection.instanceId,
                 occurredAt: acceptedAt,
-                payload: makeProjectLeadThread(
-                  projectId,
-                  replacementId,
-                  provision.selection,
-                  acceptedAt,
-                ),
+                payload: thread,
               }),
+            ];
+            if (provision.fallbackReason !== undefined) {
+              events.push(
+                yield* makeEvent(
+                  command,
+                  makeProjectLeadFallbackEvent(thread, provision.fallbackReason),
+                ),
+              );
+            }
+            return {
+              projectId,
+              revision: provision.revision,
+              replacementId,
+              events,
             };
           });
     const committedEvents =
-      provisioned === undefined ? plan.events : [...plan.events, provisioned.event];
+      provisioned === undefined ? plan.events : [...plan.events, ...provisioned.events];
     const committed = yield* eventSink
       .commitCommand({
         commandId: command.commandId,

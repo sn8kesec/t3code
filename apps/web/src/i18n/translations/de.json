@@ -13213,5 +13213,11 @@
   "a1fa7e12b3eee32d": "Die Aktualisierung läuft noch. Versuche es erneut, um den Status zu prüfen.",
   "a33e6add752c5fde": "Die Aktualisierung ist abgeschlossen, aber die neue Übersicht konnte nicht geladen werden.",
   "82bdfe88ec8a281b": "Übersicht aktualisiert. Einige Quellen konnten nicht gelesen werden.",
-  "60582ac2306a6b1f": "Die Aktualisierung ist fehlgeschlagen. Versuche es erneut."
+  "60582ac2306a6b1f": "Die Aktualisierung ist fehlgeschlagen. Versuche es erneut.",
+  "5c2e3b41ca376d26": "Dieser Anbieter unterstützt für Leads keinen Modus mit Genehmigungspflicht.",
+  "773b1a1a8125e5aa": "Modell für neue Projekt-Leads. Die integrierte Voreinstellung ist Claude Opus 5.5 mit hohem Denkaufwand.",
+  "715ff739c67ec651": "Claude ist nicht verfügbar. Neue Leads verwenden das Standardmodell für neue Threads.",
+  "331e5e5b3370d717": "Lead-Modell auf Standard zurücksetzen",
+  "65e0630084716b28": "Lead-Modell",
+  "169fd1123d7385cd": "Projekt Lead Modell Anbieter Denkaufwand"
 }

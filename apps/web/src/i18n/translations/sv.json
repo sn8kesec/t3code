@@ -13220,5 +13220,11 @@
   "a1fa7e12b3eee32d": "Tavlan uppdateras fortfarande. Försök igen för att kontrollera statusen.",
   "a33e6add752c5fde": "Uppdateringen är klar, men den nya tavlan kunde inte läsas in.",
   "82bdfe88ec8a281b": "Tavlan uppdaterades med fel i vissa källor.",
-  "60582ac2306a6b1f": "Tavlan kunde inte uppdateras. Försök igen."
+  "60582ac2306a6b1f": "Tavlan kunde inte uppdateras. Försök igen.",
+  "5c2e3b41ca376d26": "Den här leverantören stöder inte läget som kräver godkännande för Leads.",
+  "773b1a1a8125e5aa": "Modell för nya projekt-Leads. Den inbyggda inställningen föredrar Claude Opus 5.5 med hög resonemangsnivå.",
+  "715ff739c67ec651": "Claude är inte tillgänglig. Nya Leads använder standardmodellen för nya trådar.",
+  "331e5e5b3370d717": "Återställ Lead-modellen till standard",
+  "65e0630084716b28": "Lead-modell",
+  "169fd1123d7385cd": "projekt Lead modell leverantör resonemangsnivå"
 }

@@ -1,4 +1,5 @@
 import {
+  isProviderAvailable,
   type ModelSelection,
   PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
@@ -10,6 +11,7 @@ import {
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
   type ServerSettings,
+  type ServerProvider,
   type T3ProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
@@ -19,6 +21,23 @@ import { normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
 export type ProjectSettingSource = "environment" | "project" | "t3.json";
+
+export function isLeadProviderAvailable(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  provider: ServerProvider,
+): boolean {
+  return (
+    isProviderAvailable(provider) &&
+    provider.enabled &&
+    provider.installed &&
+    provider.status !== "error" &&
+    provider.status !== "disabled" &&
+    provider.auth.status !== "unauthenticated" &&
+    provider.supportedRuntimeModes?.includes("approval-required") !== false &&
+    resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId)
+  );
+}
 
 export type ProjectSettingSources = Readonly<
   Record<ProjectScopedServerSettingKey, ProjectSettingSource>
