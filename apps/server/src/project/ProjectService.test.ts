@@ -355,7 +355,7 @@ it.layer(layerTest)("ProjectService", (it) => {
           resolveProjectLeadModel(
             { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: codexSelection },
             project,
-            [codexProvider, { ...claudeProvider, models: [] }, alternateProvider],
+            [codexProvider, claudeProvider, alternateProvider],
             () => Effect.succeed([]),
           ),
       });
