@@ -152,7 +152,12 @@ const makeLeadProvider = (instanceId: ProviderInstanceId, driver: string): Serve
 });
 const codexProvider = makeLeadProvider(codexSelection.instanceId, "codex");
 const claudeProvider = makeLeadProvider(claude, "claudeAgent");
-const alternateProvider = makeLeadProvider(alternateClaude, "claudeAgent");
+const alternateProvider = {
+  ...makeLeadProvider(alternateClaude, "claudeAgent"),
+  models: [
+    { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+  ],
+};
 const opusHigh = { model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] };
 const decodeLeadThreadModel = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ modelSelection: ModelSelection })),
@@ -424,7 +429,7 @@ it.layer(layerTest)("ProjectService", (it) => {
         resolveProjectLeadModel(
           current,
           project,
-          [codexProvider, { ...claudeProvider, availability: "unavailable" }, alternateProvider],
+          [codexProvider, claudeProvider, alternateProvider],
           () => Effect.succeed([]),
         );
       assert.deepEqual(yield* resolve(settings), {

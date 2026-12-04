@@ -124,10 +124,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const effortDisabledReason = selection
     ? modelDisabledReason(selection.instanceId, selection.model)
     : null;
+  const leadDisabledReason = useScopedModelDisabledReason(settings, entries, {
+    requiredRuntimeMode: "approval-required",
+  });
   const leadPreference = DEFAULT_LEAD_MODEL_PREFERENCE;
   const automaticLeadProvider = providers.find(
     (provider) =>
       provider.driver === leadPreference.driver &&
+      provider.models.some(({ slug }) => slug === leadPreference.model) &&
       isLeadProviderAvailable(settings, target?.projectId ?? null, provider),
   );
   const leadSelection =
@@ -147,13 +151,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     leadPickerSelection?.instanceId,
     leadPickerSelection?.model,
   );
-  const leadDisabledReason = (instanceId: ModelSelection["instanceId"], model: string) => {
-    const entry = entries.find((candidate) => candidate.instanceId === instanceId);
-    if (entry?.snapshot.supportedRuntimeModes?.includes("approval-required") === false) {
-      return gt("This provider does not support approval-required mode for Leads.");
-    }
-    return modelDisabledReason(instanceId, model);
-  };
   const leadEffortDisabledReason = leadSelection
     ? leadDisabledReason(leadSelection.instanceId, leadSelection.model)
     : null;

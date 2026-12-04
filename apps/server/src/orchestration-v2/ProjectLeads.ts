@@ -96,7 +96,13 @@ export const resolveProjectLeadModel = Effect.fn("ProjectLeads.resolveModel")(fu
     );
 
   for (const provider of preferred) {
-    if (!available.includes(provider) || !(yield* supportsApproval(provider.instanceId))) continue;
+    if (
+      !available.includes(provider) ||
+      (leadModelSelection === null &&
+        !provider.models.some(({ slug }) => slug === preference.model)) ||
+      !(yield* supportsApproval(provider.instanceId))
+    )
+      continue;
     return {
       selection: leadModelSelection ?? {
         instanceId: provider.instanceId,
