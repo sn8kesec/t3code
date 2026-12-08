@@ -130,7 +130,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -143,12 +143,21 @@ export const ISSUES_PANEL_REF = scopeThreadRef(
   ThreadId.make("issues-panel"),
 );
 
-/**
- * The pull-request and issues lists' shared panels are session
- * state: reopening the app should show the list, not last session's tabs and detail fetches.
- */
-const isPullRequestsPanelKey = (threadKey: string) =>
-  threadKey.endsWith(":pull-requests-panel") || threadKey.endsWith(":issues-panel");
+const BOARD_PANEL_THREAD_ID = ThreadId.make("chief-board-panel");
+
+export function boardPanelRef(environmentId: EnvironmentId) {
+  return scopeThreadRef(environmentId, BOARD_PANEL_THREAD_ID);
+}
+
+export function isBoardPanelRef(ref: ScopedThreadRef): boolean {
+  return ref.threadId === BOARD_PANEL_THREAD_ID;
+}
+
+// Standalone panels should reopen with the page, without last session's tabs.
+const isSessionPanelKey = (threadKey: string) =>
+  threadKey.endsWith(":pull-requests-panel") ||
+  threadKey.endsWith(":issues-panel") ||
+  threadKey.endsWith(`:${BOARD_PANEL_THREAD_ID}`);
 
 export interface ThreadRightPanelState {
   isOpen: boolean;
@@ -547,7 +556,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
     typeof persistedState.byThreadKey === "object"
       ? Object.fromEntries(
           Object.entries(persistedState.byThreadKey as Record<string, ThreadRightPanelState>)
-            .filter(([threadKey]) => !isPullRequestsPanelKey(threadKey))
+            .filter(([threadKey]) => !isSessionPanelKey(threadKey))
             .map(([threadKey, threadState]) => {
               const validThreadState =
                 threadState && typeof threadState === "object" ? threadState : null;
@@ -1361,7 +1370,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
-            isPullRequestsPanelKey(threadKey)
+            isSessionPanelKey(threadKey)
               ? []
               : [
                   [
@@ -1392,7 +1401,7 @@ useRightPanelStore.subscribe((next, previous) => {
   for (const [threadKey, revision] of Object.entries(next.closeRevisionByThreadKey)) {
     if (revision === previous.closeRevisionByThreadKey[threadKey]) continue;
     const threadRef = parseScopedThreadKey(threadKey);
-    if (!threadRef) continue;
+    if (!threadRef || isBoardPanelRef(threadRef)) continue;
     const before = previous.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
     const after = next.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
     const removed = before.surfaces.filter(

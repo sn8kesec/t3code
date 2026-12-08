@@ -6,6 +6,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { linkedThreadTitle } from "./linkedThreadSurface";
 import { reopenClosedView } from "./reopenClosedView";
 import {
+  boardPanelRef,
   hostRightPanel,
   migratePersistedRightPanelState,
   pullRequestSurface,
@@ -41,6 +42,19 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("does not restore Board tabs from storage", async () => {
+    const board = boardPanelRef(refA.environmentId);
+    useRightPanelStore.getState().openBrowser(board, "board-preview");
+    const { byThreadKey } = useRightPanelStore.getState();
+    const key = scopedThreadKey(board);
+    expect(byThreadKey[key]?.surfaces).toHaveLength(1);
+    expect(migratePersistedRightPanelState({ byThreadKey }).byThreadKey[key]).toBeUndefined();
+    await reloadRightPanelStore();
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, board),
+    ).toBeNull();
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

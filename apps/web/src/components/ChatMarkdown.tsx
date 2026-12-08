@@ -16,7 +16,12 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  isHostPath,
+  isNetworkPath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
@@ -254,7 +259,7 @@ interface ChatMarkdownProps {
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
-  /** A page can open browser tabs without a conversation or a workspace for file links. */
+  /** Preview owner for a page without a conversation. Only absolute host files can use it. */
   linkPreviewRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
@@ -874,9 +879,12 @@ function useChatMarkdownState(
       return result;
     });
   };
+  const filePreviewRef = (path: string) =>
+    threadRef ?? (isAbsolutePath(path) && !isNetworkPath(path) ? linkPreviewRef : undefined);
   const openMarkdownFileInPreview = (path: string) => {
-    const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
-    if (!threadRef || !canOperatePreview || preparedConnection === null) {
+    const ref = filePreviewRef(path);
+    const preparedConnection = ref ? readPreparedConnection(ref.environmentId) : null;
+    if (!ref || !canOperatePreview || preparedConnection === null) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -888,9 +896,9 @@ function useChatMarkdownState(
       );
     }
     return openFileInPreview({
-      threadRef,
+      threadRef: ref,
       filePath: path,
-      workspaceRoot: cwd,
+      workspaceRoot: threadRef ? cwd : undefined,
       httpBaseUrl: preparedConnection.httpBaseUrl,
       createAssetUrl,
       openPreview,
@@ -1013,6 +1021,7 @@ function useChatMarkdownState(
       canOperateHost &&
       availableEditors.includes("file-manager");
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
+    const previewRef = filePreviewRef(fileLinkMeta.filePath);
     const canPreviewMedia =
       mediaMimeTypeFromExtension(
         fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
@@ -1090,9 +1099,9 @@ function useChatMarkdownState(
             : undefined
         }
         onOpenInBrowser={
-          threadRef &&
+          previewRef &&
           canOperatePreview &&
-          isPreviewAvailableFor(threadRef.environmentId) &&
+          isPreviewAvailableFor(previewRef.environmentId) &&
           isBrowserPreviewFile(fileLinkMeta.filePath)
             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
             : undefined

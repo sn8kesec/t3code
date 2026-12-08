@@ -1,19 +1,37 @@
-import type { BoardPublishedView, ScopedThreadRef } from "@t3tools/contracts";
+import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+import type { BoardPublishedView, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useLocale } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 
+import { linkedThreadRouteParams } from "~/linkedThreadSurface";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "~/state/environments";
+import { useLinkedEnvironments } from "~/state/peerLinks";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import ChatMarkdown from "../ChatMarkdown";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 
 type BoardRow = BoardPublishedView["sections"]["move"][number];
 
 const linkClass = "inline-flex min-w-0 items-baseline gap-1.5 text-foreground/85 hover:underline";
 
-function LeadThreadLink({ lead }: { lead: NonNullable<BoardRow["lead"]> }) {
+function LeadThreadLink({
+  lead,
+  viaEnvironmentId,
+}: {
+  lead: NonNullable<BoardRow["lead"]>;
+  viaEnvironmentId: EnvironmentId;
+}) {
+  const identities = useEnvironmentIdentities();
+  const connectedIds = useConnectedEnvironmentIds();
+  const connected = lead.environment !== null && connectedIds.includes(lead.environment);
+  const via =
+    lead.environment !== null && lead.environment !== viaEnvironmentId && !connected
+      ? viaEnvironmentId
+      : null;
+  const links = useLinkedEnvironments(via, lead.environment ?? undefined);
+
   if (lead.environment === null || lead.thread === null) {
     return (
       <span className="text-muted-foreground">
@@ -21,15 +39,42 @@ function LeadThreadLink({ lead }: { lead: NonNullable<BoardRow["lead"]> }) {
       </span>
     );
   }
+  const ref = { environmentId: lead.environment, threadId: lead.thread };
+  const linked =
+    resolveLinkedThreadOpen({
+      environmentId: lead.environment,
+      viaEnvironmentId,
+      own: identities.some((environment) => environment.environmentId === lead.environment)
+        ? { connected }
+        : undefined,
+      linked: links.has(lead.environment),
+    }) === "linked";
+  const content = (
+    <>
+      <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 self-center" />
+      <span>{lead.title}</span>
+    </>
+  );
+  if (linked) {
+    return (
+      <Link
+        to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
+        params={linkedThreadRouteParams({ viaEnvironmentId, ...ref })}
+        preload={false}
+        className={linkClass}
+      >
+        {content}
+      </Link>
+    );
+  }
   return (
     <Link
       to="/$environmentId/$threadId"
-      params={buildThreadRouteParams({ environmentId: lead.environment, threadId: lead.thread })}
+      params={buildThreadRouteParams(ref)}
       preload={false}
       className={linkClass}
     >
-      <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 self-center" />
-      <span>{lead.title}</span>
+      {content}
     </Link>
   );
 }
@@ -76,22 +121,16 @@ function RowContent({ row, panelRef }: { row: BoardRow; panelRef: ScopedThreadRe
       })}
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {actor !== null && <span>{gt("Next up: {actor}", { actor })}</span>}
-        {row.lead && <LeadThreadLink lead={row.lead} />}
+        {row.lead && <LeadThreadLink lead={row.lead} viaEnvironmentId={panelRef.environmentId} />}
         {row.pr && prUrl && (
-          <span className={linkClass}>
-            <PullRequestGlyph.pullRequest
-              aria-hidden="true"
-              className="size-3.5 shrink-0 self-center"
-            />
-            <ChatMarkdown
-              inline
-              text={`[${row.pr.repository}#${row.pr.number}](${prUrl})`}
-              cwd={undefined}
-              environmentId={panelRef.environmentId}
-              linkPreviewRef={panelRef}
-              pullRequestPanelRef={panelRef}
-            />
-          </span>
+          <ChatMarkdown
+            inline
+            text={`[${row.pr.repository}#${row.pr.number}](${prUrl})`}
+            cwd={undefined}
+            environmentId={panelRef.environmentId}
+            linkPreviewRef={panelRef}
+            pullRequestPanelRef={panelRef}
+          />
         )}
         {row.stack.length > 0 && (
           <span>
@@ -143,10 +182,11 @@ export function BoardPanel({
       foldedByParent.set(parent, [row]);
     }
   }
+  const written = DateTime.toDateUtc(view.written);
   return (
     <article className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <p className="shrink-0 px-4 pt-3 text-xs text-muted-foreground">
-        {gt("Updated {date}", { date: dateFormat.format(DateTime.toDateUtc(view.written)) })}
+        {gt("Updated {date}", { date: dateFormat.format(written) })}
       </p>
       <div className="min-h-0 grow overflow-y-auto overscroll-contain px-4 pb-6" data-board-scroll>
         {sections.map(({ key, label }) => {

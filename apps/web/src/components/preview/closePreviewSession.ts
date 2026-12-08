@@ -9,6 +9,7 @@ import type {
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { useClosedViewStore } from "~/closedViewStore";
 import { beginPreviewSessionClose, cancelPreviewSessionClose } from "~/previewStateStore";
+import { isBoardPanelRef } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -42,7 +43,7 @@ export async function closePreviewSession<E>(
     return result;
   }
   if (keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);
-  if (input.snapshot) {
+  if (input.snapshot && !isBoardPanelRef(input.threadRef)) {
     useClosedViewStore.getState().remember({
       kind: "browser",
       threadRef: input.threadRef,

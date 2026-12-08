@@ -5,6 +5,7 @@ import { T } from "gt-react";
 import type { ReactNode } from "react";
 
 import { isElectron } from "~/env";
+import { boardPanelRef } from "~/rightPanelStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -15,7 +16,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
-import { BoardLinkPanel, boardPanelRef } from "./BoardLinkPanel";
+import { BoardLinkPanel } from "./BoardLinkPanel";
 import { BoardPanel } from "./BoardPanel";
 import { useBoardRefresh } from "./BoardRefresh";
 
