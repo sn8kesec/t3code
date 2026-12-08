@@ -198,4 +198,16 @@ it("keeps Chief and Board together while reordering projects and pins, and opens
   const readsBeforePoll = reads;
   await act(() => vi.advanceTimersByTimeAsync(10_000));
   expect(reads).toBeGreaterThan(readsBeforePoll);
+
+  const sidebarToggle = screen.getByRole("button", { name: "Toggle main sidebar", exact: true });
+  await userEvent.click(sidebarToggle);
+  expect(sidebarToggle.element().getAttribute("aria-pressed")).toBe("false");
+  const readsWhileClosed = reads;
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(reads).toBe(readsWhileClosed);
+
+  await userEvent.click(sidebarToggle);
+  expect(sidebarToggle.element().getAttribute("aria-pressed")).toBe("true");
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(reads).toBeGreaterThan(readsWhileClosed);
 });

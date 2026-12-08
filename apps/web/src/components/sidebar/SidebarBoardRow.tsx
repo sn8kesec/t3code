@@ -3,6 +3,7 @@ import { Link, useMatch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { Columns3Icon } from "lucide-react";
 
+import { useSidebarVisibility } from "~/components/ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { boardQueues } from "../board/boardQueues";
@@ -16,6 +17,7 @@ export function SidebarBoardRow({
   readonly onOpen: () => void;
 }) {
   const gt = useGT();
+  const sidebarVisible = useSidebarVisibility();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const viewingSameBoard = useMatch({
     from: "/_chat/board",
@@ -23,7 +25,7 @@ export function SidebarBoardRow({
     select: (match) => (match.search.environment ?? primaryEnvironmentId) === environmentId,
   });
   const { canRead, published, view, hostMismatch } = usePublishedBoard(environmentId);
-  const enabled = canRead && !viewingSameBoard;
+  const enabled = sidebarVisible && canRead && !viewingSameBoard;
   useLiveRefresh(enabled && !published.isPending ? () => published.refresh() : null, {
     enabled,
     key: `board-${environmentId}`,
