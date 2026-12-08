@@ -8,8 +8,10 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState 
 
 import { useOpenInPreferredEditor } from "~/editorPreferences";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useEnvironmentThreadRefs } from "~/state/entities";
 import { useEnvironment } from "~/state/environments";
+import { formatDateTimeTimestamp } from "~/timestampFormat";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -255,7 +257,9 @@ export function BoardLayout({
     merges: matching(queues.merges).length + matching(queues.waitingForMerge).length,
     projects: projects.length,
   };
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const formatDate = (date: DateTime.Utc) =>
+    formatDateTimeTimestamp(DateTime.formatIso(date), timestampFormat);
   const selectTab = (next: BoardTab) => {
     setTab(next);
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -334,7 +338,7 @@ export function BoardLayout({
                   {row.since && (
                     <p>
                       {gt("Waiting since {date}", {
-                        date: date.format(DateTime.toDateUtc(row.since)),
+                        date: formatDate(row.since),
                       })}
                     </p>
                   )}
@@ -389,9 +393,50 @@ export function BoardLayout({
           />
         </div>
       </div>
-      <p className="shrink-0 px-4 pt-3 text-xs text-muted-foreground">
-        {gt("Updated {date}", { date: date.format(DateTime.toDateUtc(view.written)) })}
-      </p>
+      <div className="shrink-0 space-y-1 px-4 pt-3 text-xs text-muted-foreground">
+        <p>{gt("Published {date}", { date: formatDate(view.written) })}</p>
+        {view.sources.length > 0 && (
+          <details>
+            <summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+              <span>
+                <T>Source updates</T>
+              </span>
+              {view.sources.some((source) => source.result === "failed") && (
+                <span className="ms-2 text-destructive">
+                  <T>Source update failed</T>
+                </span>
+              )}
+            </summary>
+            <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto overscroll-contain ps-4">
+              {view.sources.map((source) => (
+                <li
+                  key={`${source.kind}:${source.id}`}
+                  className="flex flex-wrap gap-x-2 wrap-anywhere"
+                >
+                  <span className="font-medium text-foreground">
+                    {source.kind === "github"
+                      ? source.id
+                      : (view.projects?.find((project) => project.id === source.id)?.name ??
+                        source.name)}
+                  </span>
+                  <span>
+                    {source.last_success === null
+                      ? gt("No successful update yet")
+                      : gt("Last successful update {date}", {
+                          date: formatDate(source.last_success),
+                        })}
+                  </span>
+                  {source.result === "failed" && (
+                    <span className="text-destructive">
+                      <T>Source update failed</T>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
       <div
         ref={scroll}
         id={`${id}-panel`}
@@ -431,9 +476,7 @@ export function BoardLayout({
                       className="flex flex-wrap gap-x-2 wrap-anywhere"
                     >
                       {renderLead(lead)}
-                      <span>
-                        {gt("Until {date}", { date: date.format(DateTime.toDateUtc(until)) })}
-                      </span>
+                      <span>{gt("Until {date}", { date: formatDate(until) })}</span>
                     </li>
                   ))}
                 </ul>

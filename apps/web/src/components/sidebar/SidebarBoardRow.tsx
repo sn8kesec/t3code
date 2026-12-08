@@ -1,9 +1,10 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useMatch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { Columns3Icon } from "lucide-react";
 
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { boardQueues } from "../board/boardQueues";
 import { usePublishedBoard } from "../board/usePublishedBoard";
 
@@ -15,15 +16,21 @@ export function SidebarBoardRow({
   readonly onOpen: () => void;
 }) {
   const gt = useGT();
-  const location = useLocation({ select: (state) => state.pathname });
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const viewingSameBoard = useMatch({
+    from: "/_chat/board",
+    shouldThrow: false,
+    select: (match) => (match.search.environment ?? primaryEnvironmentId) === environmentId,
+  });
   const { canRead, published, view, hostMismatch } = usePublishedBoard(environmentId);
-  const enabled = canRead && location !== "/board";
+  const enabled = canRead && !viewingSameBoard;
   useLiveRefresh(enabled && !published.isPending ? () => published.refresh() : null, {
     enabled,
-    key: `sidebar-board-${environmentId}`,
+    key: `board-${environmentId}`,
     intervalMs: 10_000,
+    refreshWhileIdle: true,
   });
-  const inbox = view && !hostMismatch ? boardQueues(view).inbox.length : 0;
+  const actionableCount = view && !hostMismatch ? boardQueues(view).actionableCount : 0;
   return (
     <li className="list-none">
       <Link
@@ -36,12 +43,12 @@ export function SidebarBoardRow({
       >
         <Columns3Icon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
         <T>Board</T>
-        {inbox > 0 && (
+        {actionableCount > 0 && (
           <span
             className="ms-auto text-xs tabular-nums"
-            aria-label={gt("Inbox items: {count}", { count: inbox })}
+            aria-label={gt("Board items awaiting your action: {count}", { count: actionableCount })}
           >
-            {inbox}
+            {actionableCount}
           </span>
         )}
       </Link>

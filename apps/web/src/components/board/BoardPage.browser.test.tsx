@@ -737,6 +737,13 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
     expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1);
   }
   await expect.element(screen.getByRole("img", { name: "New inbox item" })).toBeVisible();
+  const sources = screen.getByText("Source updates", { exact: true });
+  await userEvent.click(sources);
+  const failedSource = screen.getByRole("listitem").filter({
+    hasText: /acme\/granite.*Last successful update.*Source update failed/,
+  });
+  await expect.element(failedSource).toBeVisible();
+  await userEvent.click(sources);
   expect(Object.keys(JSON.parse(localStorage.getItem(seenKey) ?? "{}"))).toEqual([request.id]);
   await userEvent.click(screen.getByRole("button", { name: "Details", exact: true }));
   await expect.element(screen.getByRole("button", { name: "Hide details" })).toBeVisible();

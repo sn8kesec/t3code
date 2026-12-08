@@ -1,6 +1,6 @@
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProjectId, WS_METHODS } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { pointerReorder } from "../../test/reorder";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -87,6 +87,21 @@ it("keeps Chief and Board together while reordering projects and pins, and opens
           depends_on: [],
           stale: [],
         },
+        {
+          id: "pr:acme/export#1",
+          action: "merge",
+          decision: "Merge the export",
+          reason: "",
+          who_acts_next: "you",
+          blocker: null,
+          lead: null,
+          pr: { repository: "acme/export", number: 1, title: "Export", head: null },
+          stack: [],
+          folded_under: null,
+          notes: [],
+          depends_on: [],
+          stale: [],
+        },
       ],
       stuck: [],
       working: [],
@@ -94,15 +109,17 @@ it("keeps Chief and Board together while reordering projects and pins, and opens
       closed: [],
     },
   });
-  using _publication = answerRpc(WS_METHODS.projectsReadFile, () =>
-    Effect.succeed({
+  let reads = 0;
+  using _publication = answerRpc(WS_METHODS.projectsReadFile, () => {
+    reads++;
+    return Effect.succeed({
       relativePath: ".local/share/chief/board/board-view.json",
       contents,
       exists: true,
       byteLength: contents.length,
       truncated: false,
-    }),
-  );
+    });
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     boringSidebarEnabled: true,
@@ -123,7 +140,7 @@ it("keeps Chief and Board together while reordering projects and pins, and opens
   const boardChat = screen.getByTestId("sidebar-row-card").filter({ hasText: "Board" });
   const otherChat = screen.getByTestId("sidebar-row-card").filter({ hasText: other.title });
   await expect.element(entry).toBeVisible();
-  await expect.element(screen.getByLabelText("Inbox items: 1")).toBeVisible();
+  await expect.element(screen.getByLabelText("Board items awaiting your action: 2")).toBeVisible();
   expect(entry.element().closest("li")?.nextElementSibling).toBe(
     screen.getByTestId("sidebar-pinned-header").element(),
   );
@@ -169,4 +186,16 @@ it("keeps Chief and Board together while reordering projects and pins, and opens
   expect(
     entry.element().compareDocumentPosition(otherChat.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+
+  using _clock = fakeTimers();
+  await act(() =>
+    router.navigate({
+      to: "/board",
+      search: { environment: EnvironmentId.make("another-environment") },
+    }),
+  );
+  vi.setSystemTime(new Date("2040-01-01T00:00:00Z"));
+  const readsBeforePoll = reads;
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(reads).toBeGreaterThan(readsBeforePoll);
 });
