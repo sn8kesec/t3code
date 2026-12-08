@@ -15,6 +15,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
+import { BoardLinkPanel, boardPanelRef } from "./BoardLinkPanel";
 import { BoardPanel } from "./BoardPanel";
 import { useBoardRefresh } from "./BoardRefresh";
 
@@ -60,6 +61,7 @@ function BoardEnvironmentPage({ environmentId }: { environmentId: EnvironmentId 
     file && file.exists !== false && !file.truncated
       ? Option.getOrNull(decodeView(file.contents))
       : null;
+  const panelRef = environmentId === null ? undefined : boardPanelRef(environmentId);
   const hostMismatch = view?.host != null && view.host.environment !== environmentId;
   const needsFallback =
     canRead && view === null && (file !== null || published.error !== null || !published.isPending);
@@ -134,55 +136,62 @@ function BoardEnvironmentPage({ environmentId }: { environmentId: EnvironmentId 
       {needsFallback && markdown.error !== null && (
         <BoardMessage role="alert">{markdown.error}</BoardMessage>
       )}
-      {canRead && view !== null && !hostMismatch ? (
-        <BoardPanel key={environmentId} view={view} />
-      ) : (
-        <div
-          key={environmentId}
-          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
-        >
-          {environmentId === null ? (
-            <BoardMessage>
-              <T>Connect to the environment that has the Board.</T>
-            </BoardMessage>
-          ) : initialLoading ? (
-            <BoardMessage>
-              <T>Loading Board…</T>
-            </BoardMessage>
-          ) : !canRead ? (
-            <BoardMessage>
-              {access.error ?? <T>This connection cannot read host files.</T>}
-            </BoardMessage>
-          ) : hostMismatch ? (
-            <BoardMessage>
-              <T>This Board was published for a different environment.</T>
-            </BoardMessage>
-          ) : (
-            <>
-              {nativeUnreadable && published.error === null && (
-                <BoardMessage>
-                  <T>The published Board view could not be read.</T>
-                </BoardMessage>
-              )}
-              {hasMarkdown ? (
-                <div className="px-4 py-3">
-                  <ChatMarkdown
-                    text={markdown.data.contents}
-                    cwd={undefined}
-                    environmentId={environmentId}
-                  />
-                </div>
-              ) : (
-                markdown.error === null && (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
+        {canRead && view !== null && !hostMismatch && panelRef ? (
+          <BoardPanel key={environmentId} view={view} panelRef={panelRef} />
+        ) : (
+          <div
+            key={environmentId}
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+          >
+            {environmentId === null ? (
+              <BoardMessage>
+                <T>Connect to the environment that has the Board.</T>
+              </BoardMessage>
+            ) : initialLoading ? (
+              <BoardMessage>
+                <T>Loading Board…</T>
+              </BoardMessage>
+            ) : !canRead ? (
+              <BoardMessage>
+                {access.error ?? <T>This connection cannot read host files.</T>}
+              </BoardMessage>
+            ) : hostMismatch ? (
+              <BoardMessage>
+                <T>This Board was published for a different environment.</T>
+              </BoardMessage>
+            ) : (
+              <>
+                {nativeUnreadable && published.error === null && (
                   <BoardMessage>
-                    <T>The Board could not be read on this environment.</T>
+                    <T>The published Board view could not be read.</T>
                   </BoardMessage>
-                )
-              )}
-            </>
-          )}
-        </div>
-      )}
+                )}
+                {hasMarkdown ? (
+                  <div className="px-4 py-3">
+                    <ChatMarkdown
+                      text={markdown.data.contents}
+                      cwd={undefined}
+                      environmentId={environmentId}
+                      linkPreviewRef={panelRef}
+                      pullRequestPanelRef={panelRef}
+                    />
+                  </div>
+                ) : (
+                  markdown.error === null && (
+                    <BoardMessage>
+                      <T>The Board could not be read on this environment.</T>
+                    </BoardMessage>
+                  )
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {canRead && panelRef && !hostMismatch && (view !== null || hasMarkdown) ? (
+          <BoardLinkPanel panelRef={panelRef} />
+        ) : null}
+      </div>
     </SidebarInset>
   );
 }

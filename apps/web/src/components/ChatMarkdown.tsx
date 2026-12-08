@@ -254,6 +254,8 @@ interface ChatMarkdownProps {
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
+  /** A page can open browser tabs without a conversation or a workspace for file links. */
+  linkPreviewRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
@@ -590,6 +592,7 @@ function useChatMarkdownState(
     agentDirectories,
     threadRef,
     pullRequestPanelRef,
+    linkPreviewRef,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
     isStreaming = false,
@@ -796,7 +799,8 @@ function useChatMarkdownState(
   };
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
-  const openDeferredMarkdownLink = useOpenLink(threadRef);
+  const webPreviewRef = linkPreviewRef ?? threadRef;
+  const openDeferredMarkdownLink = useOpenLink(webPreviewRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
     openInSystemBrowser(href).catch((cause: unknown) => {
@@ -842,7 +846,7 @@ function useChatMarkdownState(
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
   const openExternalLinkInPreview = (url: string) => {
-    if (!threadRef || !canOperatePreview) {
+    if (!webPreviewRef || !canOperatePreview) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -853,8 +857,8 @@ function useChatMarkdownState(
         ),
       );
     }
-    return openUrlInPreview({ threadRef, url, openPreview }).then((result) => {
-      if (result._tag === "Success") recordVisitForThread(threadRef, url);
+    return openUrlInPreview({ threadRef: webPreviewRef, url, openPreview }).then((result) => {
+      if (result._tag === "Success") recordVisitForThread(webPreviewRef, url);
       else if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         if (isBrowserSettingsReadError(error)) {
@@ -1118,6 +1122,7 @@ function useChatMarkdownState(
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
+    webPreviewRef,
     markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
@@ -1299,6 +1304,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openIssueLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
+      webPreviewRef,
       openExternalLink,
       openExternalLinkInPreview,
       projects,
@@ -1392,7 +1398,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const isSameDocumentLink = href?.startsWith("#") ?? false;
       const onClick = props.onClick;
       const canOpenInPreview =
-        canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
+        canOperatePreview &&
+        Boolean(webPreviewRef && isPreviewAvailableFor(webPreviewRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const link = (
         <a

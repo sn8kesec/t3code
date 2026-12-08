@@ -1,4 +1,4 @@
-import type { BoardPublishedView } from "@t3tools/contracts";
+import type { BoardPublishedView, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useLocale } from "gt-react";
@@ -6,6 +6,7 @@ import { MessagesSquareIcon } from "lucide-react";
 
 import { buildThreadRouteParams } from "~/threadRoutes";
 
+import ChatMarkdown from "../ChatMarkdown";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 
 type BoardRow = BoardPublishedView["sections"]["move"][number];
@@ -33,7 +34,7 @@ function LeadThreadLink({ lead }: { lead: NonNullable<BoardRow["lead"]> }) {
   );
 }
 
-function RowContent({ row }: { row: BoardRow }) {
+function RowContent({ row, panelRef }: { row: BoardRow; panelRef: ScopedThreadRef }) {
   const gt = useGT();
   const actorLabels = {
     you: gt("You"),
@@ -77,15 +78,20 @@ function RowContent({ row }: { row: BoardRow }) {
         {actor !== null && <span>{gt("Next up: {actor}", { actor })}</span>}
         {row.lead && <LeadThreadLink lead={row.lead} />}
         {row.pr && prUrl && (
-          <a href={prUrl} target="_blank" rel="noreferrer" className={linkClass}>
+          <span className={linkClass}>
             <PullRequestGlyph.pullRequest
               aria-hidden="true"
               className="size-3.5 shrink-0 self-center"
             />
-            <span>
-              {row.pr.repository}#{row.pr.number}
-            </span>
-          </a>
+            <ChatMarkdown
+              inline
+              text={`[${row.pr.repository}#${row.pr.number}](${prUrl})`}
+              cwd={undefined}
+              environmentId={panelRef.environmentId}
+              linkPreviewRef={panelRef}
+              pullRequestPanelRef={panelRef}
+            />
+          </span>
         )}
         {row.stack.length > 0 && (
           <span>
@@ -105,7 +111,13 @@ function RowContent({ row }: { row: BoardRow }) {
   );
 }
 
-export function BoardPanel({ view }: { view: BoardPublishedView }) {
+export function BoardPanel({
+  view,
+  panelRef,
+}: {
+  view: BoardPublishedView;
+  panelRef: ScopedThreadRef;
+}) {
   const gt = useGT();
   const locale = useLocale();
   const dateFormat = new Intl.DateTimeFormat(locale, {
@@ -131,11 +143,10 @@ export function BoardPanel({ view }: { view: BoardPublishedView }) {
       foldedByParent.set(parent, [row]);
     }
   }
-  const written = DateTime.toDateUtc(view.written);
   return (
     <article className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <p className="shrink-0 px-4 pt-3 text-xs text-muted-foreground">
-        {gt("Updated {date}", { date: dateFormat.format(written) })}
+        {gt("Updated {date}", { date: dateFormat.format(DateTime.toDateUtc(view.written)) })}
       </p>
       <div className="min-h-0 grow overflow-y-auto overscroll-contain px-4 pb-6" data-board-scroll>
         {sections.map(({ key, label }) => {
@@ -161,7 +172,7 @@ export function BoardPanel({ view }: { view: BoardPublishedView }) {
                     const folded = foldedByParent.get(row.id);
                     return (
                       <li key={row.id} data-board-row-id={row.id} className="py-3">
-                        <RowContent row={row} />
+                        <RowContent row={row} panelRef={panelRef} />
                         {folded && (
                           <details className="mt-2 text-xs text-muted-foreground">
                             <summary className="cursor-pointer">
@@ -175,7 +186,7 @@ export function BoardPanel({ view }: { view: BoardPublishedView }) {
                             <ul className="mt-1 divide-y divide-border border-l border-border pl-3">
                               {folded.map((child) => (
                                 <li key={child.id} data-board-row-id={child.id} className="py-2">
-                                  <RowContent row={child} />
+                                  <RowContent row={child} panelRef={panelRef} />
                                 </li>
                               ))}
                             </ul>

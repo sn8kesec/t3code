@@ -1,21 +1,56 @@
 import { RegistryContext } from "@effect/atom-react";
-import { BoardRefreshError, EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  AuthPreviewOperateScope,
+  BoardRefreshError,
+  EnvironmentId,
+  ThreadId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsPatch,
+} from "~/hooks/useSettings";
+import ChatMarkdown from "../ChatMarkdown";
+import { boardPanelRef } from "./BoardLinkPanel";
 
 import { act, render } from "../../../test/render";
 
 type FileResult = AsyncResult.AsyncResult<ProjectReadFileResult, Error>;
 
-const { files, onRead, onRefresh } = vi.hoisted(() => ({
+const { files, onRead, onRefresh, openPreview } = vi.hoisted(() => ({
+  openPreview: vi.fn(),
   onRefresh: vi.fn(),
   files: new Map<string, Atom.Atom<FileResult>>(),
   onRead: vi.fn<(environmentId: string, filename: string) => void>(),
 }));
+
+vi.mock(import("~/browser/openFileInPreview"), async (original) => ({
+  ...(await original()),
+  openUrlInPreview: openPreview,
+}));
+
+vi.mock(import("~/browser/previewRuntime"), async (original) => ({
+  ...(await original()),
+  isPreviewAvailableFor: () => true,
+}));
+
+vi.mock(import("~/state/session"), async (original) => {
+  const module = await original();
+  return {
+    ...module,
+    useEnvironmentScope: ((environment, scope) => {
+      const granted = module.useEnvironmentScope(environment, scope);
+      return scope === AuthPreviewOperateScope || granted;
+    }) as typeof module.useEnvironmentScope,
+  };
+});
 
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
@@ -338,3 +373,102 @@ it.each(["job_unavailable", "invalid_response"] as const)(
     await expect.element(button).toBeEnabled();
   },
 );
+
+it("routes PR clicks like chat links using the Board's linked environment", async () => {
+  const href = "https://github.com/example/repository/pull/17";
+  const repository = "example/repository";
+  const native = file(
+    "board-view.json",
+    JSON.stringify({
+      schema: 1,
+      lineage: "fixture",
+      host: { environment: environmentId },
+      generation: 1,
+      written: "2026-12-01T18:00:00Z",
+      sources: [],
+      hidden: [],
+      sections: {
+        move: [
+          {
+            id: "link",
+            decision: "Review",
+            reason: "",
+            who_acts_next: "you",
+            blocker: null,
+            lead: null,
+            pr: { repository, number: 17, title: "Fix", head: null },
+            stack: [],
+            folded_under: null,
+            notes: [],
+            depends_on: [],
+            stale: [],
+          },
+        ],
+        stuck: [],
+        working: [],
+        waiting: [],
+        closed: [],
+      },
+    }),
+  );
+  using fixture = setup(native);
+  const settings = getClientSettings();
+  __setClientSettingsForTests(settings);
+  using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(settings) };
+  const chatRef = { environmentId, threadId: ThreadId.make("chat-fixture") };
+  const renderLinks = () => (
+    <RegistryContext.Provider value={fixture.registry}>
+      <BoardPage requestedEnvironmentId={environmentId} />
+      <ChatMarkdown text={`[Chat PR](${href})`} threadRef={chatRef} cwd={undefined} />
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(renderLinks());
+  const boardLink = screen.getByRole("link", { name: `${repository}#17` });
+  const chatLink = screen.getByRole("link", { name: "Chat PR" });
+  await expect.element(boardLink).toHaveAttribute("href", href);
+  const browserDefault = vi.fn((event: MouseEvent) => event.preventDefault());
+  document.addEventListener("click", browserDefault);
+  using _listener = {
+    [Symbol.dispose]: () => document.removeEventListener("click", browserDefault),
+  };
+
+  for (const preference of ["app", "system"] as const) {
+    for (const ctrlKey of [false, true]) {
+      await act(() =>
+        persistClientSettingsPatch(
+          {
+            pullRequestLinksOpenInApp: false,
+            browserLinkTarget: preference,
+          },
+          async () => {},
+        ),
+      );
+      for (const [link, ref] of [
+        [boardLink, boardPanelRef(environmentId)],
+        [chatLink, chatRef],
+      ] as const) {
+        browserDefault.mockClear();
+        openPreview.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+        await act(() =>
+          link.element().dispatchEvent(
+            new MouseEvent("click", {
+              button: 0,
+              bubbles: true,
+              cancelable: true,
+              ctrlKey,
+            }),
+          ),
+        );
+        if (preference === "app" && !ctrlKey) {
+          expect(openPreview).toHaveBeenCalledWith(
+            expect.objectContaining({ threadRef: ref, url: href }),
+          );
+          expect(browserDefault).not.toHaveBeenCalled();
+        } else {
+          expect(openPreview).not.toHaveBeenCalled();
+          expect(browserDefault).toHaveBeenCalledOnce();
+        }
+      }
+    }
+  }
+});
