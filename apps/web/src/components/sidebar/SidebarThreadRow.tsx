@@ -47,6 +47,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  GripVerticalIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
@@ -473,7 +474,13 @@ function SnoozeMenuButton(props: {
 
 type SortableThreadRowBag = Pick<
   ReturnType<typeof useSortable>,
-  "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
+  | "listeners"
+  | "attributes"
+  | "setActivatorNodeRef"
+  | "setNodeRef"
+  | "transform"
+  | "transition"
+  | "isDragging"
 >;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
@@ -499,8 +506,17 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const {
+    listeners,
+    attributes,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
     id: sortableId,
+    data: { label: rowProps.thread.title },
     disabled:
       sortableDisabled || !canOperateThread
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
@@ -511,6 +527,8 @@ export function SortableThreadRow(
   // rerender on every shell update without this.
   const bag = {
     listeners,
+    attributes,
+    setActivatorNodeRef,
     setNodeRef,
     transform: contextDrag ? null : transform,
     transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
@@ -724,7 +742,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   );
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(props.isActive);
   const { revealRef } = props;
+  const keyboardReorder =
+    (variant === "folder" || variant === "folder-multiline") &&
+    props.sortable?.listeners?.onKeyDown !== undefined;
   const rowRef = (row: HTMLElement | null) => {
+    if (!keyboardReorder) props.sortable?.setActivatorNodeRef(row);
     const stopReveal = row === null ? undefined : revealRef?.(row, threadKey);
     const releaseLease = leaseRowRef(row);
     if (!stopReveal) return releaseLease;
@@ -1077,7 +1099,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ? ("hidden" as const)
               : undefined,
         },
-        ...sortable.listeners,
+        onPointerDown: (event: ReactPointerEvent<HTMLLIElement>) =>
+          sortable.listeners?.onPointerDown?.(event),
       }
     : {};
   const destinationVerb = sortable?.isDragging
@@ -1353,11 +1376,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
+          "group/thread-reorder relative list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
         )}
       >
+        {keyboardReorder && !isRenaming ? (
+          <button
+            type="button"
+            ref={sortable?.setActivatorNodeRef}
+            onKeyDown={(event) => sortable?.listeners?.onKeyDown?.(event)}
+            aria-label={gt("Reorder {name}", { name: thread.title })}
+            aria-describedby={sortable?.attributes["aria-describedby"]}
+            className="absolute start-2 top-1 z-10 inline-flex size-6 cursor-grab items-center justify-center rounded-md opacity-0 focus-visible:opacity-100 group-hover/thread-reorder:opacity-100 pointer-coarse:opacity-100"
+          >
+            <GripVerticalIcon className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={isRenaming || sortable?.isDragging}
@@ -1370,6 +1405,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
+              data-sidebar-dragging={sortable?.isDragging || undefined}
               data-testid={inFolder ? "sidebar-row-folder" : "sidebar-row-slim"}
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
@@ -1584,6 +1620,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             data-sidebar-parent={props.navigationParent}
             aria-label={accessibility.label}
             aria-current={accessibility.current}
+            data-sidebar-dragging={sortable?.isDragging || undefined}
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}

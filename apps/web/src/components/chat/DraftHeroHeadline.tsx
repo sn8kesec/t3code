@@ -1,3 +1,4 @@
+import { useClientSettings } from "../../hooks/useSettings";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
@@ -17,12 +18,10 @@ import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
-import {
-  groupIconFallbacks,
-  pickableProjectGroups,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
+  pickableSidebarProjectGroups,
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
@@ -88,6 +87,7 @@ export function DraftHeroHeadline({
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const projectSort = useClientSettings((settings) => settings.sidebarProjectSortOrder);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
@@ -99,7 +99,7 @@ export function DraftHeroHeadline({
     ),
   );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableSidebarProjectGroups(projectGroups, projectSort),
     preferredProjectRef: activeProjectRef,
   });
   const projectEntryByKey = new Map(

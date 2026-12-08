@@ -33,14 +33,23 @@ export function useOrderWhileOpen<T>(
   items: ReadonlyArray<T>,
   key: (item: T) => string,
   open: boolean,
+  version?: unknown,
 ): T[] {
-  const [order, setOrder] = useState<ReadonlyArray<string> | null>(null);
+  const [snapshot, setSnapshot] = useState<{
+    order: ReadonlyArray<string> | null;
+    version: unknown;
+  }>({
+    order: null,
+    version,
+  });
+  const order = snapshot.version === version ? snapshot.order : null;
   if (!open) {
-    if (order !== null) setOrder(null);
+    if (snapshot.order !== null) setSnapshot({ order: null, version });
     return [...items];
   }
   const ordered = keepOrder(items, order, key);
   const nextOrder = withArrivedKeys(order, ordered.map(key));
-  if (nextOrder !== order) setOrder(nextOrder);
+  if (nextOrder !== order || snapshot.version !== version)
+    setSnapshot({ order: nextOrder, version });
   return ordered;
 }

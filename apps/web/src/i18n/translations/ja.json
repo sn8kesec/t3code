@@ -13155,5 +13155,17 @@
   "715ff739c67ec651": "Claudeは利用できません。新しいLeadには新規スレッドの既定モデルが使われます。",
   "331e5e5b3370d717": "Leadのモデルを既定値に戻す",
   "65e0630084716b28": "Leadのモデル",
-  "169fd1123d7385cd": "プロジェクト Lead モデル プロバイダー 推論負荷"
+  "169fd1123d7385cd": "プロジェクト Lead モデル プロバイダー 推論負荷",
+  "8a79cb5152dcdc2c": "Press Space to pick up an item. Use the arrow keys to move it, Space to drop it, or Escape to cancel.",
+  "639b7b2bac456cf7": "Picked up {name}, position {position} of {total}.",
+  "355481b34cd12033": "Position {position} of {total}.",
+  "089b5c5ac1314ece": "Dropped {name} at position {position} of {total}.",
+  "9741043d31172f6d": "Reordering cancelled.",
+  "15cf3c61adf6874b": "Reset project order",
+  "de572c8d396b2cac": "Reset thread order",
+  "83866924305270f2": "Reset section order",
+  "a24022322691c56b": "Reorder {name}",
+  "2273aba82be68a20": "Servers",
+  "828246dfb42a637b": "Thread relationships",
+  "90585f4150afc7b3": "Archived"
 }

@@ -241,6 +241,7 @@ export interface FakeThread {
   readonly olderSettled?: true;
   readonly id: ThreadId;
   readonly title: string;
+  readonly projectId?: ProjectId;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -327,7 +328,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -613,8 +614,15 @@ export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly newProjectsRoot?: string;
     readonly keybindings?: ResolvedKeybindingsConfig;
-    readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    readonly primaryProject?: Partial<
+      Pick<OrchestrationProjectShell, "repositoryIdentity" | "pinnedAt">
+    >;
+    readonly extraProjects?: ReadonlyArray<
+      Pick<OrchestrationProjectShell, "id" | "title"> &
+        Partial<Pick<OrchestrationProjectShell, "repositoryIdentity" | "pinnedAt">>
+    >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
@@ -627,11 +635,12 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    { ...project, ...options?.primaryProject },
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
@@ -720,6 +729,20 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
     },
   };
 }
+
+export const emitProject = Effect.fn("fixture.emitProject")(function* (
+  input: Pick<OrchestrationProjectShell, "id" | "title" | "workspaceRoot">,
+) {
+  if (!shellSubscriber) throw new Error("No live shell subscription");
+  const created = { ...project, ...input };
+  projects = [...projects, created];
+  sequence += 1;
+  yield* Queue.offer(shellSubscriber, {
+    kind: "project.updated",
+    sequence,
+    project: created,
+  });
+});
 
 export async function emitThreadInteractionMode(
   threadId: ThreadId,

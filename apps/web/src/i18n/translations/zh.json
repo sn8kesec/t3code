@@ -13233,5 +13233,17 @@
   "715ff739c67ec651": "Claude 不可用。新 Lead 将使用新线程的默认模型。",
   "331e5e5b3370d717": "将 Lead 模型重置为默认值",
   "65e0630084716b28": "Lead 模型",
-  "169fd1123d7385cd": "项目 Lead 模型 提供商 推理强度"
+  "169fd1123d7385cd": "项目 Lead 模型 提供商 推理强度",
+  "8a79cb5152dcdc2c": "Press Space to pick up an item. Use the arrow keys to move it, Space to drop it, or Escape to cancel.",
+  "639b7b2bac456cf7": "Picked up {name}, position {position} of {total}.",
+  "355481b34cd12033": "Position {position} of {total}.",
+  "089b5c5ac1314ece": "Dropped {name} at position {position} of {total}.",
+  "9741043d31172f6d": "Reordering cancelled.",
+  "15cf3c61adf6874b": "Reset project order",
+  "de572c8d396b2cac": "Reset thread order",
+  "83866924305270f2": "Reset section order",
+  "a24022322691c56b": "Reorder {name}",
+  "2273aba82be68a20": "Servers",
+  "828246dfb42a637b": "Thread relationships",
+  "90585f4150afc7b3": "Archived"
 }

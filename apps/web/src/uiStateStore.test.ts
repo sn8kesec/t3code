@@ -19,6 +19,9 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     projectOrder: [],
+    folderThreadOrders: {},
+    threadDetailsOrder: [],
+    previousProjectSort: null,
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
@@ -80,6 +83,17 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
+  it("keeps disconnected project positions when moving loaded projects", () => {
+    const initial = {
+      ...makeUiState(),
+      projectOrder: ["first", "disconnected", "second"],
+    };
+
+    const next = reorderProjects(initial, ["first", "second", "new"], ["second"], ["first"]);
+
+    expect(next.projectOrder).toEqual(["second", "disconnected", "first", "new"]);
+  });
+
   it("moves grouped project members together", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
@@ -113,6 +127,9 @@ describe("parsePersistedState", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      folderThreadOrders: {},
+      threadDetailsOrder: [],
+      previousProjectSort: null,
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -183,6 +200,9 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      folderThreadOrders: {},
+      threadDetailsOrder: [],
+      previousProjectSort: null,
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -199,6 +219,9 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      folderThreadOrders: {},
+      threadDetailsOrder: [],
+      previousProjectSort: null,
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
