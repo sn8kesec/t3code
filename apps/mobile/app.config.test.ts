@@ -45,3 +45,22 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it.each(["development", "preview", "production"])(
+  "uses Prism launcher and shortcut icons for APP_VARIANT=%j",
+  async (variant) => {
+    const config = await loadConfig(variant);
+    expect([config.icon, config.ios?.icon, config.android?.icon, config.web?.favicon]).toEqual(
+      Array(4).fill("../../assets/prism/ios.png"),
+    );
+    const adaptiveIcon = {
+      backgroundColor: "#301450",
+      foregroundImage: "../../assets/prism/android-adaptive.png",
+    };
+    expect(config.android?.adaptiveIcon).toEqual(adaptiveIcon);
+    expect(config.plugins).toContainEqual([
+      "expo-quick-actions",
+      { androidIcons: { shortcut_icon: adaptiveIcon } },
+    ]);
+  },
+);

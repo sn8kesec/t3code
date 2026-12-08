@@ -18,14 +18,8 @@ const APP_BUNDLE_ID = isDevelopment
   ? `com.t3tools.t3code.dev.${devBundleIdSuffix || "local"}`
   : "com.t3tools.t3code";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
-const LAUNCHER_VERSION = 20;
-const developmentMacIconPngPath = NodePath.join(
-  repoRoot,
-  "assets",
-  "dev",
-  "blueprint-macos-1024.png",
-);
-const productionMacIconPngPath = NodePath.join(repoRoot, "assets", "prod", "black-macos-1024.png");
+const LAUNCHER_VERSION = 21;
+const macIconPngPath = NodePath.join(repoRoot, "assets", "prism", "prism.png");
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 
@@ -200,26 +194,15 @@ function registerMacLauncherBundle(appBundlePath) {
   }
 }
 
-// Bundle-internal paths are macOS paths whatever host builds them.
-function resolveMacLauncherIconPaths(runtimeDir, development = isDevelopment) {
-  return {
-    sourceIconPath: development ? developmentMacIconPngPath : productionMacIconPngPath,
-    generatedIconPath: NodePath.posix.join(
-      runtimeDir,
-      development ? "icon-dev.icns" : "icon-prod.icns",
-    ),
-  };
-}
-
 function ensureMacIconIcns(runtimeDir) {
-  const { sourceIconPath, generatedIconPath } = resolveMacLauncherIconPaths(runtimeDir);
+  const generatedIconPath = NodePath.posix.join(runtimeDir, "icon-prism.icns");
   NodeFS.mkdirSync(runtimeDir, { recursive: true });
 
-  if (!NodeFS.existsSync(sourceIconPath)) {
-    throw new Error(`Desktop macOS icon source is missing at ${sourceIconPath}`);
+  if (!NodeFS.existsSync(macIconPngPath)) {
+    throw new Error(`Desktop macOS icon source is missing at ${macIconPngPath}`);
   }
 
-  const sourceMtimeMs = NodeFS.statSync(sourceIconPath).mtimeMs;
+  const sourceMtimeMs = NodeFS.statSync(macIconPngPath).mtimeMs;
   if (
     NodeFS.existsSync(generatedIconPath) &&
     NodeFS.statSync(generatedIconPath).mtimeMs >= sourceMtimeMs
@@ -227,7 +210,7 @@ function ensureMacIconIcns(runtimeDir) {
     return generatedIconPath;
   }
 
-  const iconsetRoot = NodeFS.mkdtempSync(NodePath.join(runtimeDir, "dev-iconset-"));
+  const iconsetRoot = NodeFS.mkdtempSync(NodePath.join(runtimeDir, "prism-iconset-"));
   const iconsetDir = NodePath.join(iconsetRoot, "icon.iconset");
   NodeFS.mkdirSync(iconsetDir, { recursive: true });
 
@@ -237,7 +220,7 @@ function ensureMacIconIcns(runtimeDir) {
         "-z",
         String(size),
         String(size),
-        sourceIconPath,
+        macIconPngPath,
         "--out",
         NodePath.join(iconsetDir, `icon_${size}x${size}.png`),
       ]);
@@ -247,7 +230,7 @@ function ensureMacIconIcns(runtimeDir) {
         "-z",
         String(retinaSize),
         String(retinaSize),
-        sourceIconPath,
+        macIconPngPath,
         "--out",
         NodePath.join(iconsetDir, `icon_${size}x${size}@2x.png`),
       ]);

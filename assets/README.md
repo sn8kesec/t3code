@@ -1,6 +1,10 @@
 # Brand icons
 
-The three Icon Composer projects are the source of truth for full application icons:
+Fork builds use the supplied [Prism artwork](prism/prism.png) for the app icon across release channels. Desktop packaging uses the Prism PNG and ICO. Mobile uses the opaque iOS rendition and the Android adaptive foreground in the same directory. The browser and installed web app icons live in `apps/web/public`.
+
+To replace the Prism artwork, start from the supplied square PNG with alpha. Resize it to 1024 px and flatten it against `#301450` for iOS. For the Android adaptive foreground, resize it to 644 px and center it on a transparent 1024 px canvas. Android uses the same purple for its background and the platform default for themed icons. Resize the artwork for the six web files and flatten the 180 px Apple touch icon against the same purple. For ICO files, use `encodePngIco` in `scripts/lib/icon-export.ts` with the Windows sizes from that file or 16, 32 and 48 px for the browser favicon. The Icon Composer export below does not overwrite these fork assets.
+
+The three Icon Composer projects supply the original application artwork and channel-specific splash assets:
 
 - `dev/app-icon.icon`
 - `nightly/app-icon.icon`
@@ -8,7 +12,7 @@ The three Icon Composer projects are the source of truth for full application ic
 
 Each project uses `text.svg` for the T3 mark and `background.svg` when the background is a vector layer. Additional layers use semantic names that describe their role and placement.
 
-Run `vp run icons:export` from the repository root to regenerate the tracked iOS, Linux, Windows, and web assets. The development web exports are also copied to `apps/web/public` for the browser favicon, web app manifest icons, and splash screen. Run `vp run icons:check` to verify that the generated assets and public copies match their sources without changing files.
+Run `vp run icons:export` from the repository root to regenerate the tracked iOS, Linux, Windows, and web assets. Run `vp run icons:check` to verify that the generated assets match their sources without changing files.
 
 Exporting requires Icon Composer 2 or newer on macOS. The script selects the newest compatible exporter from Xcode or a standalone Icon Composer installation and pins design generation 26. Set `ICON_COMPOSER_TOOL` to the full path of `Icon Composer.app/Contents/Executables/ictool` to override automatic discovery.
 
