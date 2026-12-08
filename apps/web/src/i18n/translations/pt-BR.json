@@ -13213,5 +13213,11 @@
   "a1fa7e12b3eee32d": "A atualização do quadro ainda está pendente. Tente novamente para consultar o status.",
   "a33e6add752c5fde": "A atualização terminou, mas não foi possível carregar o novo quadro.",
   "82bdfe88ec8a281b": "Quadro atualizado com falhas em algumas fontes.",
-  "60582ac2306a6b1f": "Não foi possível atualizar o quadro. Tente novamente."
+  "60582ac2306a6b1f": "Não foi possível atualizar o quadro. Tente novamente.",
+  "5c2e3b41ca376d26": "Este provedor não oferece suporte ao modo que exige aprovação para Leads.",
+  "773b1a1a8125e5aa": "Modelo para novos Leads de projeto. A preferência integrada é Claude Opus 5.5 com esforço alto.",
+  "715ff739c67ec651": "Claude está indisponível. Novos Leads usam o modelo padrão para novos tópicos.",
+  "331e5e5b3370d717": "Redefinir o modelo do Lead para o padrão",
+  "65e0630084716b28": "Modelo do Lead",
+  "169fd1123d7385cd": "projeto Lead modelo provedor esforço de raciocínio"
 }

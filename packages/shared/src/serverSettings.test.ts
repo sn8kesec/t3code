@@ -1095,3 +1095,15 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
     ).toBeNull();
   });
 });
+
+it("replaces Lead model options when changing the environment default", () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const first = createModelSelection(instanceId, "gpt-6.2-sol", [
+    { id: "reasoningEffort", value: "medium" },
+  ]);
+  const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { leadModelSelection: first });
+  const next = createModelSelection(instanceId, "gpt-6.2-astra");
+  expect(applyServerSettingsPatch(saved, { leadModelSelection: next }).leadModelSelection).toEqual(
+    next,
+  );
+});
