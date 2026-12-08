@@ -3864,6 +3864,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    if (chief !== undefined) {
+                      items.push(
+                        renderThreadRow(chief, "pinned", undefined, true),
+                        <SidebarBoardRow
+                          key="chief-board"
+                          environmentId={chief.environmentId}
+                          onOpen={() => {
+                            if (isMobile) setOpenMobile(false);
+                          }}
+                        />,
+                      );
+                    }
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
@@ -3959,18 +3971,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "pinned"}
                             />,
                           );
-                          if (chief !== undefined) {
-                            items.push(
-                              renderThreadRow(chief, "pinned", undefined, true),
-                              <SidebarBoardRow
-                                key="chief-board"
-                                environmentId={chief.environmentId}
-                                onOpen={() => {
-                                  if (isMobile) setOpenMobile(false);
-                                }}
-                              />,
-                            );
-                          }
                           break;
                         case "pinned-divider":
                           items.push(
