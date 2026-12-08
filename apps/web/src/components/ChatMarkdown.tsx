@@ -16,7 +16,12 @@ import {
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  isHostPath,
+  isNetworkPath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
@@ -254,6 +259,8 @@ interface ChatMarkdownProps {
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
+  /** Preview owner for web URLs and absolute host files on a page without a conversation. */
+  linkPreviewRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
@@ -590,6 +597,7 @@ function useChatMarkdownState(
     agentDirectories,
     threadRef,
     pullRequestPanelRef,
+    linkPreviewRef,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
     isStreaming = false,
@@ -796,7 +804,8 @@ function useChatMarkdownState(
   };
   const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
-  const openDeferredMarkdownLink = useOpenLink(threadRef);
+  const webPreviewRef = linkPreviewRef ?? threadRef;
+  const openDeferredMarkdownLink = useOpenLink(webPreviewRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
     openInSystemBrowser(href).catch((cause: unknown) => {
@@ -842,7 +851,7 @@ function useChatMarkdownState(
     await pullRequestLinking.changeLink(threadRef, href, linked);
   };
   const openExternalLinkInPreview = (url: string) => {
-    if (!threadRef || !canOperatePreview) {
+    if (!webPreviewRef || !canOperatePreview) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -853,8 +862,8 @@ function useChatMarkdownState(
         ),
       );
     }
-    return openUrlInPreview({ threadRef, url, openPreview }).then((result) => {
-      if (result._tag === "Success") recordVisitForThread(threadRef, url);
+    return openUrlInPreview({ threadRef: webPreviewRef, url, openPreview }).then((result) => {
+      if (result._tag === "Success") recordVisitForThread(webPreviewRef, url);
       else if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         if (isBrowserSettingsReadError(error)) {
@@ -870,9 +879,12 @@ function useChatMarkdownState(
       return result;
     });
   };
+  const filePreviewRef = (path: string) =>
+    threadRef ?? (isAbsolutePath(path) && !isNetworkPath(path) ? linkPreviewRef : undefined);
   const openMarkdownFileInPreview = (path: string) => {
-    const preparedConnection = threadRef ? readPreparedConnection(threadRef.environmentId) : null;
-    if (!threadRef || !canOperatePreview || preparedConnection === null) {
+    const ref = filePreviewRef(path);
+    const preparedConnection = ref ? readPreparedConnection(ref.environmentId) : null;
+    if (!ref || !canOperatePreview || preparedConnection === null) {
       return Promise.resolve(
         AsyncResult.failure<void, BrowserPreviewUnavailableError>(
           Cause.fail(
@@ -884,9 +896,9 @@ function useChatMarkdownState(
       );
     }
     return openFileInPreview({
-      threadRef,
+      threadRef: ref,
       filePath: path,
-      workspaceRoot: cwd,
+      workspaceRoot: threadRef ? cwd : undefined,
       httpBaseUrl: preparedConnection.httpBaseUrl,
       createAssetUrl,
       openPreview,
@@ -1009,6 +1021,7 @@ function useChatMarkdownState(
       canOperateHost &&
       availableEditors.includes("file-manager");
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
+    const previewRef = filePreviewRef(fileLinkMeta.filePath);
     const canPreviewMedia =
       mediaMimeTypeFromExtension(
         fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
@@ -1086,9 +1099,9 @@ function useChatMarkdownState(
             : undefined
         }
         onOpenInBrowser={
-          threadRef &&
+          previewRef &&
           canOperatePreview &&
-          isPreviewAvailableFor(threadRef.environmentId) &&
+          isPreviewAvailableFor(previewRef.environmentId) &&
           isBrowserPreviewFile(fileLinkMeta.filePath)
             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
             : undefined
@@ -1118,6 +1131,7 @@ function useChatMarkdownState(
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
+    webPreviewRef,
     markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
@@ -1299,6 +1313,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openIssueLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
+      webPreviewRef,
       openExternalLink,
       openExternalLinkInPreview,
       projects,
@@ -1392,7 +1407,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const isSameDocumentLink = href?.startsWith("#") ?? false;
       const onClick = props.onClick;
       const canOpenInPreview =
-        canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
+        canOperatePreview &&
+        Boolean(webPreviewRef && isPreviewAvailableFor(webPreviewRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const link = (
         <a

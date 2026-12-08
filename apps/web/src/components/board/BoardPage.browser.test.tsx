@@ -1,20 +1,91 @@
 import { RegistryContext } from "@effect/atom-react";
-import { BoardRefreshError, EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import {
+  AuthPreviewOperateScope,
+  BoardRefreshError,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type ProjectReadFileResult,
+} from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  persistClientSettingsPatch,
+} from "~/hooks/useSettings";
+import ChatMarkdown from "../ChatMarkdown";
+import { boardPanelRef, selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
 import { act, render } from "../../../test/render";
 
 type FileResult = AsyncResult.AsyncResult<ProjectReadFileResult, Error>;
 
-const { files, onRead, onRefresh } = vi.hoisted(() => ({
-  onRefresh: vi.fn(),
-  files: new Map<string, Atom.Atom<FileResult>>(),
-  onRead: vi.fn<(environmentId: string, filename: string) => void>(),
+const { files, onRead, onRefresh, openPreview, openPreviewFile, closePreview, projects } =
+  vi.hoisted(() => ({
+    openPreview: vi.fn(),
+    openPreviewFile: vi.fn(),
+    closePreview: vi.fn(),
+    projects: [] as EnvironmentProject[],
+    onRefresh: vi.fn(),
+    files: new Map<string, Atom.Atom<FileResult>>(),
+    onRead: vi.fn<(environmentId: string, filename: string) => void>(),
+  }));
+
+vi.mock(import("~/browser/openFileInPreview"), async (original) => ({
+  ...(await original()),
+  openUrlInPreview: openPreview,
+  openFileInPreview: openPreviewFile,
+}));
+
+vi.mock(import("~/browser/previewRuntime"), async (original) => ({
+  ...(await original()),
+  isPreviewAvailableFor: () => true,
+}));
+
+vi.mock(import("~/state/session"), async (original) => {
+  const module = await original();
+  return {
+    ...module,
+    readPreparedConnection: ((id) =>
+      id === "fixture-mac"
+        ? { ...module.readPreparedConnection(id), httpBaseUrl: "https://fixture-mac.example" }
+        : module.readPreparedConnection(id)) as typeof module.readPreparedConnection,
+    useEnvironmentScope: ((environment, scope) => {
+      const granted = module.useEnvironmentScope(environment, scope);
+      return scope === AuthPreviewOperateScope || granted;
+    }) as typeof module.useEnvironmentScope,
+  };
+});
+
+vi.mock(import("~/state/entities"), async (original) => ({
+  ...(await original()),
+  readProjects: () => projects,
+}));
+
+vi.mock(import("../preview/PreviewPanel"), () => ({
+  PreviewPanel: ({ tabId }) => <p>Browser preview {tabId}</p>,
+}));
+
+vi.mock(import("../pullRequest/PullRequestDetailPanel"), () => ({
+  PullRequestDetailPanel: ({ reference, environmentId }) => (
+    <p>
+      {reference.repository} PR {reference.number} on {environmentId}
+    </p>
+  ),
+}));
+
+vi.mock(import("~/state/peerLinks"), async (original) => ({
+  ...(await original()),
+  useLinkedEnvironments: (id) =>
+    id === "fixture-mac"
+      ? new Map([[EnvironmentId.make("linked-lead-host"), "Linked lead host"]])
+      : new Map(),
 }));
 
 vi.mock(import("~/state/environments"), async (original) => ({
@@ -49,6 +120,9 @@ vi.mock(import("~/state/server"), async (original) => {
   return {
     ...module,
     boardRefreshAvailableAtom: () => boardRefreshAvailable,
+    environmentServerConfigsAtom: Atom.make(
+      new Map([["fixture-mac", { environment: { capabilities: { pullRequests: true } } }]]),
+    ) as never,
     serverEnvironment: {
       ...module.serverEnvironment,
       boardRefresh: {
@@ -66,7 +140,9 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
     useAtomCommand: ((command, options) =>
       command.label === "environment-data:server:board-refresh"
         ? onRefresh
-        : module.useAtomCommand(command, options)) as typeof module.useAtomCommand,
+        : command.label === "environment-data:preview:close"
+          ? closePreview
+          : module.useAtomCommand(command, options)) as typeof module.useAtomCommand,
   };
 });
 
@@ -338,3 +414,232 @@ it.each(["job_unavailable", "invalid_response"] as const)(
     await expect.element(button).toBeEnabled();
   },
 );
+
+const linkRepository = "example/repository";
+const boardPullRequestUrl = `https://github.com/${linkRepository}/pull/17`;
+
+function linkPublication() {
+  return file(
+    "board-view.json",
+    JSON.stringify({
+      schema: 1,
+      lineage: "fixture",
+      host: { environment: environmentId },
+      generation: 1,
+      written: "2026-12-01T18:00:00Z",
+      sources: [],
+      hidden: [
+        {
+          lead: {
+            title: "Snoozed Lead",
+            environment: "linked-lead-host",
+            thread: "snoozed",
+            external: false,
+          },
+          until: "2026-12-02T18:00:00Z",
+          rows: ["snoozed"],
+        },
+      ],
+      sections: {
+        move: [
+          {
+            id: "link",
+            decision: "Review",
+            reason: "",
+            who_acts_next: "you",
+            blocker: null,
+            lead: {
+              title: "Example Lead",
+              environment: "linked-lead-host",
+              thread: "lead",
+              external: false,
+            },
+            pr: { repository: linkRepository, number: 17, title: "Fix", head: null },
+            stack: [],
+            folded_under: null,
+            notes: [],
+            depends_on: [],
+            stale: [],
+          },
+        ],
+        stuck: [],
+        working: [],
+        waiting: [],
+        closed: [],
+      },
+    }),
+  );
+}
+
+it.each(["native", "markdown"] as const)(
+  "routes %s Board PR clicks like chat using the linked environment",
+  async (format) => {
+    const href = boardPullRequestUrl;
+    using fixture =
+      format === "native"
+        ? setup(linkPublication())
+        : setup(
+            file("board-view.json", "", false),
+            file(
+              "board.md",
+              `[Board PR](${href})
+
+[Guide](./guide.md)
+
+[Report](/reports/summary.pdf)`,
+            ),
+          );
+    const settings = getClientSettings();
+    __setClientSettingsForTests(settings);
+    using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(settings) };
+    const chatRef = { environmentId, threadId: ThreadId.make("chat-fixture") };
+    const renderLinks = () => (
+      <RegistryContext.Provider value={fixture.registry}>
+        <BoardPage requestedEnvironmentId={environmentId} />
+        <ChatMarkdown text={`[Chat PR](${href})`} threadRef={chatRef} cwd={undefined} />
+      </RegistryContext.Provider>
+    );
+    await using screen = await render(renderLinks());
+    const boardLink = screen.getByRole("link", {
+      name: format === "native" ? `${linkRepository}#17` : "Board PR",
+    });
+    const chatLink = screen.getByRole("link", { name: "Chat PR" });
+    await expect.element(boardLink).toHaveAttribute("href", href);
+    if (format === "native") {
+      await expect
+        .element(screen.getByRole("link", { name: "Example Lead" }))
+        .toHaveAttribute("href", `/linked/${environmentId}/linked-lead-host/lead`);
+      await expect
+        .element(screen.getByRole("link", { name: "Snoozed Lead" }))
+        .toHaveAttribute("href", `/linked/${environmentId}/linked-lead-host/snoozed`);
+    } else {
+      await expect
+        .element(screen.getByRole("link", { name: "Guide" }))
+        .toHaveAttribute("href", "./guide.md");
+      openPreviewFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+      await userEvent.click(screen.getByRole("link", { name: /summary\.pdf/ }));
+      expect(openPreviewFile).toHaveBeenCalledWith(
+        expect.objectContaining({
+          filePath: "/reports/summary.pdf",
+          workspaceRoot: undefined,
+          threadRef: boardPanelRef(environmentId),
+        }),
+      );
+    }
+    const browserDefault = vi.fn((event: MouseEvent) => event.preventDefault());
+    document.addEventListener("click", browserDefault);
+    using _listener = {
+      [Symbol.dispose]: () => document.removeEventListener("click", browserDefault),
+    };
+
+    for (const preference of ["app", "system"] as const) {
+      for (const ctrlKey of [false, true]) {
+        await act(() =>
+          persistClientSettingsPatch(
+            {
+              pullRequestLinksOpenInApp: false,
+              browserLinkTarget: preference,
+            },
+            async () => {},
+          ),
+        );
+        for (const [link, ref] of [
+          [boardLink, boardPanelRef(environmentId)],
+          [chatLink, chatRef],
+        ] as const) {
+          browserDefault.mockClear();
+          openPreview.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+          await act(() =>
+            link.element().dispatchEvent(
+              new MouseEvent("click", {
+                button: 0,
+                bubbles: true,
+                cancelable: true,
+                ctrlKey,
+              }),
+            ),
+          );
+          if (preference === "app" && !ctrlKey) {
+            expect(openPreview).toHaveBeenCalledWith(
+              expect.objectContaining({ threadRef: ref, url: href }),
+            );
+            expect(browserDefault).not.toHaveBeenCalled();
+          } else {
+            expect(openPreview).not.toHaveBeenCalled();
+            expect(browserDefault).toHaveBeenCalledOnce();
+          }
+        }
+      }
+    }
+  },
+);
+
+it("opens a linked PR in the Board panel and lets failed preview closes be retried", async () => {
+  using fixture = setup(linkPublication());
+  const settings = getClientSettings();
+  const panelRef = boardPanelRef(environmentId);
+  using _restore = {
+    [Symbol.dispose]: () => {
+      __setClientSettingsForTests(settings);
+      projects.length = 0;
+      useRightPanelStore.getState().removeThread(panelRef);
+    },
+  };
+  __setClientSettingsForTests({
+    ...settings,
+    pullRequestLinksOpenInApp: true,
+    browserLinkTarget: "system",
+  });
+  projects.push({
+    id: ProjectId.make("linked-project"),
+    environmentId,
+    repositoryIdentity: {
+      provider: "github",
+      displayName: linkRepository,
+      canonicalKey: `github.com/${linkRepository}`,
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: `https://github.com/${linkRepository}.git`,
+      },
+    },
+  } as EnvironmentProject);
+  closePreview
+    .mockReset()
+    .mockResolvedValueOnce(AsyncResult.success(undefined))
+    .mockResolvedValueOnce(AsyncResult.fail(new Error("Preview connection lost")))
+    .mockResolvedValueOnce(AsyncResult.success(undefined));
+
+  await using screen = await render(
+    <RegistryContext.Provider value={fixture.registry}>
+      <BoardPage requestedEnvironmentId={environmentId} />
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("link", { name: `${linkRepository}#17` }));
+  await expect
+    .element(screen.getByText(`${linkRepository} PR 17 on ${environmentId}`))
+    .toBeVisible();
+  await act(() => {
+    const store = useRightPanelStore.getState();
+    store.openBrowser(panelRef, "first");
+    store.openBrowser(panelRef, "second");
+  });
+  await expect.element(screen.getByText("Browser preview second")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await expect.element(screen.getByRole("button", { name: "Close panel" })).toBeEnabled();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef).surfaces.map(
+      (surface) => surface.id,
+    ),
+  ).toEqual(["browser:second"]);
+  await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await expect.element(screen.getByRole("button", { name: "Close panel" })).not.toBeInTheDocument();
+  expect(closePreview.mock.calls.map(([call]) => call)).toEqual([
+    { environmentId, input: { threadId: panelRef.threadId, tabId: "first" } },
+    { environmentId, input: { threadId: panelRef.threadId, tabId: "second" } },
+    { environmentId, input: { threadId: panelRef.threadId, tabId: "second" } },
+  ]);
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef).surfaces,
+  ).toEqual([]);
+});
