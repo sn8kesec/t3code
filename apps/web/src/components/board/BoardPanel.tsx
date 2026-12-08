@@ -125,6 +125,7 @@ function RowContent({ row, panelRef }: { row: BoardRow; panelRef: ScopedThreadRe
         {row.pr && prUrl && (
           <ChatMarkdown
             inline
+            className="w-auto"
             text={`[${row.pr.repository}#${row.pr.number}](${prUrl})`}
             cwd={undefined}
             environmentId={panelRef.environmentId}

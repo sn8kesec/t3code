@@ -574,7 +574,7 @@ it.each(["native", "markdown"] as const)(
   },
 );
 
-it("opens a linked PR in the Board panel and closes all its preview sessions together", async () => {
+it("opens a linked PR in the Board panel and lets failed preview closes be retried", async () => {
   using fixture = setup(linkPublication());
   const settings = getClientSettings();
   const panelRef = boardPanelRef(environmentId);
@@ -607,7 +607,8 @@ it("opens a linked PR in the Board panel and closes all its preview sessions tog
   closePreview
     .mockReset()
     .mockResolvedValueOnce(AsyncResult.success(undefined))
-    .mockResolvedValueOnce(AsyncResult.fail(new Error("Preview session already closed")));
+    .mockResolvedValueOnce(AsyncResult.fail(new Error("Preview connection lost")))
+    .mockResolvedValueOnce(AsyncResult.success(undefined));
 
   await using screen = await render(
     <RegistryContext.Provider value={fixture.registry}>
@@ -625,9 +626,17 @@ it("opens a linked PR in the Board panel and closes all its preview sessions tog
   });
   await expect.element(screen.getByText("Browser preview second")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
+  await expect.element(screen.getByRole("button", { name: "Close panel" })).toBeEnabled();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef).surfaces.map(
+      (surface) => surface.id,
+    ),
+  ).toEqual(["browser:second"]);
+  await userEvent.click(screen.getByRole("button", { name: "Close panel" }));
   await expect.element(screen.getByRole("button", { name: "Close panel" })).not.toBeInTheDocument();
   expect(closePreview.mock.calls.map(([call]) => call)).toEqual([
     { environmentId, input: { threadId: panelRef.threadId, tabId: "first" } },
+    { environmentId, input: { threadId: panelRef.threadId, tabId: "second" } },
     { environmentId, input: { threadId: panelRef.threadId, tabId: "second" } },
   ]);
   expect(

@@ -259,7 +259,7 @@ interface ChatMarkdownProps {
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
-  /** Preview owner for a page without a conversation. Only absolute host files can use it. */
+  /** Preview owner for web URLs and absolute host files on a page without a conversation. */
   linkPreviewRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
