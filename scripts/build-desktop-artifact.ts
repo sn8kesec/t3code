@@ -2762,7 +2762,7 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-const desktopBuildIconAssets: DesktopBuildIconAssets = {
+const DESKTOP_BUILD_ICON_ASSETS: DesktopBuildIconAssets = {
   macIconPng: "assets/prism/prism.png",
   linuxIconPng: "assets/prism/prism.png",
   windowsIconIco: "assets/prism/icon.ico",
@@ -3726,7 +3726,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   const appVersion =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
-  const iconAssets = desktopBuildIconAssets;
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -3882,9 +3881,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform,
     stageResourcesDir,
     {
-      macIconPng: path.join(repoRoot, iconAssets.macIconPng),
-      linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
-      windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
+      macIconPng: path.join(repoRoot, DESKTOP_BUILD_ICON_ASSETS.macIconPng),
+      linuxIconPng: path.join(repoRoot, DESKTOP_BUILD_ICON_ASSETS.linuxIconPng),
+      windowsIconIco: path.join(repoRoot, DESKTOP_BUILD_ICON_ASSETS.windowsIconIco),
     },
     options.verbose,
   );

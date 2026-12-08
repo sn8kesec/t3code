@@ -27,6 +27,10 @@ const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
 
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const prismIcon = fromRepoRoot("assets/prism/ios.png");
+const prismAndroidIcon = {
+  backgroundColor: "#301450",
+  foregroundImage: fromRepoRoot("assets/prism/android-adaptive.png"),
+} as const;
 
 if (
   isIosPersonalTeamBuild &&
@@ -291,10 +295,7 @@ const config: ExpoConfig = {
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
-    adaptiveIcon: {
-      backgroundColor: "#301450",
-      foregroundImage: fromRepoRoot("assets/prism/android-adaptive.png"),
-    },
+    adaptiveIcon: prismAndroidIcon,
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
     // expo-sensors declares this for its pedometer, which the app does not use.
@@ -376,13 +377,7 @@ const config: ExpoConfig = {
       "expo-quick-actions",
       {
         androidIcons: {
-          shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            ...(variant.assets.androidAdaptiveBackgroundImage
-              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-              : {}),
-          },
+          shortcut_icon: prismAndroidIcon,
         },
       },
     ],

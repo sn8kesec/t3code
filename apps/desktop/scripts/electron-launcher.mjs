@@ -194,23 +194,15 @@ function registerMacLauncherBundle(appBundlePath) {
   }
 }
 
-// Bundle-internal paths are macOS paths whatever host builds them.
-function resolveMacLauncherIconPaths(runtimeDir) {
-  return {
-    sourceIconPath: macIconPngPath,
-    generatedIconPath: NodePath.posix.join(runtimeDir, "icon-prism.icns"),
-  };
-}
-
 function ensureMacIconIcns(runtimeDir) {
-  const { sourceIconPath, generatedIconPath } = resolveMacLauncherIconPaths(runtimeDir);
+  const generatedIconPath = NodePath.posix.join(runtimeDir, "icon-prism.icns");
   NodeFS.mkdirSync(runtimeDir, { recursive: true });
 
-  if (!NodeFS.existsSync(sourceIconPath)) {
-    throw new Error(`Desktop macOS icon source is missing at ${sourceIconPath}`);
+  if (!NodeFS.existsSync(macIconPngPath)) {
+    throw new Error(`Desktop macOS icon source is missing at ${macIconPngPath}`);
   }
 
-  const sourceMtimeMs = NodeFS.statSync(sourceIconPath).mtimeMs;
+  const sourceMtimeMs = NodeFS.statSync(macIconPngPath).mtimeMs;
   if (
     NodeFS.existsSync(generatedIconPath) &&
     NodeFS.statSync(generatedIconPath).mtimeMs >= sourceMtimeMs
@@ -218,7 +210,7 @@ function ensureMacIconIcns(runtimeDir) {
     return generatedIconPath;
   }
 
-  const iconsetRoot = NodeFS.mkdtempSync(NodePath.join(runtimeDir, "dev-iconset-"));
+  const iconsetRoot = NodeFS.mkdtempSync(NodePath.join(runtimeDir, "prism-iconset-"));
   const iconsetDir = NodePath.join(iconsetRoot, "icon.iconset");
   NodeFS.mkdirSync(iconsetDir, { recursive: true });
 
@@ -228,7 +220,7 @@ function ensureMacIconIcns(runtimeDir) {
         "-z",
         String(size),
         String(size),
-        sourceIconPath,
+        macIconPngPath,
         "--out",
         NodePath.join(iconsetDir, `icon_${size}x${size}.png`),
       ]);
@@ -238,7 +230,7 @@ function ensureMacIconIcns(runtimeDir) {
         "-z",
         String(retinaSize),
         String(retinaSize),
-        sourceIconPath,
+        macIconPngPath,
         "--out",
         NodePath.join(iconsetDir, `icon_${size}x${size}@2x.png`),
       ]);

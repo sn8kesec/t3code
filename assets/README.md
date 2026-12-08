@@ -2,6 +2,8 @@
 
 Fork builds use the supplied [Prism artwork](prism/prism.png) for the app icon across release channels. Desktop packaging uses the Prism PNG and ICO. Mobile uses the opaque iOS rendition and the Android adaptive foreground in the same directory. The browser and installed web app icons live in `apps/web/public`.
 
+To replace the Prism artwork, start from the supplied square PNG with alpha. Resize it to 1024 px and flatten it against `#301450` for iOS. For the Android adaptive foreground, resize it to 644 px and center it on a transparent 1024 px canvas. Android uses the same purple for its background and the platform default for themed icons. Resize the artwork for the six web files and flatten the 180 px Apple touch icon against the same purple. For ICO files, use `encodePngIco` in `scripts/lib/icon-export.ts` with the Windows sizes from that file or 16, 32 and 48 px for the browser favicon. The Icon Composer export below does not overwrite these fork assets.
+
 The three Icon Composer projects supply the original application artwork and channel-specific splash assets:
 
 - `dev/app-icon.icon`
