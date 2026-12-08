@@ -13250,7 +13250,12 @@
   "12e3315b90895dfd": "Pull requests: {count}",
   "1a79d9c96556e350": "Milestones",
   "755e3254aff977e8": "Could not open the milestone on this environment.",
-  "e21142cab9b7e722": "Inbox items: {count}",
+  "27d23f994b2f3d79": "Éléments du tableau qui attendent votre action : {count}",
+  "ac45f80b2ffa2e6f": "Publié le {date}",
+  "20d7eef3e20c602e": "Mises à jour des sources",
+  "cebfb170485171e2": "Échec de la mise à jour de la source",
+  "8d6e2d222e9c2eeb": "Dernière mise à jour réussie : {date}",
+  "f09ac584f503dbc1": "Aucune mise à jour réussie pour le moment",
   "ba945e91f318efd5": "Jusqu’au {date}",
   "0da6f34a61127fea": "Close panel",
   "f03d7b84b13f1b59": "Jalon : {name}"

@@ -50,11 +50,13 @@ const BoardSource = Schema.Union([
   Schema.Struct({
     ...GitHubSourceIdentity.fields,
     name: Schema.String,
+    result: Schema.optionalKey(Schema.String),
     last_success: Schema.NullOr(Schema.DateTimeUtcFromString),
   }),
   Schema.Struct({
     ...T3SourceIdentity.fields,
     name: Schema.String,
+    result: Schema.optionalKey(Schema.String),
     last_success: Schema.NullOr(Schema.DateTimeUtcFromString),
   }),
 ]);

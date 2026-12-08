@@ -16,6 +16,7 @@ describe("published Board queues", () => {
     expect(queues.merges.map((row) => row.id)).toEqual(["pr:acme/orchard#1", "pr:acme/river#4"]);
     expect(queues.merges.at(-1)?.project?.id).toBeNull();
     expect(queues.waitingForMerge.map((row) => row.pr?.number)).toEqual([2]);
+    expect(queues.actionableCount).toBe(3);
     expect(view.projects?.map((project) => project.id)).toEqual([
       "granite",
       "meadow",
@@ -32,7 +33,7 @@ describe("published Board queues", () => {
       { ...row, id: "answer", action: "answer" },
       { ...row, id: "approval", action: "respond" },
       { ...row, id: "check-thread", action: "check", pr: null },
-      { ...row, id: "check-pr", action: "check" },
+      { ...row, id: "check-pr", action: "check", who_acts_next: "ci" },
       { ...row, id: "check-merge", action: "check_merge" },
       { ...row, id: "legacy", action: null, decision: "Check, then merge orchard#1" },
       { ...row, id: "pr:acme/granite#3", action: "answer" },
@@ -40,6 +41,7 @@ describe("published Board queues", () => {
     const queues = boardQueues({ ...view, sections: { ...view.sections, move: cases } });
     expect(queues.inbox.map(({ id }) => id)).toEqual(["answer", "approval", "check-thread"]);
     expect(queues.merges.map(({ id }) => id)).toEqual(["check-pr", "check-merge", "legacy"]);
+    expect(queues.actionableCount).toBe(5);
   });
 
   it("reads legacy schema 1 and changes the ask identity only when the row or ask time changes", () => {

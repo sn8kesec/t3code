@@ -17,14 +17,17 @@ export function boardQueues(view: BoardPublishedView) {
   const waiting = visible(view.sections.waiting);
   const inbox: Array<BoardRow> = [];
   const merges: Array<BoardRow> = [];
+  let actionableCount = 0;
   for (const row of visible(view.sections.move)) {
     (needsMergeDecision(row) ? merges : inbox).push(row);
+    if (row.who_acts_next === "you") actionableCount++;
   }
   const waitingForMerge = waiting.filter(
     (row) => row.pr !== null && row.action !== "answer" && row.action !== "respond",
   );
   return {
     hidden,
+    actionableCount,
     inbox,
     merges,
     stuck: visible(view.sections.stuck),

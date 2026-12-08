@@ -13183,7 +13183,12 @@
   "12e3315b90895dfd": "Pull requests: {count}",
   "1a79d9c96556e350": "Milestones",
   "755e3254aff977e8": "Could not open the milestone on this environment.",
-  "e21142cab9b7e722": "Inbox items: {count}",
+  "27d23f994b2f3d79": "조치가 필요한 보드 항목: {count}",
+  "ac45f80b2ffa2e6f": "게시: {date}",
+  "20d7eef3e20c602e": "소스 업데이트",
+  "cebfb170485171e2": "소스 업데이트 실패",
+  "8d6e2d222e9c2eeb": "마지막 업데이트 성공: {date}",
+  "f09ac584f503dbc1": "아직 업데이트에 성공하지 않았습니다",
   "ba945e91f318efd5": "{date}까지",
   "0da6f34a61127fea": "Close panel",
   "f03d7b84b13f1b59": "마일스톤: {name}"

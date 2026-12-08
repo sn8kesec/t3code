@@ -13186,7 +13186,12 @@
   "12e3315b90895dfd": "Pull requests: {count}",
   "1a79d9c96556e350": "Milestones",
   "755e3254aff977e8": "Could not open the milestone on this environment.",
-  "e21142cab9b7e722": "Inbox items: {count}",
+  "27d23f994b2f3d79": "対応が必要なボード項目：{count}",
+  "ac45f80b2ffa2e6f": "公開日時：{date}",
+  "20d7eef3e20c602e": "ソースの更新",
+  "cebfb170485171e2": "ソースの更新に失敗しました",
+  "8d6e2d222e9c2eeb": "最後に更新に成功した日時：{date}",
+  "f09ac584f503dbc1": "まだ更新に成功していません",
   "ba945e91f318efd5": "{date} まで",
   "0da6f34a61127fea": "Close panel",
   "f03d7b84b13f1b59": "マイルストーン: {name}"
