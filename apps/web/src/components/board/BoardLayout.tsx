@@ -40,7 +40,9 @@ function projectLeadRef(
       .flat()
       .filter((row) => row.project?.id === project.id)
       .map((row) => row.lead),
-    ...view.hidden.map(({ lead }) => lead),
+    ...view.hidden
+      .filter(({ rows }) => rows.some((rowId) => project.prs.includes(rowId)))
+      .map(({ lead }) => lead),
   ];
   const environments = new Set(
     published.flatMap((lead) =>
@@ -199,6 +201,8 @@ export function BoardLayout({
   );
   const localRefs = useEnvironmentThreadRefs(tab === "projects" ? environmentId : null);
   const queues = boardQueues(view);
+  const query = search.trim().toLocaleLowerCase(locale);
+  const shown = tab === "inbox" && query.length === 0 ? queues.inbox : [];
   const known = new Set([
     ...Object.values(view.sections)
       .flat()
@@ -207,13 +211,12 @@ export function BoardLayout({
   ]);
   const nextSeen = JSON.stringify({
     ...Object.fromEntries(Object.entries(seen).filter(([rowId]) => known.has(rowId))),
-    ...Object.fromEntries(queues.inbox.map((row) => [row.id, boardAskIdentity(row)])),
+    ...Object.fromEntries(shown.map((row) => [row.id, boardAskIdentity(row)])),
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- local storage records what this visit showed, so the next visit marks only newer asks
   useEffect(() => {
     if (nextSeen !== JSON.stringify(seen)) setSeen(JSON.parse(nextSeen));
   }, [nextSeen, seen, setSeen]);
-  const query = search.trim().toLocaleLowerCase(locale);
   const projects = (view.projects ?? []).filter(({ name }) =>
     name.toLocaleLowerCase(locale).includes(query),
   );
@@ -443,80 +446,87 @@ export function BoardLayout({
         )}
         {tab === "projects" && (
           <>
-            {projects.length === 0 && (
+            {projects.length === 0 ? (
               <p className="py-3 text-xs text-muted-foreground">
                 <T>No items</T>
               </p>
-            )}
-            <ul className="grid gap-2 py-3 sm:grid-cols-2 xl:grid-cols-3">
-              {projects.map((project) => {
-                const lead = projectLeadRef(project, view, localRefs);
-                const leadLabel = project.lead?.label ?? project.lead?.title;
-                const prs = project.prs.filter((prId) => !queues.hidden.has(prId));
-                const milestone = project.milestone
-                  ? (view.milestones?.find(({ path }) => path === project.milestone)?.label ??
-                    project.milestone.split(/[\\/]/).at(-1))
-                  : null;
-                return (
-                  <li
-                    key={project.id}
-                    className="min-w-0 space-y-2 rounded-lg border border-border p-3 wrap-anywhere"
-                  >
-                    <div className="flex flex-wrap items-baseline gap-2">
-                      <h2 className="text-sm font-semibold">{project.name}</h2>
-                      {projectStates[project.state] && (
-                        <span className="text-xs text-muted-foreground">
-                          {projectStates[project.state]}
-                        </span>
+            ) : (
+              <ul className="grid gap-2 py-3 sm:grid-cols-2 xl:grid-cols-3">
+                {projects.map((project) => {
+                  const lead = projectLeadRef(project, view, localRefs);
+                  const leadLabel = project.lead?.label ?? project.lead?.title;
+                  const prs = project.prs.filter((prId) => !queues.hidden.has(prId));
+                  const milestone = project.milestone
+                    ? (view.milestones?.find(({ path }) => path === project.milestone)?.label ??
+                      project.milestone.split(/[\\/]/).at(-1))
+                    : null;
+                  return (
+                    <li
+                      key={project.id}
+                      className="min-w-0 space-y-2 rounded-lg border border-border p-3 wrap-anywhere"
+                    >
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <h2 className="text-sm font-semibold">{project.name}</h2>
+                        {projectStates[project.state] && (
+                          <span className="text-xs text-muted-foreground">
+                            {projectStates[project.state]}
+                          </span>
+                        )}
+                      </div>
+                      {lead && leadLabel
+                        ? renderLead({
+                            title: leadLabel,
+                            environment: lead.environmentId,
+                            thread: lead.threadId,
+                            external: lead.environmentId !== environmentId,
+                          })
+                        : leadLabel && <p className="text-sm text-muted-foreground">{leadLabel}</p>}
+                      {project.last_message && (
+                        <p className="line-clamp-3 text-xs text-muted-foreground">
+                          {project.last_message}
+                        </p>
                       )}
-                    </div>
-                    {lead && leadLabel
-                      ? renderLead({
-                          title: leadLabel,
-                          environment: lead.environmentId,
-                          thread: lead.threadId,
-                          external: lead.environmentId !== environmentId,
-                        })
-                      : leadLabel && <p className="text-sm text-muted-foreground">{leadLabel}</p>}
-                    {project.last_message && (
-                      <p className="line-clamp-3 text-xs text-muted-foreground">
-                        {project.last_message}
-                      </p>
-                    )}
-                    {milestone && (
-                      <p className="text-xs text-muted-foreground">
-                        {gt("Milestone: {name}", { name: milestone })}
-                      </p>
-                    )}
-                    {prs.length > 0 && (
-                      <ul
-                        aria-label={gt("Pull requests: {count}", { count: prs.length })}
-                        className="space-y-0.5 text-xs text-muted-foreground"
-                      >
-                        {prs.map((prId) => {
-                          const key = prId.replace(/^pr:/, "");
-                          const [repository, number] = key.split("#");
-                          const url = `https://github.com/${repository}/pull/${number}`;
-                          return (
-                            <li key={prId}>
-                              <ChatMarkdown
-                                inline
-                                className="w-auto"
-                                text={`[${key}](${url})`}
-                                cwd={undefined}
-                                environmentId={panelRef.environmentId}
-                                linkPreviewRef={panelRef}
-                                pullRequestPanelRef={panelRef}
-                              />
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                      {milestone && (
+                        <p className="text-xs text-muted-foreground">
+                          {gt("Milestone: {name}", { name: milestone })}
+                        </p>
+                      )}
+                      {prs.length > 0 && (
+                        <ul
+                          aria-label={gt("Pull requests: {count}", { count: prs.length })}
+                          className="space-y-0.5 text-xs text-muted-foreground"
+                        >
+                          {prs.map((prId) => {
+                            const key = prId.replace(/^pr:/, "");
+                            const match = /^([\w.-]+\/[\w.-]+)#([1-9]\d*)$/.exec(key);
+                            const markdown = match
+                              ? `[${key}](https://github.com/${match[1]}/pull/${match[2]})`
+                              : null;
+                            return (
+                              <li key={prId}>
+                                {markdown ? (
+                                  <ChatMarkdown
+                                    inline
+                                    className="w-auto"
+                                    text={markdown}
+                                    cwd={undefined}
+                                    environmentId={panelRef.environmentId}
+                                    linkPreviewRef={panelRef}
+                                    pullRequestPanelRef={panelRef}
+                                  />
+                                ) : (
+                                  key
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
             {view.milestones && view.milestones.length > 0 && (
               <BoardSection title={gt("Milestones")} count={view.milestones.length}>
                 <ul className="flex flex-wrap gap-2">
