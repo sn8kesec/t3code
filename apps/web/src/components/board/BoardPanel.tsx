@@ -251,7 +251,7 @@ export function BoardPanel({
                   key={`snoozed-${lead.environment}-${lead.thread}-${rows[0] ?? index}`}
                   className="flex flex-wrap gap-x-2 wrap-anywhere"
                 >
-                  <LeadThreadLink lead={lead} />
+                  <LeadThreadLink lead={lead} viaEnvironmentId={panelRef.environmentId} />
                   <span>
                     {gt("Until {date}", { date: dateFormat.format(DateTime.toDateUtc(until)) })}
                   </span>

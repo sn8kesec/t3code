@@ -122,7 +122,7 @@ vi.mock(import("~/state/server"), async (original) => {
     boardRefreshAvailableAtom: () => boardRefreshAvailable,
     environmentServerConfigsAtom: Atom.make(
       new Map([["fixture-mac", { environment: { capabilities: { pullRequests: true } } }]]),
-    ) as typeof module.environmentServerConfigsAtom,
+    ) as never,
     serverEnvironment: {
       ...module.serverEnvironment,
       boardRefresh: {
@@ -428,7 +428,18 @@ function linkPublication() {
       generation: 1,
       written: "2026-12-01T18:00:00Z",
       sources: [],
-      hidden: [],
+      hidden: [
+        {
+          lead: {
+            title: "Snoozed Lead",
+            environment: "linked-lead-host",
+            thread: "snoozed",
+            external: false,
+          },
+          until: "2026-12-02T18:00:00Z",
+          rows: ["snoozed"],
+        },
+      ],
       sections: {
         move: [
           {
@@ -498,6 +509,9 @@ it.each(["native", "markdown"] as const)(
       await expect
         .element(screen.getByRole("link", { name: "Example Lead" }))
         .toHaveAttribute("href", `/linked/${environmentId}/linked-lead-host/lead`);
+      await expect
+        .element(screen.getByRole("link", { name: "Snoozed Lead" }))
+        .toHaveAttribute("href", `/linked/${environmentId}/linked-lead-host/snoozed`);
     } else {
       await expect
         .element(screen.getByRole("link", { name: "Guide" }))

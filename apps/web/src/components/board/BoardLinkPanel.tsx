@@ -61,30 +61,27 @@ export function BoardLinkPanel({ panelRef }: { panelRef: ScopedThreadRef }) {
     const { surfaces } = selectThreadRightPanelState(store.byThreadKey, panelRef);
     const { sessions } = readThreadPreviewState(panelRef);
     setClosing(true);
-    try {
-      if (canOperatePreview) {
-        await Promise.all(
-          surfaces.flatMap((entry) =>
-            entry.kind === "preview" && entry.resourceId
-              ? [
-                  closePreviewSession({
-                    closePreview,
-                    threadRef: panelRef,
-                    tabId: entry.resourceId,
-                    snapshot: sessions[entry.resourceId] ?? null,
-                  }),
-                ]
-              : [],
-          ),
-        );
-      }
-      store.closeSurfaces(
-        panelRef,
-        surfaces.map((entry) => entry.id),
+    if (canOperatePreview) {
+      await Promise.all(
+        surfaces.flatMap((entry) =>
+          entry.kind === "preview" && entry.resourceId
+            ? [
+                closePreviewSession({
+                  closePreview,
+                  threadRef: panelRef,
+                  tabId: entry.resourceId,
+                  snapshot: sessions[entry.resourceId] ?? null,
+                }),
+              ]
+            : [],
+        ),
       );
-    } finally {
-      setClosing(false);
     }
+    store.closeSurfaces(
+      panelRef,
+      surfaces.map((entry) => entry.id),
+    );
+    setClosing(false);
   };
   const environmentId =
     surface.kind === "pull-request" || surface.kind === "issue"
