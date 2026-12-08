@@ -1,6 +1,4 @@
-import { BoardPublishedView, type EnvironmentId } from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { T } from "gt-react";
 import type { ReactNode } from "react";
 
@@ -8,7 +6,6 @@ import { isElectron } from "~/env";
 import { boardPanelRef } from "~/rightPanelStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
-import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -19,9 +16,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { BoardLinkPanel } from "./BoardLinkPanel";
 import { BoardPanel } from "./BoardPanel";
 import { useBoardRefresh } from "./BoardRefresh";
-
-const BOARD_DIRECTORY = "~/.local/share/chief/board";
-const decodeView = Schema.decodeUnknownOption(Schema.fromJsonString(BoardPublishedView));
+import { BOARD_DIRECTORY, usePublishedBoard } from "./usePublishedBoard";
 
 function BoardMessage({ children, role }: { children: ReactNode; role?: "alert" }) {
   return (
@@ -43,29 +38,14 @@ export function BoardPage({
 
 function BoardEnvironmentPage({ environmentId }: { environmentId: EnvironmentId | null }) {
   const environment = useEnvironment(environmentId);
-  const access = useFilesystemReadAccess(environmentId);
-  const canRead = environmentId !== null && access.canReadFiles;
-  const published = useEnvironmentQuery(
-    canRead
-      ? projectEnvironment.readFile({
-          environmentId,
-          input: {
-            cwd: "~/",
-            relativePath: `${BOARD_DIRECTORY}/board-view.json`,
-            allowMissing: true,
-          },
-        })
-      : null,
-  );
+  const { access, canRead, published, view, hostMismatch } = usePublishedBoard(environmentId);
   const file = published.data;
-  const view =
-    file && file.exists !== false && !file.truncated
-      ? Option.getOrNull(decodeView(file.contents))
-      : null;
   const panelRef = environmentId === null ? undefined : boardPanelRef(environmentId);
-  const hostMismatch = view?.host != null && view.host.environment !== environmentId;
   const needsFallback =
-    canRead && view === null && (file !== null || published.error !== null || !published.isPending);
+    environmentId !== null &&
+    canRead &&
+    view === null &&
+    (file !== null || published.error !== null || !published.isPending);
   const markdown = useEnvironmentQuery(
     needsFallback
       ? projectEnvironment.readFile({

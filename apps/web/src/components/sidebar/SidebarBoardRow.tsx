@@ -1,7 +1,11 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { Link, useLocation } from "@tanstack/react-router";
+import { T, useGT } from "gt-react";
 import { Columns3Icon } from "lucide-react";
+
+import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { boardQueues } from "../board/boardQueues";
+import { usePublishedBoard } from "../board/usePublishedBoard";
 
 export function SidebarBoardRow({
   environmentId,
@@ -10,6 +14,16 @@ export function SidebarBoardRow({
   readonly environmentId: EnvironmentId;
   readonly onOpen: () => void;
 }) {
+  const gt = useGT();
+  const location = useLocation({ select: (state) => state.pathname });
+  const { canRead, published, view, hostMismatch } = usePublishedBoard(environmentId);
+  const enabled = canRead && location !== "/board";
+  useLiveRefresh(enabled && !published.isPending ? () => published.refresh() : null, {
+    enabled,
+    key: `sidebar-board-${environmentId}`,
+    intervalMs: 10_000,
+  });
+  const inbox = view && !hostMismatch ? boardQueues(view).inbox.length : 0;
   return (
     <li className="list-none">
       <Link
@@ -22,6 +36,14 @@ export function SidebarBoardRow({
       >
         <Columns3Icon aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
         <T>Board</T>
+        {inbox > 0 && (
+          <span
+            className="ms-auto text-xs tabular-nums"
+            aria-label={gt("Inbox items: {count}", { count: inbox })}
+          >
+            {inbox}
+          </span>
+        )}
       </Link>
     </li>
   );
