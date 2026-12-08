@@ -738,5 +738,6 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
   expect(screen.container.querySelector("a[href*='unresolved-board-project-lead']")).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Search Board" });
   await userEvent.fill(search, "meadow");
+  await expect.element(inputTab).toHaveTextContent("Inbox 0");
   await expect.element(screen.getByRole("heading", { name: "Granite" })).not.toBeInTheDocument();
 });

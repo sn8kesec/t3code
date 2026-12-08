@@ -225,11 +225,6 @@ export function BoardLayout({
     merges: gt("Pending merges"),
     projects: gt("Projects"),
   };
-  const labelsWithCount = {
-    inbox: queues.inbox.length,
-    merges: queues.merges.length,
-    projects: view.projects?.length ?? 0,
-  };
   const matching = (rows: ReadonlyArray<BoardRow>) =>
     query.length === 0
       ? rows
@@ -246,6 +241,11 @@ export function BoardLayout({
           ].some((value) => value?.toLocaleLowerCase(locale).includes(query)),
         );
 
+  const labelsWithCount = {
+    inbox: matching(queues.inbox).length,
+    merges: matching(queues.merges).length,
+    projects: projects.length,
+  };
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const selectTab = (next: BoardTab) => {
     setTab(next);
@@ -319,7 +319,9 @@ export function BoardLayout({
               </Button>
               {selected && (
                 <div className="space-y-1.5 border-s border-border ps-3 text-xs text-muted-foreground">
-                  {row.reported?.note && <p>{row.reported.note}</p>}
+                  {row.reported?.note &&
+                    row.reported.note !== row.ask?.text &&
+                    row.reported.note !== row.reason && <p>{row.reported.note}</p>}
                   {row.since && (
                     <p>
                       {gt("Waiting since {date}", {
