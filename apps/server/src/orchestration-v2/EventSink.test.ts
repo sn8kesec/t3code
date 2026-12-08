@@ -243,6 +243,65 @@ it.effect("commits worker launch and settlement only under the current Lead's au
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("rejects an automatic settle once its thread is the bound Lead", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const projectId = ProjectId.make("settle-project");
+    const leadThreadId = ThreadId.make("settle-project:lead");
+    const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+    yield* sql`
+      INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+      VALUES (${projectId}, 'Settle', '/tmp/settle-project', '[]', '2026-10-01', '2026-10-01')
+    `;
+    yield* sql`INSERT INTO project_leads (project_id, state) VALUES (${projectId}, 'eligible')`;
+    const lead = makeProjectLeadThread(projectId, leadThreadId, selection, now);
+    yield* sink.commitCommand({
+      commandId: CommandId.make("create-settle-lead"),
+      commandType: "thread.create",
+      threadId: leadThreadId,
+      acceptedAt: now,
+      bindProjectLead: { projectId, revision: 0 },
+      events: [
+        {
+          id: EventId.make("settle-lead-created"),
+          type: "thread.created",
+          threadId: leadThreadId,
+          occurredAt: now,
+          payload: lead,
+        },
+      ],
+      effects: [],
+    });
+    const settle = (commandType: string, id: string) =>
+      sink.commitCommand({
+        commandId: CommandId.make(id),
+        commandType,
+        threadId: leadThreadId,
+        acceptedAt: now,
+        events: [
+          {
+            type: "thread.settled" as const,
+            id: EventId.make(`${id}:event`),
+            threadId: leadThreadId,
+            occurredAt: now,
+            payload: { ...lead, settledOverride: "settled" as const, settledAt: now },
+          },
+        ],
+        effects: [],
+      });
+    const rejected = yield* settle("thread.auto-settle", "auto-settle-lead").pipe(Effect.flip);
+    assert.include(
+      String(rejected.cause ?? rejected),
+      "A project Lead never settles automatically.",
+    );
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    assert.equal((yield* projections.getThread(leadThreadId)).settledOverride, null);
+    assert.isTrue((yield* settle("thread.settle", "settle-lead")).committed);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;

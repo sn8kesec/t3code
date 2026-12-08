@@ -23,12 +23,24 @@ it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
         prefix: "apply-web-brand-assets-",
       });
 
-      yield* applyWebBrandAssets("production", targetDirectory);
-
-      assert.deepStrictEqual(
-        (yield* fs.readDirectory(targetDirectory)).toSorted(),
-        WEB_ICON_FILENAMES,
+      const path = yield* Path.Path;
+      const publicDirectory = yield* path.fromFileUrl(
+        new URL("../apps/web/public", import.meta.url),
       );
+      for (const brand of ["development", "nightly", "production"] as const) {
+        yield* applyWebBrandAssets(brand, targetDirectory);
+
+        assert.deepStrictEqual(
+          (yield* fs.readDirectory(targetDirectory)).toSorted(),
+          WEB_ICON_FILENAMES,
+        );
+        for (const filename of WEB_ICON_FILENAMES) {
+          assert.deepStrictEqual(
+            yield* fs.readFile(path.join(targetDirectory, filename)),
+            yield* fs.readFile(path.join(publicDirectory, filename)),
+          );
+        }
+      }
     }),
   );
 

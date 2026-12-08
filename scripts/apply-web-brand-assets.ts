@@ -21,15 +21,18 @@ const WEB_ASSET_BRANDS = [
 ] as const satisfies ReadonlyArray<WebAssetBrand>;
 
 export const applyWebBrandAssets = Effect.fn("applyWebBrandAssets")(function* (
-  brand: WebAssetBrand,
+  _brand: WebAssetBrand, // Release callers still pass their channel. The fork uses one icon.
   targetDirectory: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
 
+  const destination = path.resolve(repoRoot, targetDirectory);
+  if (destination === path.join(repoRoot, "apps/web/public")) return;
+
   yield* Effect.forEach(
-    resolveWebIconOverrides(brand, path.resolve(repoRoot, targetDirectory)),
+    resolveWebIconOverrides(destination),
     (override) =>
       fs.copyFile(path.join(repoRoot, override.sourceRelativePath), override.targetRelativePath),
     { concurrency: "unbounded" },

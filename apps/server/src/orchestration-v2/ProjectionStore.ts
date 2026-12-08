@@ -9064,6 +9064,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(t.payload_json, '$.settledOverride') IS NULL
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
+              -- A project's Lead is its standing thread, so no automatic sweep settles it.
+              AND NOT EXISTS (SELECT 1 FROM project_leads pl WHERE pl.lead_thread_id = t.thread_id)
               AND (
                 json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
                 OR NOT EXISTS (

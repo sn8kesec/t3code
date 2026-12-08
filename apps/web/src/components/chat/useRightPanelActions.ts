@@ -20,6 +20,11 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  selectThreadDetailsPopoverOpen,
+  setThreadDetailsPopoverOpen,
+  useThreadDetailsPopoverStore,
+} from "./threadDetailsPopover";
+import {
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
@@ -247,17 +252,24 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const toggleRightPanelStable = useStableCallback(toggleRightPanel);
   const toggleThreadPanel = () => {
     if (!activeThreadRef) return;
-    const store = useRightPanelStore.getState();
-    if (threadPanelPresentation === "inline") {
-      const open = selectThreadPanelOpen(
-        store.threadPanelVisibilityByThreadKey,
-        activeThreadRef,
-        "inline",
-      );
+    if (threadPanelPresentation === "popover") {
+      const popover = useThreadDetailsPopoverStore.getState();
+      const open = selectThreadDetailsPopoverOpen(popover.openThreadKey, activeThreadRef);
       if (!open) requestWorkspaceFocus({ area: "details" });
       else if (document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus();
+      setThreadDetailsPopoverOpen(activeThreadRef, !open);
+      return;
     }
+    const store = useRightPanelStore.getState();
+    const open = selectThreadPanelOpen(
+      store.threadPanelVisibilityByThreadKey,
+      activeThreadRef,
+      threadPanelPresentation,
+    );
+    if (!open) requestWorkspaceFocus({ area: "details" });
+    else if (document.activeElement?.closest('[data-workspace-area="details"]'))
+      requestWorkspaceContentFocus();
     store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);

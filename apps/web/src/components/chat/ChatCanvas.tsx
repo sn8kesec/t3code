@@ -68,6 +68,7 @@ export function ChatCanvas({
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
   const widthProbeRef = useRef<HTMLDivElement | null>(null);
+  const detailsCardWidthProbeRef = useRef<HTMLDivElement | null>(null);
   const htmlPreviewWidthProbeRef = useRef<HTMLDivElement | null>(null);
   const [timelineElement, registerTimeline] = useState<HTMLElement | null>(null);
   const measurements = useStore(store, (state) => selectCanvasMeasurements(state, rightPanelOpen));
@@ -77,7 +78,8 @@ export function ChatCanvas({
     const element = elementRef.current;
     const probe = widthProbeRef.current;
     const htmlPreviewProbe = htmlPreviewWidthProbeRef.current;
-    if (!element || !probe || !htmlPreviewProbe) return;
+    const detailsCardProbe = detailsCardWidthProbeRef.current;
+    if (!element || !probe || !htmlPreviewProbe || !detailsCardProbe) return;
     const findBar =
       detailsCardTopInset > 0 ? element.querySelector<HTMLElement>("[data-thread-find-bar]") : null;
     let disposed = false;
@@ -111,6 +113,10 @@ export function ChatCanvas({
       const canvasBounds = element.getBoundingClientRect();
       const findBarBounds = findBar?.getBoundingClientRect();
       const styles = getComputedStyle(probe);
+      const detailsStyles = getComputedStyle(detailsCardProbe);
+      const detailsCardWidth = detailsStyles.getPropertyValue("--thread-details-panel-width")
+        ? Number.parseFloat(detailsStyles.width)
+        : 0;
       store.getState().setMeasurements(
         {
           findBar:
@@ -126,6 +132,7 @@ export function ChatCanvas({
           height: element.clientHeight,
           padding: Number.parseFloat(styles.paddingLeft),
           maxChatWidth: Number.parseFloat(styles.width),
+          ...(detailsCardWidth > 0 ? { detailsCardWidth } : {}),
           maxHtmlPreviewWidth: Number.parseFloat(getComputedStyle(htmlPreviewProbe).width),
           minChatWidth: Number.parseFloat(styles.minWidth),
           composerHeight: composerOverlayElement?.getBoundingClientRect().height ?? 0,
@@ -137,7 +144,7 @@ export function ChatCanvas({
       );
     };
     measure();
-    const observed: Element[] = [element, probe, htmlPreviewProbe];
+    const observed: Element[] = [element, probe, htmlPreviewProbe, detailsCardProbe];
     if (findBar) observed.push(findBar);
     if (composerOverlayElement) observed.push(composerOverlayElement);
     if (timelineElement) observed.push(timelineElement);
@@ -152,12 +159,18 @@ export function ChatCanvas({
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
+  const detailsCardPinned = useRightPanelStore(
+    (state) =>
+      threadRef !== null &&
+      selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
+  );
   const model = resolveChatCanvasModel({
     measurements,
     detailsCardMeasurement,
     threadRef,
     preview,
     detailsCardInlineOpen,
+    detailsCardPinned,
   });
   const context = {
     container: model.container,
@@ -204,6 +217,11 @@ export function ChatCanvas({
           ref={htmlPreviewWidthProbeRef}
           aria-hidden
           className="pointer-events-none invisible absolute h-0 w-(--html-preview-max-width)"
+        />
+        <div
+          ref={detailsCardWidthProbeRef}
+          aria-hidden
+          className="pointer-events-none invisible absolute h-0 w-(--thread-details-panel-width)"
         />
         {children}
       </div>

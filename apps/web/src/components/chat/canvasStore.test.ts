@@ -60,6 +60,48 @@ describe("chat canvas model", () => {
     expect(model.detailsCardMode).toBe("popover");
   });
 
+  it("hides an open pin when both columns cannot fit, keeping the chat lane whole", () => {
+    const model = resolveChatCanvasModel({
+      measurements: measurements(484, 800),
+      detailsCardMeasurement: null,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+      detailsCardPinned: true,
+    });
+    expect(model.detailsCardPlacement).toBeNull();
+    expect(model.detailsCardMode).toBe("popover");
+    expect(model.layout.chat.left + model.layout.chat.width).toBeGreaterThan(400);
+  });
+
+  it("frees the reserved lane when a preview pushes a pinned card out", () => {
+    const resolve = (open: boolean) =>
+      resolveChatCanvasModel({
+        measurements: measurements(1_000, 800),
+        detailsCardMeasurement: { threadRef, width: 280, fullContentHeight: 600 },
+        threadRef,
+        preview: { ...preview, position: { x: 748, y: 60 }, lastInteraction: "resize" },
+        detailsCardInlineOpen: open,
+        detailsCardPinned: open,
+      });
+    const hidden = resolve(true);
+    expect(hidden.detailsCardPlacement).toBeNull();
+    expect(hidden.layout.chat).toEqual(resolve(false).layout.chat);
+  });
+
+  it("shortens a pinned card when a resized preview overlaps it", () => {
+    const model = resolveChatCanvasModel({
+      measurements: measurements(1200, 800),
+      detailsCardMeasurement: { threadRef, width: 280, fullContentHeight: 600 },
+      threadRef,
+      preview: { ...preview, position: { x: 868, y: 300 }, lastInteraction: "resize" },
+      detailsCardInlineOpen: true,
+      detailsCardPinned: true,
+    });
+    expect(model.layout.overlapsDetailsCard).toBe(true);
+    expect(model.detailsCardPlacement?.height).toBeLessThan(300);
+  });
+
   it("ignores a details card measured for another thread", () => {
     const model = resolveChatCanvasModel({
       measurements: measurements(1100, 300),

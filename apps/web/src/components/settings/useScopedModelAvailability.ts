@@ -1,5 +1,6 @@
 import {
   type ProviderInstanceId,
+  type RuntimeMode,
   textGeneratorForSelection,
   type UnifiedSettings,
 } from "@t3tools/contracts";
@@ -21,7 +22,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 export function useScopedModelDisabledReason(
   settings: UnifiedSettings,
   entries: readonly ProviderInstanceEntry[],
-  textGeneration = false,
+  mode: boolean | { readonly requiredRuntimeMode: RuntimeMode } = false,
 ) {
   const gt = useGT();
   const { targets } = useSettingsScope();
@@ -61,9 +62,14 @@ export function useScopedModelDisabledReason(
         candidate.settings,
         candidate.projectId,
       ).find((option) => option.instanceId === instanceId);
-      const optionsForInstance = textGeneration
-        ? getTextGenerationModelOptionsByInstance
-        : getCustomModelOptionsByInstance;
+      if (
+        typeof mode !== "boolean" &&
+        entry?.snapshot.supportedRuntimeModes?.includes(mode.requiredRuntimeMode) === false
+      ) {
+        return gt("This provider does not support approval-required mode for Leads.");
+      }
+      const optionsForInstance =
+        mode === true ? getTextGenerationModelOptionsByInstance : getCustomModelOptionsByInstance;
       const options = optionsForInstance(
         mergeEnvironmentSettings(candidate.settings, settings),
         providers,
