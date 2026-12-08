@@ -242,6 +242,7 @@ export interface FakeThread {
   readonly id: ThreadId;
   readonly title: string;
   readonly projectId?: ProjectId;
+  readonly pinOrderKey?: string;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -364,6 +365,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     settledOverride: thread.olderSettled ? "settled" : null,
     settledAt: thread.olderSettled ? AT : null,
     lastVisitedAt: AT,
+    ...(thread.pinOrderKey === undefined ? {} : { pinOrderKey: thread.pinOrderKey, pinnedAt: AT }),
     deletedAt: null,
   };
 }

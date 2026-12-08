@@ -490,6 +490,7 @@ export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 // re-renders every row and marker on each sidebar update.
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
 const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
+const SIDEBAR_SORTABLE_ANCHORED = { draggable: true, droppable: true } as const;
 
 // Takes the row's props rather than a render function: a closure from the
 // sidebar body is new on every sidebar render, which rebuilt the bag and
@@ -497,11 +498,12 @@ const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 export function SortableThreadRow(
   props: Omit<SidebarThreadRowProps, "sortable"> & {
     sortableId: string;
+    anchored?: boolean;
     sortableDisabled: boolean;
     contextDrag: boolean;
   },
 ) {
-  const { sortableId, sortableDisabled, contextDrag, ...rowProps } = props;
+  const { sortableId, sortableDisabled, contextDrag, anchored = false, ...rowProps } = props;
   const canOperateThread = useEnvironmentScope(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
@@ -517,8 +519,9 @@ export function SortableThreadRow(
   } = useSortable({
     id: sortableId,
     data: { label: rowProps.thread.title },
-    disabled:
-      sortableDisabled || !canOperateThread
+    disabled: anchored
+      ? SIDEBAR_SORTABLE_ANCHORED
+      : sortableDisabled || !canOperateThread
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,

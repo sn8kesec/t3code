@@ -1,3 +1,5 @@
+import { findPinnedChief } from "./board/boardSidebar";
+import { SidebarBoardRow } from "./sidebar/SidebarBoardRow";
 import {
   reorderCollision,
   reorderKeyboardCoordinates,
@@ -536,6 +538,10 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
+  const chief = findPinnedChief(pinnedThreads);
+  const movablePins =
+    chief === undefined ? pinnedThreads : pinnedThreads.filter((thread) => thread !== chief);
+
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
@@ -599,7 +605,8 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
-    ...pinnedThreads,
+    ...(chief === undefined ? [] : [chief]),
+    ...movablePins,
     ...(projectFolders === null
       ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
@@ -619,6 +626,8 @@ function useSidebarThreads(input: {
   }
   return {
     ...partition,
+    chief,
+    pinnedThreads: movablePins,
     threads,
     workingShelfEnabled,
     searchableThreads: [
@@ -662,7 +671,7 @@ function useSidebarThreads(input: {
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
-    pinnedKeys: pinnedThreads.map(threadShellKey),
+    pinnedKeys: movablePins.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
       threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
@@ -1407,6 +1416,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     workingShelfEnabled,
+    chief,
     pinnedThreads,
     draggableThreadKeys,
     activeReorderableThreadKeys,
@@ -2102,6 +2112,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !hasProjectFolders &&
       pinnedThreads.length +
+        (chief === undefined ? 0 : 1) +
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
@@ -3632,6 +3643,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {!isSearchingThreads &&
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
+          chief === undefined &&
           pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +
@@ -3728,6 +3740,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      anchored = false,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -3745,6 +3758,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <SortableThreadRow
                           key={threadKey}
                           sortableId={threadKey}
+                          anchored={anchored}
                           contextDrag={isContextDrag}
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
@@ -3850,6 +3864,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    if (chief !== undefined) {
+                      items.push(
+                        renderThreadRow(chief, "pinned", undefined, true),
+                        <SidebarBoardRow
+                          key="chief-board"
+                          environmentId={chief.environmentId}
+                          onOpen={() => {
+                            if (isMobile) setOpenMobile(false);
+                          }}
+                        />,
+                      );
+                    }
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
