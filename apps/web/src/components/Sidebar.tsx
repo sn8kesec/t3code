@@ -1459,7 +1459,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (!group.archived && (!group.isScratch || group.pinned)),
+      scopedProjectGroups.length > 0 ||
+      (!group.archived &&
+        (group.pinned ||
+          group.memberProjectRefs.some(
+            (project) =>
+              project.projectId === routeDraftThread?.projectId &&
+              project.environmentId === routeDraftThread.environmentId,
+          ))),
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -1916,7 +1923,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
-    if (!pointerOutsideThreadList(point)) return false;
+    if (contextDragKeyRef.current?.startsWith("folder:") || !pointerOutsideThreadList(point))
+      return false;
     restoreDragScroll();
     dropThreadContext(point, contextDragThreads());
     return true;
@@ -1938,7 +1946,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const searchDragSensors = useSensors(pointerSensor);
   const projectPickerSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: SIDEBAR_DRAG_DISTANCE } }),
-    keyboardSensor,
   );
   const sectionByThreadKeyRef = useRef(sectionByThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed list data to refs read by stable drag and sweep callbacks
@@ -3676,7 +3683,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads ? (
             <DndContext
-              sensors={dndSensors}
+              sensors={projectFolders === null ? searchDragSensors : dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
               accessibility={reorderAccessibility}
               collisionDetection={(args) =>
@@ -3873,7 +3880,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     <>
                                       <SidebarProjectFolderHeader
                                         reorderHandle={handle}
-                                        key={`project-folder:${folder.group.projectKey}`}
                                         group={folder.group}
                                         collapsed={folder.collapsed}
                                         hiddenThreads={folder.hiddenThreads}

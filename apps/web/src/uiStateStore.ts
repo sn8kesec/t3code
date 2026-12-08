@@ -378,9 +378,15 @@ export function reorderProjects(
 
   const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
   projectOrder.splice(insertIndex, 0, ...removed);
+
+  const loadedKeys = new Set(currentProjectOrder);
+  let nextLoadedIndex = 0;
+  const savedOrder = state.projectOrder.map((key) =>
+    loadedKeys.has(key) ? projectOrder[nextLoadedIndex++]! : key,
+  );
   return {
     ...state,
-    projectOrder,
+    projectOrder: [...savedOrder, ...projectOrder.slice(nextLoadedIndex)],
   };
 }
 

@@ -8,7 +8,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
@@ -85,6 +85,13 @@ it("reorders project and thread rows and restores both orders", async () => {
     // AppRoot provides the router for its sidebar.
     router: false,
   });
+  const secondRow = screen.getByTestId("sidebar-row-folder").filter({ hasText: /Thread second/ });
+  await expect.element(secondRow).toBeVisible();
+  expect(secondRow.element().getAttribute("aria-current")).not.toBe("page");
+  (secondRow.element() as HTMLElement).focus();
+  await userEvent.keyboard("[Space]");
+  await vi.waitFor(() => expect(router.state.location.pathname).toContain(String(second.id)));
+
   for (const [kind, rows] of [
     ["project", screen.getByRole("button", { name: /^Reorder (render|second project)$/ })],
     [
@@ -93,20 +100,25 @@ it("reorders project and thread rows and restores both orders", async () => {
     ],
   ] as const) {
     await expect.element(rows.nth(1)).toBeVisible();
-    await vi.waitFor(() =>
-      expect(rows.nth(0).element().hasAttribute("aria-describedby")).toBe(true),
-    );
+    const keyboardHandle = (index: number) => {
+      const row = rows.nth(index).element();
+      if (kind === "project") return row;
+      const handle = row.closest("li")?.querySelector("button[aria-label^='Reorder ']");
+      expect(handle).not.toBeNull();
+      return handle!;
+    };
+    await vi.waitFor(() => expect(keyboardHandle(0).hasAttribute("aria-describedby")).toBe(true));
     const order = () => rows.elements().map((row) => row.getAttribute("aria-label"));
     const original = order();
     const reversed = [...original].reverse();
 
     await pointerReorder(rows.nth(0).element(), rows.nth(1).element());
     await vi.waitFor(() => expect(order()).toEqual(reversed));
-    await keyboardReorder(rows.nth(0).element(), "ArrowDown", "Escape");
+    await keyboardReorder(keyboardHandle(0), "ArrowDown", "Escape");
     expect(order()).toEqual(reversed);
-    await keyboardReorder(rows.nth(0).element(), "ArrowDown");
+    await keyboardReorder(keyboardHandle(0), "ArrowDown");
     await vi.waitFor(() => expect(order()).toEqual(original));
-    await keyboardReorder(rows.nth(1).element(), "ArrowUp");
+    await keyboardReorder(keyboardHandle(1), "ArrowUp");
     await vi.waitFor(() => expect(order()).toEqual(reversed));
 
     window.dispatchEvent(new Event("beforeunload"));

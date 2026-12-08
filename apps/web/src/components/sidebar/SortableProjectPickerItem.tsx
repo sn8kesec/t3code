@@ -18,19 +18,12 @@ export function SortableProjectPickerItem({
   ) => ReactNode;
 }) {
   const gt = useGT();
-  const {
-    attributes,
-    listeners,
-    setActivatorNodeRef,
-    setNodeRef,
-    isDragging,
-    transform,
-    transition,
-  } = useSortable({
-    id: sidebarFolderRowId(project?.projectKey ?? "all"),
-    disabled: project === null,
-    data: { label: project?.displayName },
-  });
+  const { listeners, setActivatorNodeRef, setNodeRef, isDragging, transform, transition } =
+    useSortable({
+      id: sidebarFolderRowId(project?.projectKey ?? "all"),
+      disabled: project === null,
+      data: { label: project?.displayName },
+    });
   if (!project) return children({});
   return children(
     {
@@ -43,8 +36,8 @@ export function SortableProjectPickerItem({
       },
     },
     <Button
-      {...attributes}
-      {...listeners}
+      tabIndex={-1}
+      aria-hidden="true"
       ref={setActivatorNodeRef}
       size="icon-xs"
       variant="ghost-muted"

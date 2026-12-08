@@ -83,6 +83,17 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
+  it("keeps disconnected project positions when moving loaded projects", () => {
+    const initial = {
+      ...makeUiState(),
+      projectOrder: ["first", "disconnected", "second"],
+    };
+
+    const next = reorderProjects(initial, ["first", "second", "new"], ["second"], ["first"]);
+
+    expect(next.projectOrder).toEqual(["second", "disconnected", "first", "new"]);
+  });
+
   it("moves grouped project members together", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
