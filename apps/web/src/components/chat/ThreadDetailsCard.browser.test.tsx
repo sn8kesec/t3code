@@ -10,6 +10,10 @@ import { PanelLayoutControls } from "./PanelLayoutControls";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import {
+  selectThreadDetailsPopoverOpen,
+  useThreadDetailsPopoverStore,
+} from "./threadDetailsPopover";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
 
@@ -30,6 +34,7 @@ const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
 
 function setup() {
+  useThreadDetailsPopoverStore.setState({ openThreadKey: null });
   useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
   const anchor = document.createElement("div");
   document.body.append(anchor);
@@ -69,9 +74,13 @@ function Card({
   issueListRows?: number;
 }) {
   const presentation = inline ? "inline" : "popover";
-  const open = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, presentation),
+  const inlineOpen = useRightPanelStore((state) =>
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
+  const isPopoverOpen = useThreadDetailsPopoverStore((state) =>
+    selectThreadDetailsPopoverOpen(state.openThreadKey, threadRef),
+  );
+  const open = inline ? inlineOpen : isPopoverOpen;
   return (
     // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
     <StrictMode>
@@ -158,15 +167,20 @@ it("keeps details pinned while using the thread and across layout changes", asyn
 
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
   await expect.element(details).toBeVisible();
+  // Losing the room again hides the card instead of floating it over the chat.
   await screen.rerender(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await expect.element(details).toBeVisible();
+  await expect.element(details).not.toBeInTheDocument();
   await expect.element(composer).toHaveFocus();
+  await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(popoverOpen(threadB)).toBe(true);
 
   await toggle.click();
+  await expect.element(details).toBeVisible();
+  await toggle.click();
   await expect.element(details).not.toBeInTheDocument();
-  expect(popoverOpen(threadB)).toBe(false);
+  expect(popoverOpen(threadB)).toBe(true);
   await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
-  await expect.element(details).not.toBeInTheDocument();
+  await expect.element(details).toBeVisible();
 });
 
 it("cycles focus out of pinned details without closing them", async () => {
@@ -190,7 +204,7 @@ it("cycles focus out of pinned details without closing them", async () => {
 it("removes the leaving thread's popup on a thread switch", async () => {
   using fixture = setup();
   await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, true));
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 
   await screen.rerender(<Card threadRef={threadA} inline={false} fixture={fixture} />);
@@ -201,13 +215,22 @@ it("removes the leaving thread's popup on a thread switch", async () => {
 it("reopens after a normal close", async () => {
   using fixture = setup();
   await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
-  const setOpen = (open: boolean) =>
-    act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, open));
-  await setOpen(true);
+  const toggle = page.getByRole("button", { name: "Toggle thread details panel" });
+  await toggle.click();
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
-  await setOpen(false);
+  await toggle.click();
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
-  await setOpen(true);
+  await toggle.click();
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
+
+it("keeps a pinned card hidden instead of floating it when there is no room", async () => {
+  using fixture = setup();
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, true));
+  await using screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+  expect(popoverOpen(threadB)).toBe(true);
+  await screen.rerender(<Card threadRef={threadB} inline fixture={fixture} />);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
 });
 

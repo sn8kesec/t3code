@@ -197,6 +197,10 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import {
+  selectThreadDetailsPopoverOpen,
+  useThreadDetailsPopoverStore,
+} from "./chat/threadDetailsPopover";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -2142,13 +2146,11 @@ export default function ChatView(props: ChatViewProps) {
         detailsCardPinned: threadPanelPinned,
       }).detailsCardMode,
   );
-  const threadPanelOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(
-      state.threadPanelVisibilityByThreadKey,
-      activeThreadRef,
-      threadPanelPresentation,
-    ),
+  const threadPanelPopoverOpen = useThreadDetailsPopoverStore((state) =>
+    selectThreadDetailsPopoverOpen(state.openThreadKey, activeThreadRef),
   );
+  const threadPanelOpen =
+    threadPanelPresentation === "popover" ? threadPanelPopoverOpen : threadPanelInlineOpen;
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
     (activeThreadShell ?? activeThread)?.pullRequests ?? [],

@@ -1,6 +1,7 @@
 import { useGT } from "gt-react";
 import { requestWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
+  useEffect,
   useLayoutEffect,
   useState,
   type MouseEventHandler,
@@ -12,6 +13,11 @@ import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
+import {
+  selectThreadDetailsPopoverOpen,
+  setThreadDetailsPopoverOpen,
+  useThreadDetailsPopoverStore,
+} from "./threadDetailsPopover";
 import { useChatCanvas } from "./ChatCanvasContext";
 import {
   THREAD_DETAILS_CARD_GAP,
@@ -45,9 +51,14 @@ export function ThreadDetailsCard({
   const inlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
-  const popoverOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
+  const popoverOpen = useThreadDetailsPopoverStore((state) =>
+    selectThreadDetailsPopoverOpen(state.openThreadKey, threadRef),
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a popover opened while the card had no room ends when the room returns, so losing room again hides the card instead of floating it
+  useEffect(() => {
+    if (mode === "inline" && popoverOpen)
+      useThreadDetailsPopoverStore.getState().setOpen(threadRef, false);
+  }, [mode, popoverOpen, threadRef]);
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
   const [measurements, setMeasurements] = useState({
     key: measurementKey,
@@ -136,7 +147,7 @@ export function ThreadDetailsCard({
           return;
         }
         if (open) requestWorkspaceFocus({ area: "details" });
-        useRightPanelStore.getState().setThreadPanelOpen(threadRef, open);
+        setThreadDetailsPopoverOpen(threadRef, open);
       }}
     >
       {placement && inlineOpen ? (
@@ -155,7 +166,7 @@ export function ThreadDetailsCard({
             maxHeight: height,
           }}
           data-density={density}
-          data-thread-details-panel={placement.stacked ? "stacked" : "inline"}
+          data-thread-details-panel="inline"
         >
           {card}
         </aside>

@@ -5,8 +5,6 @@ import type { DetailsCardMeasurement } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import {
   MIN_THREAD_DETAILS_CARD_HEIGHT,
-  THREAD_DETAILS_CARD_GAP,
-  resolveStackedThreadDetailsCardLayout,
   resolveThreadDetailsCardLayout,
 } from "./threadDetailsCardLayout";
 
@@ -190,31 +188,19 @@ export function resolveChatCanvasModel({
     overlapsDetailsCard: dockedLayout.overlapsDetailsCard,
     pinned: detailsCardPinned,
   });
-  const stack =
-    detailsCardPinned && !dock
-      ? resolveStackedThreadDetailsCardLayout({
-          container,
-          topInset: detailsCardTopInset,
-          composerHeight: measurements.composerHeight,
-        })
-      : null;
-  const detailsCardPlacement = dock ?? stack;
-  const stackedInset = stack ? stack.y + stack.height + THREAD_DETAILS_CARD_GAP : 0;
-  const layout = stack
-    ? resolveChatCanvasLayout({
-        ...layoutInput,
-        detailsCard: null,
-        findBar: { left: 0, right: container.width, bottom: stackedInset },
-      })
-    : dockedLayout;
+  // A pinned card that has no room hides until room returns; the pin stays saved.
+  const detailsCardPlacement = dock;
+  const layout =
+    detailsCardPinned && detailsCard !== null && dock === null
+      ? resolveChatCanvasLayout({ ...layoutInput, detailsCard: null })
+      : dockedLayout;
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,
     lane,
     layout,
     detailsCardTopInset,
-    preferredDetailsCard: stack ?? preferredDetailsCard,
-    stackedInset,
+    preferredDetailsCard,
     detailsCardPlacement,
     detailsCardMode,
   };
