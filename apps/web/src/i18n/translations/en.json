@@ -13260,5 +13260,6 @@
   "755e3254aff977e8": "Could not open the milestone on this environment.",
   "e21142cab9b7e722": "Inbox items: {count}",
   "ba945e91f318efd5": "Until {date}",
-  "0da6f34a61127fea": "Close panel"
+  "0da6f34a61127fea": "Close panel",
+  "f03d7b84b13f1b59": "Milestone: {name}"
 }

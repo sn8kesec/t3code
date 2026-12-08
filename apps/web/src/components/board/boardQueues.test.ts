@@ -55,9 +55,40 @@ describe("published Board queues", () => {
     expect(boardQueues(view).merges).toHaveLength(2);
     const row = view.sections.move[0]!;
     expect(boardAskIdentity({ ...row, reason: "Changed context" })).toBe(boardAskIdentity(row));
-    expect(boardAskIdentity({ ...row, since: DateTime.makeUnsafe(0) })).not.toBe(
-      boardAskIdentity(row),
+    const unasked = { ...row, ask: null };
+    expect(boardAskIdentity({ ...unasked, since: DateTime.makeUnsafe(0) })).not.toBe(
+      boardAskIdentity(unasked),
     );
+    const asked = { ...row, ask: { text: "Which trail?", at: DateTime.makeUnsafe(0) } };
+    expect(boardAskIdentity({ ...asked, ask: { ...asked.ask, text: "Which map?" } })).not.toBe(
+      boardAskIdentity(asked),
+    );
+    expect(
+      boardAskIdentity({ ...asked, ask: { ...asked.ask, at: DateTime.makeUnsafe(1) } }),
+    ).not.toBe(boardAskIdentity(asked));
+  });
+
+  it("keeps hidden rows out of every section and keeps waiting asks on pull requests", () => {
+    const view = decode(sample);
+    const [hiddenId] = view.hidden[0]!.rows;
+    const template = view.sections.waiting[0]!;
+    const hiddenRow = { ...template, id: hiddenId! };
+    const ask = { ...template, id: "waiting-ask", action: "answer" };
+    const queues = boardQueues({
+      ...view,
+      sections: {
+        move: view.sections.move,
+        stuck: [...view.sections.stuck, hiddenRow],
+        working: [...view.sections.working, hiddenRow],
+        closed: [...view.sections.closed, hiddenRow],
+        waiting: [...view.sections.waiting, ask, hiddenRow],
+      },
+    });
+    for (const rows of [queues.stuck, queues.working, queues.closed, queues.waitingForLead]) {
+      expect(rows.map(({ id }) => id)).not.toContain(hiddenId);
+    }
+    expect(queues.waitingForLead.map(({ id }) => id)).toEqual(["waiting-ask"]);
+    expect(queues.waitingForMerge.map(({ id }) => id)).toEqual([template.id]);
   });
 
   it("looks up stack members by repository and number without the pr prefix", () => {

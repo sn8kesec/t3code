@@ -35,7 +35,7 @@ function LeadThreadLink({
   if (lead.environment === null || lead.thread === null) {
     return (
       <span className="text-muted-foreground">
-        {lead.title} · <T>Thread link unavailable</T>
+        {lead.label ?? lead.title} · <T>Thread link unavailable</T>
       </span>
     );
   }
@@ -52,7 +52,7 @@ function LeadThreadLink({
   const content = (
     <>
       <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0 self-center" />
-      <span>{lead.title}</span>
+      <span>{lead.label ?? lead.title}</span>
     </>
   );
   if (linked) {

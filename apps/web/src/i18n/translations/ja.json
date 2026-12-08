@@ -13177,7 +13177,7 @@
   "9af4a6b4dcf3b193": "New inbox item",
   "325e295bf2893aab": "Waiting since {date}",
   "9ff0754ed83c5e33": "Awaiting input",
-  "68f55a32be30741f": "Snoozed",
+  "68f55a32be30741f": "スヌーズ中",
   "43eb643b44d82170": "Board views",
   "e885d393c63bd3e1": "Search Board",
   "fec53adfe162eb32": "Awaiting your input",
@@ -13187,6 +13187,7 @@
   "1a79d9c96556e350": "Milestones",
   "755e3254aff977e8": "Could not open the milestone on this environment.",
   "e21142cab9b7e722": "Inbox items: {count}",
-  "ba945e91f318efd5": "Until {date}",
-  "0da6f34a61127fea": "Close panel"
+  "ba945e91f318efd5": "{date} まで",
+  "0da6f34a61127fea": "Close panel",
+  "f03d7b84b13f1b59": "マイルストーン: {name}"
 }

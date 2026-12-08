@@ -103,7 +103,14 @@ const BoardRow = Schema.Struct({
   since: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
   title: Schema.optionalKey(Schema.NullOr(Schema.String)),
   project: Schema.optionalKey(Schema.NullOr(BoardProjectRef)),
-  ask: Schema.optionalKey(Schema.NullOr(Schema.Struct({ text: Schema.String }))),
+  ask: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        text: Schema.String,
+        at: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
+      }),
+    ),
+  ),
   reported: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({

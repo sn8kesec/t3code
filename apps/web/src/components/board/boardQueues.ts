@@ -13,25 +13,35 @@ function needsMergeDecision(row: BoardRow): boolean {
 
 export function boardQueues(view: BoardPublishedView) {
   const hidden = new Set(view.hidden.flatMap(({ rows }) => rows));
-  const move = view.sections.move.filter((row) => !hidden.has(row.id));
-  const waiting = view.sections.waiting.filter((row) => !hidden.has(row.id));
+  const visible = (rows: ReadonlyArray<BoardRow>) => rows.filter((row) => !hidden.has(row.id));
+  const waiting = visible(view.sections.waiting);
   const inbox: Array<BoardRow> = [];
   const merges: Array<BoardRow> = [];
-  for (const row of move) {
+  for (const row of visible(view.sections.move)) {
     (needsMergeDecision(row) ? merges : inbox).push(row);
   }
+  const waitingForMerge = waiting.filter(
+    (row) => row.pr !== null && row.action !== "answer" && row.action !== "respond",
+  );
   return {
+    hidden,
     inbox,
     merges,
-    waitingForMerge: waiting.filter(
-      (row) => row.pr !== null && row.action !== "answer" && row.action !== "respond",
-    ),
-    waitingForLead: waiting.filter((row) => row.pr === null),
+    stuck: visible(view.sections.stuck),
+    working: visible(view.sections.working),
+    closed: visible(view.sections.closed),
+    waitingForMerge,
+    waitingForLead: waiting.filter((row) => !waitingForMerge.includes(row)),
   };
 }
 
 export function boardAskIdentity(row: BoardRow): string {
-  return JSON.stringify([row.id, row.since == null ? null : DateTime.formatIso(row.since)]);
+  const at = row.ask?.at ?? row.since;
+  return JSON.stringify([
+    row.id,
+    at == null ? null : DateTime.formatIso(at),
+    row.ask?.text ?? null,
+  ]);
 }
 
 export function boardPullRequestKey(pr: NonNullable<BoardRow["pr"]>): string {

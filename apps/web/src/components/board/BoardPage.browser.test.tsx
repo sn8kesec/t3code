@@ -690,9 +690,8 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
         },
       }),
     );
-  localStorage.removeItem(
-    `chief-board-seen:${JSON.stringify([environmentId, "native-layout-acceptance"])}`,
-  );
+  const seenKey = `chief-board-seen:${JSON.stringify([environmentId, "native-layout-acceptance"])}`;
+  localStorage.removeItem(seenKey);
   using fixture = setup(publication(1, "2026-11-30T21:00:00Z"));
   await using screen = await render(
     <RegistryContext.Provider value={fixture.registry}>
@@ -711,6 +710,7 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
     expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1);
   }
   await expect.element(screen.getByRole("img", { name: "New inbox item" })).toBeVisible();
+  expect(Object.keys(JSON.parse(localStorage.getItem(seenKey) ?? "{}"))).toEqual([request.id]);
   await userEvent.click(screen.getByRole("button", { name: "Details", exact: true }));
   await expect.element(screen.getByRole("button", { name: "Hide details" })).toBeVisible();
   await act(() => fixture.registry.set(fixture.view, publication(2, "2026-11-30T21:15:00Z")));
@@ -732,6 +732,9 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
   await userEvent.click(screen.getByRole("tab", { name: /Projects/ }));
   await expect.element(screen.getByRole("heading", { name: "Meadow" })).toBeVisible();
   await expect.element(screen.getByText("Meadow Lead")).toBeVisible();
+  await expect.element(screen.getByText("Milestone: ORCHARD")).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "acme/orchard#2" })).toBeVisible();
+  await expect.element(screen.getByText("acme/granite#3")).not.toBeInTheDocument();
   expect(screen.container.querySelector("a[href*='unresolved-board-project-lead']")).toBeNull();
   const search = screen.getByRole("searchbox", { name: "Search Board" });
   await userEvent.fill(search, "meadow");

@@ -4,12 +4,12 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { T, useGT, useLocale } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useOpenInPreferredEditor } from "~/editorPreferences";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useEnvironmentThreadRefs } from "~/state/entities";
-import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
+import { useEnvironment } from "~/state/environments";
 
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -30,22 +30,27 @@ const emptySeen: Readonly<Record<string, string>> = {};
 
 function projectLeadRef(
   project: NonNullable<BoardPublishedView["projects"]>[number],
+  view: BoardPublishedView,
   local: ReadonlyArray<ScopedThreadRef>,
-  rows: ReadonlyArray<BoardRow>,
 ): ScopedThreadRef | null {
   const threadId = project.lead?.thread;
   if (!threadId) return null;
-  const matches = local.filter((ref) => ref.threadId === threadId);
-  if (matches.length === 1) return matches[0] ?? null;
+  const published = [
+    ...Object.values(view.sections)
+      .flat()
+      .filter((row) => row.project?.id === project.id)
+      .map((row) => row.lead),
+    ...view.hidden.map(({ lead }) => lead),
+  ];
   const environments = new Set(
-    rows.flatMap((row) =>
-      row.project?.id === project.id && row.lead?.thread === threadId && row.lead.environment
-        ? [row.lead.environment]
-        : [],
+    published.flatMap((lead) =>
+      lead?.thread === threadId && lead.environment ? [lead.environment] : [],
     ),
   );
   const [environmentId] = environments;
-  return environments.size === 1 && environmentId ? { environmentId, threadId } : null;
+  if (environments.size === 1 && environmentId) return { environmentId, threadId };
+  const matches = local.filter((ref) => ref.threadId === threadId);
+  return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
 function BoardEvidence({
@@ -186,16 +191,29 @@ export function BoardLayout({
     emptySeen,
     seenSchema,
   );
+  const [lastVisit] = useState(seen);
   const environment = useEnvironment(environmentId);
   const openMilestone = useOpenInPreferredEditor(
     environmentId,
     environment?.serverConfig?.availableEditors ?? [],
   );
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const localRefs = useEnvironmentThreadRefs(tab === "projects" ? primaryEnvironmentId : null);
+  const localRefs = useEnvironmentThreadRefs(tab === "projects" ? environmentId : null);
   const queues = boardQueues(view);
+  const known = new Set([
+    ...Object.values(view.sections)
+      .flat()
+      .map(({ id }) => id),
+    ...queues.hidden,
+  ]);
+  const nextSeen = JSON.stringify({
+    ...Object.fromEntries(Object.entries(seen).filter(([rowId]) => known.has(rowId))),
+    ...Object.fromEntries(queues.inbox.map((row) => [row.id, boardAskIdentity(row)])),
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- local storage records what this visit showed, so the next visit marks only newer asks
+  useEffect(() => {
+    if (nextSeen !== JSON.stringify(seen)) setSeen(JSON.parse(nextSeen));
+  }, [nextSeen, seen, setSeen]);
   const query = search.trim().toLocaleLowerCase(locale);
-  const allRows = Object.values(view.sections).flat();
   const projects = (view.projects ?? []).filter(({ name }) =>
     name.toLocaleLowerCase(locale).includes(query),
   );
@@ -225,6 +243,7 @@ export function BoardLayout({
           ].some((value) => value?.toLocaleLowerCase(locale).includes(query)),
         );
 
+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   const selectTab = (next: BoardTab) => {
     setTab(next);
     if (scroll.current) scroll.current.scrollTop = 0;
@@ -260,7 +279,7 @@ export function BoardLayout({
       <ul className={cards ? "space-y-2" : "divide-y divide-border"}>
         {visible.map((row) => {
           const selected = selection === row.id;
-          const fresh = tab === "inbox" && cards && seen[row.id] !== boardAskIdentity(row);
+          const fresh = tab === "inbox" && cards && lastVisit[row.id] !== boardAskIdentity(row);
           return (
             <li
               key={row.id}
@@ -291,20 +310,7 @@ export function BoardLayout({
                 variant="ghost"
                 size="sm"
                 aria-expanded={selected}
-                onClick={() => {
-                  setSelection(selected ? null : row.id);
-                  if (fresh) {
-                    setSeen((current) =>
-                      Object.fromEntries(
-                        queues.inbox.flatMap((item) => {
-                          if (item.id === row.id) return [[item.id, boardAskIdentity(item)]];
-                          const previous = current[item.id];
-                          return previous === undefined ? [] : [[item.id, previous]];
-                        }),
-                      ),
-                    );
-                  }
-                }}
+                onClick={() => setSelection(selected ? null : row.id)}
               >
                 {selected ? gt("Hide details") : gt("Details")}
               </Button>
@@ -314,10 +320,7 @@ export function BoardLayout({
                   {row.since && (
                     <p>
                       {gt("Waiting since {date}", {
-                        date: new Intl.DateTimeFormat(locale, {
-                          dateStyle: "medium",
-                          timeStyle: "short",
-                        }).format(DateTime.toDateUtc(row.since)),
+                        date: date.format(DateTime.toDateUtc(row.since)),
                       })}
                     </p>
                   )}
@@ -338,7 +341,6 @@ export function BoardLayout({
     waiting: gt("Waiting"),
     idle: gt("Idle"),
   };
-  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
   return (
     <article className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
@@ -390,19 +392,11 @@ export function BoardLayout({
             <BoardSection title={gt("Awaiting your input")} count={matching(queues.inbox).length}>
               {list(queues.inbox, true)}
             </BoardSection>
-            <BoardSection
-              title={gt("Stuck")}
-              count={matching(view.sections.stuck).length}
-              collapsed
-            >
-              {list(view.sections.stuck)}
+            <BoardSection title={gt("Stuck")} count={matching(queues.stuck).length} collapsed>
+              {list(queues.stuck)}
             </BoardSection>
-            <BoardSection
-              title={gt("Working")}
-              count={matching(view.sections.working).length}
-              collapsed
-            >
-              {list(view.sections.working)}
+            <BoardSection title={gt("Working")} count={matching(queues.working).length} collapsed>
+              {list(queues.working)}
             </BoardSection>
             <BoardSection
               title={gt("Waiting")}
@@ -411,12 +405,8 @@ export function BoardLayout({
             >
               {list(queues.waitingForLead)}
             </BoardSection>
-            <BoardSection
-              title={gt("Closed")}
-              count={matching(view.sections.closed).length}
-              collapsed
-            >
-              {list(view.sections.closed)}
+            <BoardSection title={gt("Closed")} count={matching(queues.closed).length} collapsed>
+              {list(queues.closed)}
             </BoardSection>
             {view.hidden.length > 0 && (
               <BoardSection title={gt("Snoozed")} count={view.hidden.length} collapsed>
@@ -453,10 +443,20 @@ export function BoardLayout({
         )}
         {tab === "projects" && (
           <>
+            {projects.length === 0 && (
+              <p className="py-3 text-xs text-muted-foreground">
+                <T>No items</T>
+              </p>
+            )}
             <ul className="grid gap-2 py-3 sm:grid-cols-2 xl:grid-cols-3">
               {projects.map((project) => {
-                const lead = projectLeadRef(project, localRefs, allRows);
+                const lead = projectLeadRef(project, view, localRefs);
                 const leadLabel = project.lead?.label ?? project.lead?.title;
+                const prs = project.prs.filter((prId) => !queues.hidden.has(prId));
+                const milestone = project.milestone
+                  ? (view.milestones?.find(({ path }) => path === project.milestone)?.label ??
+                    project.milestone.split(/[\\/]/).at(-1))
+                  : null;
                 return (
                   <li
                     key={project.id}
@@ -483,10 +483,35 @@ export function BoardLayout({
                         {project.last_message}
                       </p>
                     )}
-                    {project.prs.length > 0 && (
+                    {milestone && (
                       <p className="text-xs text-muted-foreground">
-                        {gt("Pull requests: {count}", { count: project.prs.length })}
+                        {gt("Milestone: {name}", { name: milestone })}
                       </p>
+                    )}
+                    {prs.length > 0 && (
+                      <ul
+                        aria-label={gt("Pull requests: {count}", { count: prs.length })}
+                        className="space-y-0.5 text-xs text-muted-foreground"
+                      >
+                        {prs.map((prId) => {
+                          const key = prId.replace(/^pr:/, "");
+                          const [repository, number] = key.split("#");
+                          const url = `https://github.com/${repository}/pull/${number}`;
+                          return (
+                            <li key={prId}>
+                              <ChatMarkdown
+                                inline
+                                className="w-auto"
+                                text={`[${key}](${url})`}
+                                cwd={undefined}
+                                environmentId={panelRef.environmentId}
+                                linkPreviewRef={panelRef}
+                                pullRequestPanelRef={panelRef}
+                              />
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
                   </li>
                 );
