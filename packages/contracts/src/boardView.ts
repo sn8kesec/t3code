@@ -171,6 +171,14 @@ export const BoardPublishedView = Schema.Struct({
       lead: BoardLead,
       until: Schema.DateTimeUtcFromString,
       rows: Schema.Array(TrimmedNonEmptyString),
+      items: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            id: TrimmedNonEmptyString,
+            project: Schema.optionalKey(Schema.NullOr(BoardProjectRef)),
+          }),
+        ),
+      ),
     }),
   ),
   milestones: Schema.optionalKey(Schema.Array(BoardMilestone)),

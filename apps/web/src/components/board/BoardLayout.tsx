@@ -41,7 +41,16 @@ function projectLeadRef(
       .filter((row) => row.project?.id === project.id)
       .map((row) => row.lead),
     ...view.hidden
-      .filter(({ rows }) => rows.some((rowId) => project.prs.includes(rowId)))
+      .filter(
+        ({ lead, rows, items }) =>
+          rows.some((rowId) => project.prs.includes(rowId)) ||
+          (lead.environment !== null &&
+            items?.some(
+              (item) =>
+                item.id === `thread:${lead.environment}:${threadId}` &&
+                item.project?.id === project.id,
+            )),
+      )
       .map(({ lead }) => lead),
   ];
   const environments = new Set(
@@ -243,7 +252,7 @@ export function BoardLayout({
 
   const labelsWithCount = {
     inbox: matching(queues.inbox).length,
-    merges: matching(queues.merges).length,
+    merges: matching(queues.merges).length + matching(queues.waitingForMerge).length,
     projects: projects.length,
   };
   const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });

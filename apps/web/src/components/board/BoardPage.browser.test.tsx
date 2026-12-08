@@ -652,6 +652,12 @@ it("opens a linked PR in the Board panel and lets failed preview closes be retri
 it("routes asks, exposes merge evidence, and keeps a selected row open across publication", async () => {
   const request = sample.sections.move[0]!;
   const merge = sample.sections.move[1]!;
+  const snoozedLead = {
+    title: "Moss Lead",
+    environment: "linked-lead-host",
+    thread: "snoozed-moss-lead",
+    external: false,
+  };
   const publication = (generation: number, since: string) =>
     file(
       "board-view.json",
@@ -660,10 +666,31 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
         lineage: "native-layout-acceptance",
         host: { environment: environmentId },
         generation,
-        projects: sample.projects.map((project) => ({
-          ...project,
-          lead: { ...project.lead, thread: "unresolved-board-project-lead" },
-        })),
+        projects: sample.projects.map((project) =>
+          project.id === "moss"
+            ? { ...project, prs: [], lead: snoozedLead }
+            : { ...project, lead: { ...project.lead, thread: "unresolved-board-project-lead" } },
+        ),
+        hidden: [
+          ...sample.hidden,
+          ...["other-lead-host", snoozedLead.environment].map((host) => {
+            const id = `thread:${host}:${snoozedLead.thread}`;
+            return {
+              lead: { ...snoozedLead, environment: host },
+              until: sample.hidden[0]!.until,
+              rows: [id],
+              items: [
+                {
+                  id,
+                  project:
+                    host === snoozedLead.environment
+                      ? { id: "moss", name: "Moss" }
+                      : { id: "meadow", name: "Meadow" },
+                },
+              ],
+            };
+          }),
+        ],
         sections: {
           ...sample.sections,
           move: [
@@ -729,6 +756,12 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
   await expect
     .element(screen.getByRole("heading", { name: "Schedule the receiving crew" }))
     .toBeVisible();
+  const search = screen.getByRole("searchbox", { name: "Search Board" });
+  await userEvent.fill(search, "schedule the receiving crew");
+  await expect
+    .element(screen.getByRole("tab", { name: /Pending merges/ }))
+    .toHaveTextContent("Pending merges 1");
+  await userEvent.clear(search);
   await userEvent.click(screen.getByRole("tab", { name: /Projects/ }));
   await expect.element(screen.getByRole("heading", { name: "Meadow" })).toBeVisible();
   await expect.element(screen.getByText("Meadow Lead")).toBeVisible();
@@ -736,7 +769,12 @@ it("routes asks, exposes merge evidence, and keeps a selected row open across pu
   await expect.element(screen.getByRole("link", { name: "acme/orchard#2" })).toBeVisible();
   await expect.element(screen.getByText("acme/granite#3")).not.toBeInTheDocument();
   expect(screen.container.querySelector("a[href*='unresolved-board-project-lead']")).toBeNull();
-  const search = screen.getByRole("searchbox", { name: "Search Board" });
+  await expect
+    .element(screen.getByRole("link", { name: "Moss Lead" }))
+    .toHaveAttribute(
+      "href",
+      `/linked/${environmentId}/${snoozedLead.environment}/${snoozedLead.thread}`,
+    );
   await userEvent.fill(search, "meadow");
   await expect.element(inputTab).toHaveTextContent("Inbox 0");
   await expect.element(screen.getByRole("heading", { name: "Granite" })).not.toBeInTheDocument();
