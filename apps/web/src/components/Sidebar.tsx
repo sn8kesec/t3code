@@ -2317,7 +2317,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeKey = String(event.active.id);
     const activeSection = sectionByThreadKey.get(activeKey);
     const target =
-      over === null ? null : resolveSidebarDropTarget(sidebarListItems, activeKey, over);
+      event.over === null
+        ? null
+        : resolveSidebarDropTarget(sidebarListItems, activeKey, String(event.over.id));
     const activeThread = threadByKey.get(activeKey);
     if (activeSection === undefined || target === null || activeThread === undefined) return;
     if (projectFolders !== null && target.section !== "pinned") return;
@@ -3862,18 +3864,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
-                    if (chief !== undefined) {
-                      items.push(
-                        renderThreadRow(chief, "pinned", undefined, true),
-                        <SidebarBoardRow
-                          key="chief-board"
-                          environmentId={chief.environmentId}
-                          onOpen={() => {
-                            if (isMobile) setOpenMobile(false);
-                          }}
-                        />,
-                      );
-                    }
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
@@ -3969,6 +3959,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               isDropTarget={dragTargetSection === "pinned"}
                             />,
                           );
+                          if (chief !== undefined) {
+                            items.push(
+                              renderThreadRow(chief, "pinned", undefined, true),
+                              <SidebarBoardRow
+                                key="chief-board"
+                                environmentId={chief.environmentId}
+                                onOpen={() => {
+                                  if (isMobile) setOpenMobile(false);
+                                }}
+                              />,
+                            );
+                          }
                           break;
                         case "pinned-divider":
                           items.push(
