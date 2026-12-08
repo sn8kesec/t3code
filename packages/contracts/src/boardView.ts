@@ -59,8 +59,39 @@ const BoardSource = Schema.Union([
   }),
 ]);
 
+const BoardProjectRef = Schema.Struct({
+  id: Schema.NullOr(ProjectId),
+  name: Schema.String,
+});
+
+const BoardMilestone = Schema.Struct({
+  label: Schema.String,
+  path: TrimmedNonEmptyString,
+});
+
+const BoardReadiness = Schema.Struct({
+  state: Schema.String,
+  gaps: Schema.Array(Schema.String),
+  head: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  inputs: Schema.optionalKey(
+    Schema.Struct({
+      draft: Schema.optionalKey(Schema.Boolean),
+      mergeable: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      checks: Schema.optionalKey(
+        Schema.Struct({
+          failing: Schema.Array(Schema.String),
+          running: Schema.Array(Schema.String),
+          stale: Schema.Array(Schema.String),
+          passing: NonNegativeInt,
+        }),
+      ),
+    }),
+  ),
+});
+
 const BoardLead = Schema.Struct({
   title: Schema.String,
+  label: Schema.optionalKey(Schema.NullOr(Schema.String)),
   environment: Schema.NullOr(EnvironmentId),
   thread: Schema.NullOr(ThreadId),
   external: Schema.Boolean,
@@ -68,6 +99,32 @@ const BoardLead = Schema.Struct({
 
 const BoardRow = Schema.Struct({
   id: TrimmedNonEmptyString,
+  action: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  since: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  project: Schema.optionalKey(Schema.NullOr(BoardProjectRef)),
+  ask: Schema.optionalKey(Schema.NullOr(Schema.Struct({ text: Schema.String }))),
+  reported: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        state: Schema.String,
+        note: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+  review: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        sha: Schema.NullOr(TrimmedNonEmptyString),
+        after: Schema.Array(
+          Schema.Union([
+            TrimmedNonEmptyString,
+            Schema.Struct({ sha: TrimmedNonEmptyString, headline: Schema.String }),
+          ]),
+        ),
+      }),
+    ),
+  ),
   decision: Schema.String,
   reason: Schema.String,
   who_acts_next: Schema.Literals(["you", "lead", "chief", "ci", "pr", "none"]),
@@ -109,6 +166,27 @@ export const BoardPublishedView = Schema.Struct({
       rows: Schema.Array(TrimmedNonEmptyString),
     }),
   ),
+  milestones: Schema.optionalKey(Schema.Array(BoardMilestone)),
+  projects: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: ProjectId,
+        name: Schema.String,
+        state: Schema.String,
+        milestone: Schema.NullOr(TrimmedNonEmptyString),
+        prs: Schema.Array(TrimmedNonEmptyString),
+        lead: Schema.NullOr(
+          Schema.Struct({
+            thread: Schema.NullOr(ThreadId),
+            title: Schema.String,
+            label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          }),
+        ),
+        last_message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+  readiness: Schema.optionalKey(Schema.Record(Schema.String, BoardReadiness)),
   sections: Schema.Struct({
     move: Schema.Array(BoardRow),
     stuck: Schema.Array(BoardRow),

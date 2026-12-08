@@ -1,0 +1,69 @@
+import { BoardPublishedView } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vite-plus/test";
+
+import { boardAskIdentity, boardQueues, boardStackReferences, type BoardRow } from "./boardQueues";
+import sample from "./fixtures/board-view.sample.json";
+
+const decode = Schema.decodeUnknownSync(BoardPublishedView);
+
+describe("published Board queues", () => {
+  it("uses the publisher's visible rows, including folded and ungrouped pull requests", () => {
+    const view = decode(sample);
+    const queues = boardQueues(view);
+    expect(queues.inbox.map((row) => row.action)).toEqual(["answer"]);
+    expect(queues.merges.map((row) => row.id)).toEqual(["pr:acme/orchard#1", "pr:acme/river#4"]);
+    expect(queues.merges.at(-1)?.project?.id).toBeNull();
+    expect(queues.waitingForMerge.map((row) => row.pr?.number)).toEqual([2]);
+    expect(view.projects?.map((project) => project.id)).toEqual([
+      "granite",
+      "meadow",
+      "moss",
+      "orchard",
+    ]);
+    expect(view.readiness?.["acme/orchard#2"]?.gaps).toEqual(["wrong_base"]);
+  });
+
+  it("keeps answers and approvals in Inbox even when they mention a pull request", () => {
+    const view = decode(sample);
+    const row = view.sections.move.find((item) => item.pr !== null)!;
+    const cases: ReadonlyArray<BoardRow> = [
+      { ...row, id: "answer", action: "answer" },
+      { ...row, id: "approval", action: "respond" },
+      { ...row, id: "check-thread", action: "check", pr: null },
+      { ...row, id: "check-pr", action: "check" },
+      { ...row, id: "check-merge", action: "check_merge" },
+      { ...row, id: "legacy", action: null, decision: "Check, then merge orchard#1" },
+      { ...row, id: "pr:acme/granite#3", action: "answer" },
+    ];
+    const queues = boardQueues({ ...view, sections: { ...view.sections, move: cases } });
+    expect(queues.inbox.map(({ id }) => id)).toEqual(["answer", "approval", "check-thread"]);
+    expect(queues.merges.map(({ id }) => id)).toEqual(["check-pr", "check-merge", "legacy"]);
+  });
+
+  it("reads legacy schema 1 and changes the ask identity only when the row or ask time changes", () => {
+    const {
+      projects: _projects,
+      milestones: _milestones,
+      readiness: _readiness,
+      ...legacy
+    } = sample;
+    const move = legacy.sections.move.map(({ action: _action, since: _since, ...row }) => row);
+    const view = decode({ ...legacy, sections: { ...legacy.sections, move } });
+    expect(boardQueues(view).inbox).toHaveLength(1);
+    expect(boardQueues(view).merges).toHaveLength(2);
+    const row = view.sections.move[0]!;
+    expect(boardAskIdentity({ ...row, reason: "Changed context" })).toBe(boardAskIdentity(row));
+    expect(boardAskIdentity({ ...row, since: DateTime.makeUnsafe(0) })).not.toBe(
+      boardAskIdentity(row),
+    );
+  });
+
+  it("looks up stack members by repository and number without the pr prefix", () => {
+    const row = decode(sample).sections.waiting[0]!;
+    expect(boardStackReferences({ ...row, stack: [...row.stack, "pr:acme/orchard#1"] })).toEqual([
+      "acme/orchard#1",
+    ]);
+  });
+});

@@ -123,6 +123,7 @@ it("keeps Chief and Board together while reordering projects and pins, and opens
   const boardChat = screen.getByTestId("sidebar-row-card").filter({ hasText: "Board" });
   const otherChat = screen.getByTestId("sidebar-row-card").filter({ hasText: other.title });
   await expect.element(entry).toBeVisible();
+  await expect.element(screen.getByLabelText("Inbox items: 1")).toBeVisible();
   expect(entry.element().closest("li")?.nextElementSibling).toBe(
     screen.getByTestId("sidebar-pinned-header").element(),
   );

@@ -147,6 +147,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
 });
 
 import { BoardPage } from "./BoardPage";
+import sample from "./fixtures/board-view.sample.json";
 
 const environmentId = EnvironmentId.make("fixture-mac");
 
@@ -234,6 +235,9 @@ it("shows a failed native reload above the last published Board", async () => {
   const heading = screen.getByRole("heading", { name: "Review the export" });
   await expect.element(heading).toBeVisible();
   const scroller = heading.element().closest<HTMLElement>("[data-board-scroll]")!;
+  await act(() => {
+    scroller.querySelector<HTMLDetailsElement>("details:last-child")!.open = true;
+  });
   scroller.scrollTop = 250;
   expect(scroller.scrollTop).toBe(250);
 
@@ -509,6 +513,7 @@ it.each(["native", "markdown"] as const)(
       await expect
         .element(screen.getByRole("link", { name: "Example Lead" }))
         .toHaveAttribute("href", `/linked/${environmentId}/linked-lead-host/lead`);
+      await userEvent.click(screen.getByText(/^Snoozed\s*1$/));
       await expect
         .element(screen.getByRole("link", { name: "Snoozed Lead" }))
         .toHaveAttribute("href", `/linked/${environmentId}/linked-lead-host/snoozed`);
@@ -642,4 +647,93 @@ it("opens a linked PR in the Board panel and lets failed preview closes be retri
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef).surfaces,
   ).toEqual([]);
+});
+
+it("routes asks, exposes merge evidence, and keeps a selected row open across publication", async () => {
+  const request = sample.sections.move[0]!;
+  const merge = sample.sections.move[1]!;
+  const publication = (generation: number, since: string) =>
+    file(
+      "board-view.json",
+      JSON.stringify({
+        ...sample,
+        lineage: "native-layout-acceptance",
+        host: { environment: environmentId },
+        generation,
+        projects: sample.projects.map((project) => ({
+          ...project,
+          lead: { ...project.lead, thread: "unresolved-board-project-lead" },
+        })),
+        sections: {
+          ...sample.sections,
+          move: [
+            { ...request, since, lead: null, pr: merge.pr },
+            {
+              ...merge,
+              action: "check_merge",
+              lead: null,
+              review: {
+                sha: "abc123",
+                after: [{ sha: "def456", headline: "Update the harvest schedule" }],
+              },
+            },
+          ],
+          waiting: sample.sections.waiting.map((row) => ({ ...row, lead: null })),
+        },
+        readiness: {
+          ...sample.readiness,
+          "acme/orchard#1": {
+            state: "ready",
+            gaps: ["checks_failing"],
+            inputs: { checks: { failing: ["tests"], running: [], stale: [], passing: 1 } },
+          },
+        },
+      }),
+    );
+  localStorage.removeItem(
+    `chief-board-seen:${JSON.stringify([environmentId, "native-layout-acceptance"])}`,
+  );
+  using fixture = setup(publication(1, "2026-11-30T21:00:00Z"));
+  await using screen = await render(
+    <RegistryContext.Provider value={fixture.registry}>
+      <BoardPage requestedEnvironmentId={environmentId} />
+    </RegistryContext.Provider>,
+  );
+  const inputTab = screen.getByRole("tab", { name: /Inbox/ });
+  const originalViewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(originalViewport.width, originalViewport.height),
+  };
+  for (const width of [1440, 539, 420]) {
+    await page.viewport(width, 800);
+    await expect.element(inputTab).toHaveTextContent("Inbox 1");
+    const content = screen.getByRole("tabpanel").element();
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1);
+  }
+  await expect.element(screen.getByRole("img", { name: "New inbox item" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Details", exact: true }));
+  await expect.element(screen.getByRole("button", { name: "Hide details" })).toBeVisible();
+  await act(() => fixture.registry.set(fixture.view, publication(2, "2026-11-30T21:15:00Z")));
+  await expect.element(screen.getByRole("button", { name: "Hide details" })).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "New inbox item" })).toBeVisible();
+  await userEvent.click(inputTab);
+  await userEvent.keyboard("{ArrowRight}");
+  await expect
+    .element(screen.getByRole("tab", { name: /Pending merges/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("Failing checks: tests")).toBeVisible();
+  await expect.element(screen.getByText("Commits after review: 1")).toBeVisible();
+  const waiting = screen.getByRole("tabpanel").element().querySelector("details");
+  expect(waiting?.open).toBe(false);
+  await userEvent.click(screen.getByText(/Waiting before merge/));
+  await expect
+    .element(screen.getByRole("heading", { name: "Schedule the receiving crew" }))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: /Projects/ }));
+  await expect.element(screen.getByRole("heading", { name: "Meadow" })).toBeVisible();
+  await expect.element(screen.getByText("Meadow Lead")).toBeVisible();
+  expect(screen.container.querySelector("a[href*='unresolved-board-project-lead']")).toBeNull();
+  const search = screen.getByRole("searchbox", { name: "Search Board" });
+  await userEvent.fill(search, "meadow");
+  await expect.element(screen.getByRole("heading", { name: "Granite" })).not.toBeInTheDocument();
 });

@@ -1,8 +1,7 @@
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import type { BoardPublishedView, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import * as DateTime from "effect/DateTime";
-import { T, useGT, useLocale } from "gt-react";
+import { T, useGT } from "gt-react";
 import { MessagesSquareIcon } from "lucide-react";
 
 import { linkedThreadRouteParams } from "~/linkedThreadSurface";
@@ -11,6 +10,7 @@ import { useLinkedEnvironments } from "~/state/peerLinks";
 import { buildThreadRouteParams } from "~/threadRoutes";
 
 import ChatMarkdown from "../ChatMarkdown";
+import { BoardLayout } from "./BoardLayout";
 
 type BoardRow = BoardPublishedView["sections"]["move"][number];
 
@@ -95,7 +95,9 @@ function RowContent({ row, panelRef }: { row: BoardRow; panelRef: ScopedThreadRe
 
   return (
     <div className="space-y-1.5 wrap-anywhere">
-      <h3 className="text-sm leading-snug font-medium text-foreground">{row.decision}</h3>
+      <h3 className="text-sm leading-snug font-medium text-foreground">
+        {row.title ?? row.decision}
+      </h3>
       {row.reason && row.reason !== row.blocker?.text && (
         <p className="text-sm leading-snug text-muted-foreground">{row.reason}</p>
       )}
@@ -158,110 +160,14 @@ export function BoardPanel({
   view: BoardPublishedView;
   panelRef: ScopedThreadRef;
 }) {
-  const gt = useGT();
-  const locale = useLocale();
-  const dateFormat = new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-  const sections = [
-    { key: "move", label: gt("Your move") },
-    { key: "stuck", label: gt("Stuck") },
-    { key: "working", label: gt("Working") },
-    { key: "waiting", label: gt("Waiting") },
-    { key: "closed", label: gt("Closed") },
-  ] as const;
-  const workingIds = new Set(view.sections.working.map((row) => row.id));
-  const foldedByParent = new Map<string, BoardRow[]>();
-  for (const row of view.sections.waiting) {
-    const parent = row.folded_under;
-    if (parent === null || !workingIds.has(parent)) continue;
-    const children = foldedByParent.get(parent);
-    if (children) {
-      children.push(row);
-    } else {
-      foldedByParent.set(parent, [row]);
-    }
-  }
-  const written = DateTime.toDateUtc(view.written);
   return (
-    <article className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
-      <p className="shrink-0 px-4 pt-3 text-xs text-muted-foreground">
-        {gt("Updated {date}", { date: dateFormat.format(written) })}
-      </p>
-      <div className="min-h-0 grow overflow-y-auto overscroll-contain px-4 pb-6" data-board-scroll>
-        {sections.map(({ key, label }) => {
-          const rows = view.sections[key].filter(
-            (row) =>
-              key !== "waiting" || row.folded_under === null || !workingIds.has(row.folded_under),
-          );
-          return (
-            <section key={key} aria-label={label} className="mt-5">
-              <h2 className="flex items-baseline gap-2 border-b border-border pb-2 text-sm font-semibold">
-                {label}{" "}
-                <span className="text-xs font-normal text-muted-foreground tabular-nums">
-                  {rows.length}
-                </span>
-              </h2>
-              {rows.length === 0 ? (
-                <p className="py-2 text-xs text-muted-foreground">
-                  <T>No items</T>
-                </p>
-              ) : (
-                <ul className="divide-y divide-border">
-                  {rows.map((row) => {
-                    const folded = foldedByParent.get(row.id);
-                    return (
-                      <li key={row.id} data-board-row-id={row.id} className="py-3">
-                        <RowContent row={row} panelRef={panelRef} />
-                        {folded && (
-                          <details className="mt-2 text-xs text-muted-foreground">
-                            <summary className="cursor-pointer">
-                              {gt(
-                                "{count, plural, one {{count} related item} other {{count} related items}}",
-                                {
-                                  count: folded.length,
-                                },
-                              )}
-                            </summary>
-                            <ul className="mt-1 divide-y divide-border border-l border-border pl-3">
-                              {folded.map((child) => (
-                                <li key={child.id} data-board-row-id={child.id} className="py-2">
-                                  <RowContent row={child} panelRef={panelRef} />
-                                </li>
-                              ))}
-                            </ul>
-                          </details>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-          );
-        })}
-        {view.hidden.length > 0 && (
-          <section className="mt-5 border-t border-border pt-3">
-            <h2 className="mb-2 text-sm font-semibold">
-              <T>Snoozed</T>
-            </h2>
-            <ul className="space-y-1 text-xs text-muted-foreground">
-              {view.hidden.map(({ lead, until, rows }, index) => (
-                <li
-                  key={`snoozed-${lead.environment}-${lead.thread}-${rows[0] ?? index}`}
-                  className="flex flex-wrap gap-x-2 wrap-anywhere"
-                >
-                  <LeadThreadLink lead={lead} viaEnvironmentId={panelRef.environmentId} />
-                  <span>
-                    {gt("Until {date}", { date: dateFormat.format(DateTime.toDateUtc(until)) })}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
-    </article>
+    <BoardLayout
+      panelRef={panelRef}
+      view={view}
+      renderRow={(row) => <RowContent row={row} panelRef={panelRef} />}
+      renderLead={(lead) => (
+        <LeadThreadLink lead={lead} viaEnvironmentId={panelRef.environmentId} />
+      )}
+    />
   );
 }
