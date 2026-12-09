@@ -1,5 +1,6 @@
 import {
   ChiefCoordinationRecord,
+  ChiefCoordinationRequestIdLimit,
   CommandId,
   ProjectId,
   RuntimeRequestId,
@@ -18,7 +19,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
-
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -43,6 +43,7 @@ const make = Effect.gen(function* () {
     requestId: RuntimeRequestId,
     projectId: ProjectId,
   ) {
+    if (requestId.length > ChiefCoordinationRequestIdLimit) return false;
     const { request, item } = yield* projections.getRuntimeResponseContext(threadId, requestId);
     if (
       request?.kind !== "user_input" ||
@@ -180,6 +181,7 @@ const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_runtime_requests AS r
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = r.thread_id
       JOIN chief_coordination_enrollments AS enrolled ON enrolled.project_id = thread.project_id
+      JOIN projection_projects AS project ON project.project_id = thread.project_id
       JOIN project_leads AS lead ON lead.project_id = enrolled.project_id
       WHERE r.kind = 'user_input' AND r.status = 'pending' AND r.runtime_request_id > ${after}
         ${
@@ -189,6 +191,7 @@ const make = Effect.gen(function* () {
           AND EXISTS (SELECT 1 FROM chief_inbox_designation WHERE thread_id = ${arrival.chiefId})`
         }
         AND COALESCE(enrolled.questions_enabled, enrolled.enabled) = 1 AND lead.state = 'bound'
+        AND project.archived_at IS NULL AND project.deleted_at IS NULL
         AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
         AND json_extract(thread.payload_json, '$.linkOrigin') IS NULL
         AND (thread.thread_id = lead.lead_thread_id OR EXISTS (

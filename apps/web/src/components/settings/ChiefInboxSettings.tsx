@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type EnvironmentId, type ProjectId, type ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { reportProjectFailure } from "../../hooks/useProjectGroupUpdate";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -111,7 +111,7 @@ function ChiefInboxControls({
         }
       />
       {supportsEnrollment ? (
-        <ChiefQuestionEnrollmentControls environmentId={environmentId} />
+        <ChiefQuestionEnrollmentControls environmentId={environmentId} chiefId={data.threadId} />
       ) : null}
     </>
   );
@@ -119,8 +119,10 @@ function ChiefInboxControls({
 
 function ChiefQuestionEnrollmentControls({
   environmentId,
+  chiefId,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly chiefId: ThreadId | null;
 }) {
   const gt = useGT();
   const projects = useProjects().filter(
@@ -136,9 +138,17 @@ function ChiefQuestionEnrollmentControls({
   });
   const selected = projects.find((project) => project.id === projectId);
   const input = canWrite && selected ? { environmentId, projectId: selected.id } : null;
-  const { data, refresh } = useEnvironmentQuery(
+  const { data, error, refresh } = useEnvironmentQuery(
     input === null ? null : serverEnvironment.chiefQuestionEnrollment({ environmentId, input }),
   );
+  const previousChief = useRef(chiefId);
+  const hasSelection = input !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The server's eligibility query depends on a separate designation stream.
+  useEffect(() => {
+    if (previousChief.current === chiefId) return;
+    previousChief.current = chiefId;
+    if (hasSelection) refresh();
+  }, [chiefId, hasSelection, refresh]);
 
   if (!canWrite) return null;
   const update = async (enrolled: boolean) => {
@@ -155,9 +165,10 @@ function ChiefQuestionEnrollmentControls({
     <SettingsRow
       title={gt("Chief questions by project")}
       description={
-        data?.canEnroll === false && !data.enrolled
+        error ??
+        (data?.canEnroll === false && !data.enrolled
           ? gt("To enroll, enable Chief coordination and assign an active Chief and project Lead.")
-          : gt("Send eligible questions from the project Lead and its workers to Chief.")
+          : gt("Send eligible questions from the project Lead and its workers to Chief."))
       }
       control={
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -180,7 +191,9 @@ function ChiefQuestionEnrollmentControls({
           <Switch
             aria-label={gt("Route project questions to Chief")}
             checked={data?.enrolled ?? false}
-            disabled={pending || data === null || (!data.enrolled && !data.canEnroll)}
+            disabled={
+              pending || data === null || (!data.enrolled && (chiefId === null || !data.canEnroll))
+            }
             onCheckedChange={(enrolled) => void update(enrolled)}
           />
         </div>

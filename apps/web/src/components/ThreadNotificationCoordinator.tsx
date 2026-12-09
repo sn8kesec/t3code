@@ -157,12 +157,6 @@ export function startThreadNotifications(
     kind: ThreadNotificationKind,
   ) => {
     const { thread, status } = state;
-    if (
-      registry
-        .get(environmentThreadShells.hiddenThreadKeysAtom)
-        .has(threadKey({ environmentId, threadId: thread.id }))
-    )
-      return;
     const title =
       kind === "completion"
         ? m(msg("Thread completed"))
@@ -186,6 +180,12 @@ export function startThreadNotifications(
     status: SidebarThreadStatus,
     kind: ThreadNotificationKind,
   ) => {
+    if (
+      registry
+        .get(environmentThreadShells.hiddenThreadKeysAtom)
+        .has(threadKey({ environmentId, threadId }))
+    )
+      return;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
     if (hasNotificationSound(mode)) {
@@ -393,7 +393,12 @@ export function startThreadNotifications(
         const next = new Set(cards.map((card) => card.requestId));
         if (
           chiefThreadId === threadId &&
-          cards.some((card) => card.state === "open" && !knownChiefQuestions.has(card.requestId))
+          cards.some(
+            (card) =>
+              card.state === "open" &&
+              card.originThreadId !== threadId &&
+              !knownChiefQuestions.has(card.requestId),
+          )
         ) {
           const threadTitle = entry.previous.get(threadId)?.thread.title ?? m(msg("Chief"));
           notify(environmentId, threadId, threadTitle, m(msg("Input needed")), "input", "input");

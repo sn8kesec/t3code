@@ -178,6 +178,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         reason: host.enabled ? "routing-unavailable" : "disabled",
       });
     }
+    if (input.enrolled === current.enrolled) return current;
     yield* sql`
       INSERT INTO chief_coordination_enrollments (project_id, enabled, questions_enabled)
       VALUES (${input.projectId}, 0, ${input.enrolled ? 1 : 0})
