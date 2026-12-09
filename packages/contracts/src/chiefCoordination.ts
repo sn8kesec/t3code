@@ -20,8 +20,11 @@ const questionFields = {
   choices: Schema.Array(ChoiceLabel).check(Schema.isMinLength(2), Schema.isMaxLength(5)),
   runtimeQuestion: Schema.optionalKey(
     Schema.Struct({
-      id: Schema.String,
-      values: Schema.Array(Schema.String).check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+      id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
+      values: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
+        Schema.isMinLength(2),
+        Schema.isMaxLength(5),
+      ),
     }),
   ),
 };
@@ -50,7 +53,7 @@ export const ChiefCoordinationRecord = Schema.Struct({
   chiefThreadId: ThreadId,
   question: Schema.Struct(questionFields),
   decision: Schema.NullOr(ChiefCoordinationDecision),
-  state: Schema.Literals(["open", "answered", "resolved"]),
+  state: Schema.Literals(["open", "answered", "resolved", "dismissed"]),
   deliveryBlocked: Schema.optionalKey(Schema.Boolean),
 });
 export type ChiefCoordinationRecord = typeof ChiefCoordinationRecord.Type;

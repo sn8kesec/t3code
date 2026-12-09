@@ -1992,7 +1992,12 @@ export const layerWsRpc = (
           secretRequestReferences: true,
           boardRefreshAvailable: boardRefresh.registered,
           featureFlags: {
-            chiefCoordination: featureFlags.chiefCoordination,
+            chiefCoordination:
+              featureFlags.chiefCoordination ||
+              (canDesignateChief &&
+                (yield* chiefCoordination.hasOutstandingCards.pipe(
+                  Effect.orElseSucceed(() => false),
+                ))),
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
           },

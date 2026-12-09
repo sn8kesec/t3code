@@ -78,7 +78,7 @@ it.effect("seals an expired Board reservation that never reached T3 across datab
     yield* Effect.gen(function* () {
       const service = yield* Interventions.SupervisorInterventions;
       expect(yield* service.cancelExpired(reservation)).toEqual({ state: "cancelled" });
-    }).pipe(Effect.provide(openDatabase(dbPath)));
+    }).pipe(Effect.provide(openDatabase(dbPath, false)));
 
     yield* Effect.gen(function* () {
       const service = yield* Interventions.SupervisorInterventions;
@@ -108,6 +108,7 @@ it.effect("cancels the staged outbox after restart when the reservation expires"
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const service = yield* Interventions.SupervisorInterventions;
+      yield* sql`UPDATE project_leads SET state = 'suppressed', lead_thread_id = NULL`;
       expect(yield* service.accept(reservation)).toEqual({ state: "cancelled" });
       expect(yield* service.stage(reservation)).toEqual({ state: "cancelled" });
       expect(

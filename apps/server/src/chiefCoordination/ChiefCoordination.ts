@@ -69,6 +69,7 @@ interface QuestionRow {
   readonly question_json: string;
   readonly decision_json: string | null;
   readonly acknowledged_at_ms: number | null;
+  readonly dismissed_at_ms: number | null;
   readonly delivery_blocked: number;
 }
 
@@ -81,8 +82,16 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     key: ChiefCoordinationRequestKey,
   ) {
     const [row] = yield* sql<QuestionRow>`
-      SELECT project_id, origin_thread_id, lead_thread_id, chief_thread_id,
-        question_json, decision_json, acknowledged_at_ms,
+      SELECT ${questionColumns}
+      FROM chief_coordination_questions
+      WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${key.requestId}
+    `;
+    return row === undefined ? null : yield* decodeRow(key, row);
+  });
+
+  const questionColumns = sql`
+      project_id, origin_thread_id, lead_thread_id, chief_thread_id,
+        question_json, decision_json, acknowledged_at_ms, dismissed_at_ms,
         EXISTS (
           SELECT 1 FROM chief_coordination_outbox AS outbox
           WHERE outbox.origin_environment_id = chief_coordination_questions.origin_environment_id
@@ -90,10 +99,12 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
             AND outbox.kind = 'question-answered' AND outbox.delivered_at_ms IS NULL
             AND outbox.attempts >= ${CHIEF_ANSWER_MAX_ATTEMPTS}
         ) AS delivery_blocked
-      FROM chief_coordination_questions
-      WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${key.requestId}
-    `;
-    if (row === undefined) return null;
+  `;
+
+  const decodeRow = Effect.fn("ChiefCoordination.decodeRow")(function* (
+    key: ChiefCoordinationRequestKey,
+    row: QuestionRow,
+  ) {
     const decision = row.decision_json === null ? null : yield* decodeDecision(row.decision_json);
     return yield* decodeRecord({
       ...key,
@@ -104,7 +115,14 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       question: yield* decodeQuestion(row.question_json),
       decision,
       deliveryBlocked: row.delivery_blocked === 1,
-      state: row.acknowledged_at_ms !== null ? "resolved" : decision === null ? "open" : "answered",
+      state:
+        row.dismissed_at_ms !== null
+          ? "dismissed"
+          : row.acknowledged_at_ms !== null
+            ? "resolved"
+            : decision === null
+              ? "open"
+              : "answered",
     });
   });
 
@@ -154,7 +172,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       (question.recommendation !== null && !question.choices.includes(question.recommendation)) ||
       (question.runtimeQuestion !== undefined &&
         (question.runtimeQuestion.values.length !== question.choices.length ||
-          new Set(question.runtimeQuestion.values).size !== question.choices.length)) ||
+          new Set(question.runtimeQuestion.values).size !== question.choices.length ||
+          question.runtimeQuestion.values.some((value) => value.trim().length === 0))) ||
       new Set(question.choices).size !== question.choices.length ||
       [question.question, question.waitingOnAnswer, question.consequence, ...question.choices].some(
         (text) => text.trim().length === 0,
@@ -206,7 +225,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     }
     const [outstanding] = yield* sql<{ count: number }>`
         SELECT COUNT(*) AS count FROM chief_coordination_questions
-        WHERE chief_thread_id = ${chief.threadId} AND acknowledged_at_ms IS NULL
+        WHERE chief_thread_id = ${chief.threadId} AND origin_environment_id = ${host.environmentId} AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
       `;
     if ((outstanding?.count ?? 0) >= OPEN_QUESTION_LIMIT) {
       return yield* new CoordinationError({ reason: "backpressure" });
@@ -247,11 +266,20 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       return yield* new CoordinationError({ reason: "forbidden" });
     }
     const record = yield* requireQuestion(key);
+    if (record.state === "dismissed") return yield* new CoordinationError({ reason: "not-found" });
     if (record.decision !== null) {
       if (record.decision.choice !== choice) {
         return yield* new CoordinationError({ reason: "conflict" });
       }
       return record;
+    }
+    if (record.question.runtimeQuestion !== undefined) {
+      const [pending] = yield* sql`
+        SELECT 1 FROM orchestration_v2_projection_runtime_requests
+        WHERE runtime_request_id = ${record.requestId} AND thread_id = ${record.originThreadId}
+          AND kind = 'user_input' AND status = 'pending'
+      `;
+      if (pending === undefined) return yield* new CoordinationError({ reason: "not-found" });
     }
     if (!record.question.choices.includes(choice)) {
       return yield* new CoordinationError({ reason: "invalid-choice" });
@@ -291,7 +319,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       return yield* new CoordinationError({ reason: "forbidden" });
     }
     if (record.decision === null) return yield* new CoordinationError({ reason: "conflict" });
-    if (record.state === "resolved") return record;
+    if (record.state === "resolved" || record.state === "dismissed") return record;
     const now = yield* Clock.currentTimeMillis;
     const resolved = { ...record, state: "resolved" } satisfies ChiefCoordinationRecord;
     yield* sql`
@@ -315,15 +343,15 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     if (owner.subject !== host.ownerSubject) {
       return yield* new CoordinationError({ reason: "forbidden" });
     }
-    const rows = yield* sql<{ request_id: string }>`
-      SELECT request_id FROM chief_coordination_questions
+    const rows = yield* sql<QuestionRow & { request_id: string }>`
+      SELECT request_id, ${questionColumns} FROM chief_coordination_questions
       WHERE origin_environment_id = ${host.environmentId} AND chief_thread_id = ${threadId}
-        AND acknowledged_at_ms IS NULL
+        AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
       ORDER BY created_at_ms ASC, request_id ASC
       LIMIT ${CARD_PAGE_LIMIT}
     `.pipe(NodeSqliteClient.readOnly);
-    return yield* Effect.forEach(rows, ({ request_id }) =>
-      requireQuestion({ originEnvironmentId: host.environmentId, requestId: request_id }),
+    return yield* Effect.forEach(rows, (row) =>
+      decodeRow({ originEnvironmentId: host.environmentId, requestId: row.request_id }, row),
     );
   });
 
@@ -347,12 +375,51 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     yield* sql`
         UPDATE chief_coordination_outbox SET attempts = attempts + 1, available_at_ms = ${retryAt}
         WHERE rowid = ${rowId} AND kind = 'question-answered' AND origin_environment_id = ${host.environmentId}
-          AND delivered_at_ms IS NULL AND attempts = ${attempts}
+          AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL AND attempts = ${attempts}
       `;
     if (attempts + 1 === CHIEF_ANSWER_MAX_ATTEMPTS) yield* notifyCommit;
   }, sql.withTransaction);
 
-  return { submitQuestion, answerQuestion, acknowledgeAnswer, cards, retryAnswer };
+  const dismiss = Effect.fn("ChiefCoordination.dismiss")(function* (
+    requestId: string,
+    originThreadId: ThreadId,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const rows = yield* sql`
+      UPDATE chief_coordination_questions SET dismissed_at_ms = ${now}
+      WHERE origin_environment_id = ${host.environmentId} AND request_id = ${requestId}
+        AND origin_thread_id = ${originThreadId}
+        AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
+      RETURNING request_id
+    `;
+    if (rows.length === 0) return;
+    yield* sql`
+      UPDATE chief_coordination_outbox SET cancelled_at_ms = ${now}
+      WHERE origin_environment_id = ${host.environmentId} AND request_id = ${requestId}
+        AND kind LIKE 'question-%' AND delivered_at_ms IS NULL
+    `;
+    yield* notifyCommit;
+  }, sql.withTransaction);
+
+  const hasOutstandingCards = sql`
+    SELECT 1 FROM chief_coordination_questions
+    WHERE origin_environment_id = ${host.environmentId}
+      AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
+    LIMIT 1
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows.length > 0),
+  );
+
+  return {
+    submitQuestion,
+    answerQuestion,
+    acknowledgeAnswer,
+    cards,
+    retryAnswer,
+    dismiss,
+    hasOutstandingCards,
+  };
 });
 
 export class ChiefCoordination extends Context.Service<

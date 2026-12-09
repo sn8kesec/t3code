@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 
@@ -137,6 +138,34 @@ it.effect(
         { kind: "question-resolved", destination_key: chiefId },
       ]);
     }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("keeps an existing card answerable when new intake is disabled", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const enabled = yield* Coordination.ChiefCoordination;
+    yield* enabled.submitQuestion(origin, question);
+    yield* Effect.gen(function* () {
+      const disabled = yield* Coordination.ChiefCoordination;
+      expect(yield* disabled.hasOutstandingCards).toBe(true);
+      expect(yield* Stream.runHead(disabled.cards(owner, chiefId))).toMatchObject({
+        _tag: "Some",
+        value: [{ requestId: key.requestId, state: "open" }],
+      });
+      expect(
+        yield* Effect.flip(
+          disabled.submitQuestion(origin, { ...question, requestId: "new-question" }),
+        ),
+      ).toMatchObject({ reason: "disabled" });
+      yield* disabled.answerQuestion(owner, key, question.recommendation);
+      yield* disabled.acknowledgeAnswer(origin, key);
+      expect(yield* disabled.hasOutstandingCards).toBe(false);
+    }).pipe(
+      Effect.provide(
+        Coordination.layer({ environmentId, enabled: false, ownerSubject: owner.subject }),
+      ),
+    );
+  }).pipe(Effect.provide(layerFor(true))),
 );
 
 it.effect("rejects mismatched origins, non-owners, and answers outside the listed choices", () =>
@@ -280,8 +309,15 @@ it.effect("relays an authenticated choice to the originating runtime request exa
     });
     const engine = Layer.mock(Orchestrator.OrchestratorV2)({
       dispatch: (command) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           dispatched.push(command);
+          if (dispatched.length === 1) {
+            return yield* new Orchestrator.OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "fixture: transient rejection",
+            });
+          }
           resolved = true;
           return { sequence: 1, storedEvents: [] };
         }),
@@ -310,11 +346,28 @@ it.effect("relays an authenticated choice to the originating runtime request exa
       const routed = { originEnvironmentId: environmentId, requestId: runtimeRequestId };
       yield* service.answerQuestion(owner, routed, "Use the latest");
       yield* relay.sweepAnswers();
+      yield* TestClock.adjust("5 seconds");
       yield* relay.sweepAnswers();
-      expect(dispatched).toEqual([
+      yield* relay.sweepAnswers();
+      const closedRequestId = RuntimeRequestId.make("runtime-question-closed-elsewhere");
+      const closedKey = { originEnvironmentId: environmentId, requestId: closedRequestId };
+      yield* service.submitQuestion(origin, {
+        ...question,
+        requestId: closedRequestId,
+        runtimeQuestion: { id: "report", values: [choiceValue, "earlier"] },
+      });
+      yield* relay.sweepClosedQuestions();
+      expect(
+        yield* Effect.flip(service.answerQuestion(owner, closedKey, question.recommendation)),
+      ).toMatchObject({ reason: "not-found" });
+      expect(dispatched).toHaveLength(2);
+      expect(dispatched[0]).toMatchObject({
+        commandId: `server:chief-question:${runtimeRequestId}:0`,
+      });
+      expect(dispatched.slice(1)).toEqual([
         {
           type: "runtime-request.respond",
-          commandId: `server:chief-question:${runtimeRequestId}`,
+          commandId: `server:chief-question:${runtimeRequestId}:1`,
           threadId: workerId,
           requestId: runtimeRequestId,
           answers: { report: [choiceValue] },

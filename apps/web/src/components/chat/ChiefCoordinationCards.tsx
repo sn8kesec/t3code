@@ -49,6 +49,7 @@ function ChiefQuestionCard({
   const [pending, setPending] = useState(false);
 
   const answer = (choice: string) => {
+    if (pending) return;
     setPending(true);
     void answerQuestion({
       environmentId,

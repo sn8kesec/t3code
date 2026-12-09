@@ -50,7 +50,6 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
   const validate = Effect.fn("SupervisorInterventions.validate")(function* (
     input: SupervisorReservation,
   ) {
-    if (!host.enabled) return yield* new SupervisorInterventionError({ reason: "disabled" });
     const reservation = yield* decodeReservation(input);
     if (reservation.environmentId !== host.environmentId) {
       return yield* new SupervisorInterventionError({ reason: "wrong-host" });
@@ -147,6 +146,7 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
   const stage = Effect.fn("SupervisorInterventions.stage")(function* (
     reservation: SupervisorReservation,
   ) {
+    if (!host.enabled) return yield* new SupervisorInterventionError({ reason: "disabled" });
     const encoded = yield* validate(reservation);
     const previous = yield* read(reservation, encoded);
     if (previous !== null && previous.state !== "pending") return previous;
@@ -189,9 +189,10 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
     if (previous === null) return yield* new SupervisorInterventionError({ reason: "not-staged" });
     if (previous.state !== "pending") return previous;
 
-    yield* requireDestination(reservation);
     const now = yield* Clock.currentTimeMillis;
     if (now >= reservation.expiresAtMs) return yield* cancel(reservation, encoded, previous, now);
+    if (!host.enabled) return yield* new SupervisorInterventionError({ reason: "disabled" });
+    yield* requireDestination(reservation);
 
     yield* admission.admit(reservation);
     yield* sql`
