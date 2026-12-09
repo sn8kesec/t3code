@@ -29,7 +29,7 @@ const question = {
   consequence: "This changes the report selection.",
   waitingOnAnswer: "The summary is waiting.",
   choices: ["Use the latest", "Use the earlier"],
-} satisfies ChiefCoordinationQuestion;
+} as const satisfies ChiefCoordinationQuestion;
 
 const layerFor = (enabled: boolean) =>
   Coordination.layer({ environmentId, enabled, ownerSubject: owner.subject }).pipe(

@@ -40,10 +40,13 @@ class CoordinationError extends Schema.TaggedError<CoordinationError>()("Coordin
 }) {}
 
 const decodeQuestionInput = Schema.decodeUnknownEffect(ChiefCoordinationQuestion);
-const decodeQuestion = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(ChiefCoordinationRecord.fields.question),
-);
-const decodeDecision = Schema.decodeUnknownEffect(Schema.fromJsonString(ChiefCoordinationDecision));
+const QuestionJson = Schema.fromJsonString(ChiefCoordinationRecord.fields.question);
+const DecisionJson = Schema.fromJsonString(ChiefCoordinationDecision);
+const decodeQuestion = Schema.decodeUnknownEffect(QuestionJson);
+const decodeDecision = Schema.decodeUnknownEffect(DecisionJson);
+const encodeQuestion = Schema.encodeEffect(QuestionJson);
+const encodeDecision = Schema.encodeEffect(DecisionJson);
+const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(ChiefCoordinationRecord));
 const decodeRecord = Schema.decodeUnknownEffect(ChiefCoordinationRecord);
 
 interface QuestionRow {
@@ -110,7 +113,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         kind, payload_json, created_at_ms, available_at_ms
       ) VALUES (
         ${record.originEnvironmentId}, ${record.requestId}, ${host.environmentId},
-        ${destinationThreadId}, ${kind}, ${JSON.stringify(record)}, ${now}, ${now}
+        ${destinationThreadId}, ${kind}, ${yield* encodeRecord(record)}, ${now}, ${now}
       )
     `;
   });
@@ -147,7 +150,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       if (
         previous.originThreadId !== origin.threadId ||
         previous.projectId !== projectId ||
-        JSON.stringify(previous.question) !== JSON.stringify(question)
+        (yield* encodeQuestion(previous.question)) !== (yield* encodeQuestion(question))
       ) {
         return yield* new CoordinationError({ reason: "conflict" });
       }
@@ -200,7 +203,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
           lead_thread_id, chief_thread_id, question_json, created_at_ms
         ) VALUES (
           ${origin.environmentId}, ${requestId}, ${projectId}, ${origin.threadId},
-          ${record.leadThreadId}, ${record.chiefThreadId}, ${JSON.stringify(record.question)}, ${now}
+          ${record.leadThreadId}, ${record.chiefThreadId}, ${yield* encodeQuestion(record.question)}, ${now}
         )
       `;
     yield* enqueue(record, "question-opened", record.chiefThreadId, now);
@@ -232,7 +235,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     } satisfies ChiefCoordinationDecision;
     const answered = { ...record, decision, state: "answered" } satisfies ChiefCoordinationRecord;
     yield* sql`
-        UPDATE chief_coordination_questions SET decision_json = ${JSON.stringify(decision)}
+        UPDATE chief_coordination_questions SET decision_json = ${yield* encodeDecision(decision)}
         WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${key.requestId}
       `;
     yield* enqueue(
