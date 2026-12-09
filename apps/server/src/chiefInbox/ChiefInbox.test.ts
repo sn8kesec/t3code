@@ -244,42 +244,94 @@ it.effect("checks Chief and sender eligibility when designating and posting", ()
   }).pipe(Effect.provide(layerInbox)),
 );
 
-it.effect(
-  "caps concurrent posts and replays concurrent reads without changing their read timestamp",
-  () =>
-    Effect.gen(function* () {
-      const { inbox, sql } = yield* setUp;
-      yield* inbox.designate(chiefId);
-      const results = yield* Effect.forEach(
-        Array.from({ length: 205 }, (_, index) => index),
-        (index) => Effect.result(inbox.post(leadId, `Report ${index}`)),
-        { concurrency: "unbounded" },
-      );
-      expect(results.filter((result) => result._tag === "Success")).toHaveLength(200);
-      expect(
-        results.flatMap((result) => (result._tag === "Failure" ? [result.failure.reason] : [])),
-      ).toEqual(Array.from({ length: 5 }, () => "inbox-full"));
-      const [first, same] = yield* Effect.all(
-        [inbox.read(chiefId, {}, formatLink), inbox.read(chiefId, {}, formatLink)],
-        { concurrency: "unbounded" },
-      );
-      expect(first.entries).toHaveLength(200);
-      expect(same).toEqual(first);
-      yield* inbox.post(leadId, "New report");
-      yield* TestClock.adjust("1 day");
-      expect(yield* inbox.read(chiefId, { through: first.through }, formatLink)).toEqual(first);
-      expect(yield* inbox.read(chiefId, { after: first.through }, formatLink)).toMatchObject({
-        entries: [{ text: "New report" }],
-      });
-      expect(yield* inbox.read(chiefId, { after: first.through + 1 }, formatLink)).toEqual({
-        entries: [],
-        through: first.through + 1,
-      });
+it.effect("caps concurrent posts, pages unread reads, and replays retained reports", () =>
+  Effect.gen(function* () {
+    const { inbox, sql } = yield* setUp;
+    yield* inbox.designate(chiefId);
+    const results = yield* Effect.forEach(
+      Array.from({ length: 205 }, (_, index) => index),
+      (index) => Effect.result(inbox.post(leadId, `Report ${index}`)),
+      { concurrency: "unbounded" },
+    );
+    expect(results.filter((result) => result._tag === "Success")).toHaveLength(200);
+    expect(
+      results.flatMap((result) => (result._tag === "Failure" ? [result.failure.reason] : [])),
+    ).toEqual(Array.from({ length: 5 }, () => "inbox-full"));
+    const [first, second] = yield* Effect.all(
+      [inbox.read(chiefId, {}, formatLink), inbox.read(chiefId, {}, formatLink)],
+      { concurrency: "unbounded" },
+    );
+    expect(first.entries).toHaveLength(10);
+    expect(second.entries).toHaveLength(10);
+    expect(first.through).toBe(10);
+    expect(second.through).toBe(20);
+    expect(
+      yield* sql`SELECT COUNT(*) AS count FROM chief_inbox_entries WHERE read_at_ms IS NULL`,
+    ).toEqual([{ count: 180 }]);
+    yield* TestClock.adjust("1 day");
+    expect(yield* inbox.read(chiefId, { through: first.through }, formatLink)).toEqual(first);
+    expect(yield* inbox.read(chiefId, { through: second.through }, formatLink)).toEqual(first);
+    expect(
+      yield* inbox.read(chiefId, { after: first.through, through: second.through }, formatLink),
+    ).toEqual(second);
+    expect(yield* inbox.read(chiefId, {}, formatLink)).toMatchObject({ through: 30 });
 
-      yield* TestClock.adjust("6 days");
-      yield* inbox.cleanExpired;
-      expect(yield* sql`SELECT text FROM chief_inbox_entries`).toEqual([{ text: "New report" }]);
-    }).pipe(Effect.provide(layerInbox)),
+    yield* TestClock.adjust("6 days");
+    yield* inbox.cleanExpired;
+    expect(yield* inbox.read(chiefId, { through: first.through }, formatLink)).toEqual({
+      entries: [],
+      through: 0,
+    });
+    expect(yield* sql`SELECT MIN(id) AS oldest FROM chief_inbox_entries`).toEqual([{ oldest: 21 }]);
+  }).pipe(Effect.provide(layerInbox)),
+);
+
+it.effect("rejects future cursors and accepts assigned cursors after expiration", () =>
+  Effect.gen(function* () {
+    const { inbox } = yield* setUp;
+    yield* inbox.designate(chiefId);
+    yield* inbox.post(leadId, "First report");
+    const first = yield* inbox.read(chiefId, {}, formatLink);
+    for (const cursor of [{ after: first.through + 2 }, { through: first.through + 2 }]) {
+      expect(yield* Effect.flip(inbox.read(chiefId, cursor, formatLink))).toMatchObject({
+        reason: "invalid-cursor",
+      });
+    }
+    yield* TestClock.adjust("7 days");
+    yield* inbox.cleanExpired;
+    expect(yield* inbox.read(chiefId, { after: first.through }, formatLink)).toEqual({
+      entries: [],
+      through: first.through,
+    });
+    yield* inbox.post(leadId, "Next report");
+    expect(yield* inbox.read(chiefId, { after: first.through }, formatLink)).toMatchObject({
+      entries: [{ text: "Next report" }],
+      through: first.through + 1,
+    });
+    expect(yield* inbox.read(chiefId, {}, formatLink)).toEqual({ entries: [], through: 0 });
+  }).pipe(Effect.provide(layerInbox)),
+);
+
+it.effect("expires old unread reports only when their Chief is inactive", () =>
+  Effect.gen(function* () {
+    const { inbox, sql } = yield* setUp;
+    yield* inbox.designate(leadId);
+    yield* inbox.post(chiefId, "For the former Chief");
+    yield* inbox.designate(chiefId);
+    yield* inbox.post(leadId, "For the active Chief");
+    yield* TestClock.adjust("7 days");
+    yield* inbox.cleanExpired;
+    expect(yield* sql`SELECT text FROM chief_inbox_entries ORDER BY id`).toEqual([
+      { text: "For the active Chief" },
+    ]);
+
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${epoch} WHERE thread_id = ${chiefId}`;
+    expect(yield* inbox.status.pipe(Stream.runHead)).toMatchObject({
+      value: { threadId: null, unreadCount: 0 },
+    });
+    yield* inbox.cleanExpired;
+    expect(yield* sql`SELECT text FROM chief_inbox_entries`).toEqual([]);
+  }).pipe(Effect.provide(layerInbox)),
 );
 
 it.effect("binds authorization and reports to the designation in the transaction", () =>

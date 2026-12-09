@@ -13,15 +13,14 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
-import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
 const UNREAD_LIMIT = 200;
-const READ_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const isChiefInboxError = Schema.is(ChiefInboxError);
+const READ_PAGE_LIMIT = 10;
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -48,14 +47,30 @@ const make = Effect.gen(function* () {
       WHERE chief_thread_id = ${threadId} AND read_at_ms IS NULL
     `.pipe(Effect.map(([row]) => row?.count ?? 0));
 
-  const removeExpired = (now: number) =>
-    sql`DELETE FROM chief_inbox_entries WHERE read_at_ms <= ${now - READ_RETENTION_MS}`;
+  const activeChief = sql`
+    SELECT designation.thread_id
+    FROM chief_inbox_designation AS designation
+    JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = designation.thread_id
+    WHERE thread.archived_at IS NULL AND thread.deleted_at IS NULL
+      AND json_extract(thread.payload_json, '$.linkOrigin') IS NULL
+  `;
 
-  const storageError = (cause: unknown) =>
+  const removeExpired = (now: number) => {
+    const cutoff = now - RETENTION_MS;
+    return sql`
+      DELETE FROM chief_inbox_entries
+      WHERE read_at_ms <= ${cutoff}
+        OR (
+          read_at_ms IS NULL AND posted_at <= ${DateTime.formatIso(DateTime.makeUnsafe(cutoff))}
+          AND chief_thread_id IS NOT (${activeChief})
+        )
+    `;
+  };
+
+  const storageError = () =>
     new ChiefInboxError({
       reason: "unavailable",
       message: "The Chief inbox is unavailable.",
-      cause,
     });
 
   const requireChief = Effect.fn("ChiefInbox.requireChief")(function* () {
@@ -94,7 +109,7 @@ const make = Effect.gen(function* () {
       yield* notifyCommit;
     },
     sql.withTransaction,
-    Effect.mapError((error) => (isChiefInboxError(error) ? error : storageError(error))),
+    Effect.catchTags({ SqlError: storageError }),
   );
 
   const post = Effect.fn("ChiefInbox.post")(
@@ -130,7 +145,7 @@ const make = Effect.gen(function* () {
       yield* notifyCommit;
     },
     sql.withTransaction,
-    Effect.mapError((error) => (isChiefInboxError(error) ? error : storageError(error))),
+    Effect.catchTags({ SqlError: storageError }),
   );
 
   const read = Effect.fn("ChiefInbox.read")(
@@ -152,6 +167,16 @@ const make = Effect.gen(function* () {
           message: "The through cursor must be at or after the after cursor.",
         });
       }
+      // The sequence still includes IDs whose reports aged out.
+      const [sequence] = yield* sql<{ seq: number }>`
+        SELECT seq FROM sqlite_sequence WHERE name = 'chief_inbox_entries'
+      `;
+      if (Math.max(after, through ?? 0) > (sequence?.seq ?? 0)) {
+        return yield* new ChiefInboxError({
+          reason: "invalid-cursor",
+          message: "The cursor is ahead of the Chief inbox. Read again without a cursor.",
+        });
+      }
       const now = yield* Clock.currentTimeMillis;
       yield* removeExpired(now);
       const entries = yield* sql<{
@@ -165,10 +190,11 @@ const make = Effect.gen(function* () {
       SELECT id, sender_thread_id, sender_title, posted_at, text, read_at_ms
       FROM chief_inbox_entries
       WHERE chief_thread_id = ${chiefId} AND id > ${after}
-        ${through === undefined ? sql`` : sql`AND id <= ${through}`}
+        ${through === undefined ? sql`AND read_at_ms IS NULL` : sql`AND id <= ${through}`}
       ORDER BY id
+      LIMIT ${READ_PAGE_LIMIT}
     `;
-      const batchEnd = through ?? entries.at(-1)?.id ?? after;
+      const batchEnd = entries.at(-1)?.id ?? after;
       if (entries.some((entry) => entry.read_at_ms === null)) {
         yield* sql`
         UPDATE chief_inbox_entries SET read_at_ms = ${now}
@@ -189,7 +215,7 @@ const make = Effect.gen(function* () {
       };
     },
     sql.withTransaction,
-    Effect.mapError((error) => (isChiefInboxError(error) ? error : storageError(error))),
+    Effect.catchTags({ SqlError: storageError }),
   );
 
   const readStatus = sql<{ thread_id: string; unread_count: number }>`
@@ -197,7 +223,7 @@ const make = Effect.gen(function* () {
       SELECT COUNT(*) FROM chief_inbox_entries
       WHERE chief_thread_id = designation.thread_id AND read_at_ms IS NULL
     ) AS unread_count
-    FROM chief_inbox_designation designation
+    FROM (${activeChief}) AS designation
   `.pipe(
     NodeSqliteClient.readOnly,
     Effect.map(([row]) => ({
@@ -221,9 +247,9 @@ const make = Effect.gen(function* () {
 
   const cleanExpired = Clock.currentTimeMillis.pipe(
     Effect.flatMap(removeExpired),
-    Effect.catch((cause) =>
-      Effect.logWarning("Could not expire read Chief inbox reports", storageError(cause)),
-    ),
+    Effect.andThen(notifyCommit),
+    sql.withTransaction,
+    Effect.catch((cause) => Effect.logWarning("Could not expire Chief inbox reports", cause)),
   );
   return { designate, post, read, status, cleanExpired };
 });

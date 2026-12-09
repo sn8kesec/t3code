@@ -35,6 +35,7 @@ import {
   ThreadStatusLine,
   type ThreadStatusLineModel,
 } from "./thread-context-divider";
+import { ChiefInboxUnreadIndicator } from "./ChiefInboxUnreadIndicator";
 import {
   ThreadHandoffDivider,
   ThreadHandoffRow,
@@ -382,6 +383,7 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly showChiefInbox?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
@@ -4460,8 +4462,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff || props.statusLines?.length ? (
+              props.showChiefInbox || props.pendingHandoff || props.statusLines?.length ? (
                 <>
+                  {props.showChiefInbox ? (
+                    <ChiefInboxUnreadIndicator
+                      environmentId={props.environmentId}
+                      threadId={props.threadId}
+                    />
+                  ) : null}
                   {props.pendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}

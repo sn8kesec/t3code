@@ -1,4 +1,3 @@
-import { ChiefInboxUnreadIndicator } from "./ChiefInboxUnreadIndicator";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -1557,13 +1556,8 @@ function ThreadDetailBody(
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
-                {props.serverConfig?.environment.capabilities.chiefInbox === true ? (
-                  <ChiefInboxUnreadIndicator
-                    environmentId={props.environmentId}
-                    threadId={props.selectedThread.id}
-                  />
-                ) : null}
                 <ThreadFeed
+                  showChiefInbox={props.serverConfig?.environment.capabilities.chiefInbox === true}
                   toolCallVisibility={toolCallVisibility}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}

@@ -15,8 +15,7 @@ export const ChiefInboxReadInput = Schema.Struct({
   ),
   through: Schema.optionalKey(
     NonNegativeInt.annotate({
-      description:
-        "Inclusive cursor. Set this to the original batch's through cursor to replay that batch.",
+      description: "Inclusive upper cursor for replaying retained reports.",
     }),
   ),
 });
@@ -55,5 +54,4 @@ export class ChiefInboxError extends Schema.TaggedError<ChiefInboxError>()("Chie
     "unavailable",
   ]),
   message: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
 }) {}
