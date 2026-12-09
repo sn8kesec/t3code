@@ -13265,5 +13265,9 @@
   "d172e54a7dc5070b": "Escolher a conversa do Chief",
   "30fdd31d496cf139": "Conversa do Chief indisponível",
   "951e30c4cd9539f3": "Remover a designação do Chief",
-  "6308a63b6f28b522": "Caixa de entrada do Chief"
+  "6308a63b6f28b522": "Caixa de entrada do Chief",
+  "eec2b41050ff45b0": "Usou a caixa de entrada do Chief",
+  "58df7eb4d5d1b692": "Tentou usar a caixa de entrada do Chief",
+  "1bb9cac5cdb52c1c": "Enviar um relatório ao Chief",
+  "dd82cf1533021da5": "Ler a caixa de entrada do Chief"
 }

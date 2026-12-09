@@ -16,6 +16,7 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
   filterAvailableSettingsSearchItems,
@@ -66,6 +67,7 @@ export function useAvailableSettingsSearchItems() {
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironment = usePrimaryEnvironment();
+  const settingsScope = useOptionalSettingsScope()?.scope;
   const canDesignateChief = useEnvironmentScope(primaryEnvironmentId, AuthRelayConfigureScope);
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
   const hasPeerLinkHost = usePeerLinkHosts().length > 0;
@@ -100,7 +102,10 @@ export function useAvailableSettingsSearchItems() {
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasChiefInbox:
       canDesignateChief &&
-      primaryEnvironment?.serverConfig?.environment.capabilities.chiefInbox === true,
+      primaryEnvironment?.serverConfig?.environment.capabilities.chiefInbox === true &&
+      (settingsScope === undefined ||
+        ((settingsScope.kind === "all" || settingsScope.kind === "environment") &&
+          settingsScope.environmentIds.includes(primaryEnvironment.environmentId))),
     hasSecretProvidersEnvironment,
   });
 }

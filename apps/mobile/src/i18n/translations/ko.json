@@ -5764,5 +5764,9 @@
   "e838c9a57fe889b2": "Lead 열기",
   "a5e0ba5fc12d1189": "Lead를 사용할 수 없습니다.",
   "a029aa66c53e248f": "웹 또는 데스크톱 설정에서 프로젝트 Lead를 선택하세요.",
-  "63aa66fabaf6a1f6": "Chief 받은편지함 · 읽지 않은 보고서 {count}개"
+  "63aa66fabaf6a1f6": "Chief 받은편지함 · 읽지 않은 보고서 {count}개",
+  "eec2b41050ff45b0": "Chief 받은편지함을 사용했습니다",
+  "58df7eb4d5d1b692": "Chief 받은편지함을 사용하려고 했습니다",
+  "1bb9cac5cdb52c1c": "Chief에게 보고서 보내기",
+  "dd82cf1533021da5": "Chief 받은편지함 읽기"
 }

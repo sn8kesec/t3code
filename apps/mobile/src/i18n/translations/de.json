@@ -5786,5 +5786,9 @@
   "e838c9a57fe889b2": "Lead öffnen",
   "a5e0ba5fc12d1189": "Der Lead ist nicht verfügbar.",
   "a029aa66c53e248f": "Wähle den Projekt-Lead in den Web- oder Desktop-Einstellungen aus.",
-  "63aa66fabaf6a1f6": "Chief-Posteingang · {count} ungelesen"
+  "63aa66fabaf6a1f6": "Chief-Posteingang · {count} ungelesen",
+  "eec2b41050ff45b0": "Chief-Posteingang verwendet",
+  "58df7eb4d5d1b692": "Versucht, den Chief-Posteingang zu verwenden",
+  "1bb9cac5cdb52c1c": "Bericht an Chief senden",
+  "dd82cf1533021da5": "Chief-Posteingang lesen"
 }

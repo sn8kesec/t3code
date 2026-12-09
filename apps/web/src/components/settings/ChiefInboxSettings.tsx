@@ -11,12 +11,15 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsRow } from "./settingsLayout";
 
 export function ChiefInboxSettings() {
   const environment = usePrimaryEnvironment();
-  return environment?.serverConfig?.environment.capabilities.chiefInbox === true ? (
+  const { scope } = useSettingsScope();
+  return environment?.serverConfig?.environment.capabilities.chiefInbox === true &&
+    scope.environmentIds.includes(environment.environmentId) ? (
     <ChiefInboxControls environmentId={environment.environmentId} />
   ) : null;
 }

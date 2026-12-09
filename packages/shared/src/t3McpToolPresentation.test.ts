@@ -42,6 +42,15 @@ describe("resolveT3McpToolPresentation", () => {
 });
 
 describe("resolveT3McpToolDefinition", () => {
+  it("labels Chief inbox calls by the action they take", () => {
+    expect(resolveT3McpToolDefinition("mcp__t3-code__t3_chief_inbox_post")?.displayName).toBe(
+      "Post a report to Chief",
+    );
+    expect(resolveT3McpToolDefinition("mcp__t3-code__t3_chief_inbox_read")?.displayName).toBe(
+      "Read Chief's inbox",
+    );
+  });
+
   it("labels an action tool call as the action it ran", () => {
     expect(
       resolveT3McpToolDefinition("mcp__t3-code__preview_act", { action: "type" })?.labels,
