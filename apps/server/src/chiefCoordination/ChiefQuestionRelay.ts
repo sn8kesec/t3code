@@ -2,6 +2,7 @@ import {
   ChiefCoordinationRecord,
   ChiefCoordinationRequestIdLimit,
   CommandId,
+  type OrchestrationV2RuntimeRequest,
   ProjectId,
   RuntimeRequestId,
   ThreadId,
@@ -26,6 +27,14 @@ import { forkParked } from "../serverActivation.ts";
 import * as ChiefCoordination from "./ChiefCoordination.ts";
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(ChiefCoordinationRecord));
+
+/** The single-choice answer a resolved request holds. A cancelled or skipped question has none. */
+const resolvedAnswer = (request: OrchestrationV2RuntimeRequest | undefined, questionId: string) => {
+  if (request?.kind !== "user_input" || request.status !== "resolved") return null;
+  const answer = request.answers?.[questionId];
+  const value = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer;
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+};
 
 const make = Effect.gen(function* () {
   const { chiefCoordination: enabled } = yield* FeatureFlags.FeatureFlags;
@@ -158,6 +167,16 @@ const make = Effect.gen(function* () {
         answers: { [route.id]: value },
       });
     } else {
+      const answered = resolvedAnswer(response.request, route.id);
+      if (answered !== null && answered !== value) {
+        // Someone answered the origin question differently before this card's answer arrived.
+        yield* coordination.recordRuntimeAnswer(
+          requestId,
+          answered,
+          response.request.answeredByAgent,
+        );
+        return true;
+      }
       const existing = response.request.answers?.[route.id];
       // Earlier ACP deliveries could cancel a scalar choice when given an array.
       const legacyArrayAccepted =
@@ -291,8 +310,9 @@ const make = Effect.gen(function* () {
   });
 
   const sweepClosedQuestions = Effect.fn("ChiefQuestionRelay.sweepClosedQuestions")(function* () {
-    const rows = yield* sql<{ requestId: string; threadId: string }>`
-      SELECT question.request_id AS requestId, question.origin_thread_id AS threadId
+    const rows = yield* sql<{ requestId: string; threadId: string; questionId: string }>`
+      SELECT question.request_id AS requestId, question.origin_thread_id AS threadId,
+        json_extract(question.question_json, '$.runtimeQuestion.id') AS questionId
       FROM chief_coordination_questions AS question
       WHERE question.origin_environment_id = ${environmentId}
         AND question.acknowledged_at_ms IS NULL AND question.dismissed_at_ms IS NULL
@@ -309,7 +329,22 @@ const make = Effect.gen(function* () {
       LIMIT 32
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of rows) {
-      yield* coordination.dismiss(row.requestId, ThreadId.make(row.threadId));
+      const threadId = ThreadId.make(row.threadId);
+      const response = yield* projections
+        .getRuntimeResponseContext(threadId, RuntimeRequestId.make(row.requestId))
+        .pipe(Effect.orElseSucceed(() => null));
+      // An unreadable request may hold an answer, so the next sweep reads it again.
+      if (response === null) continue;
+      const answered = resolvedAnswer(response.request, row.questionId);
+      if (answered === null) {
+        yield* coordination.dismiss(row.requestId, threadId);
+      } else {
+        yield* coordination.recordRuntimeAnswer(
+          row.requestId,
+          answered,
+          response.request?.answeredByAgent,
+        );
+      }
     }
   });
 

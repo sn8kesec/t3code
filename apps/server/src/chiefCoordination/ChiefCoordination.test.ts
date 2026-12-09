@@ -3,6 +3,7 @@ import {
   type ChiefCoordinationQuestion,
   EnvironmentId,
   NodeId,
+  type OrchestrationV2RuntimeRequest,
   RuntimeRequestId,
   TurnItemId,
   ProjectId,
@@ -560,6 +561,149 @@ it.effect("relays an authenticated choice to the originating runtime request exa
     }).pipe(
       Effect.provide(
         Relay.layer.pipe(Layer.provideMerge(ChiefInbox.layer), Layer.provide(layerServices)),
+      ),
+    );
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("records an answer given outside the Chief card, and dismisses only without one", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    const requests = new Map<string, Partial<OrchestrationV2RuntimeRequest>>();
+    const nodeId = NodeId.make("question-node");
+    const now = DateTime.makeUnsafe(0);
+    const layerServices = Layer.mergeAll(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getRuntimeResponseContext: (_threadId, requestId) =>
+          Effect.sync(() => ({
+            request: {
+              id: requestId,
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input" as const,
+              status: "resolved" as const,
+              responseCapability: { type: "message" as const },
+              createdAt: now,
+              resolvedAt: now,
+              ...requests.get(requestId),
+            },
+            node: undefined,
+            session: undefined,
+            item: {
+              id: TurnItemId.make("question-item"),
+              type: "user_input_request" as const,
+              threadId: workerId,
+              runId: null,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed" as const,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              requestId,
+              questions: [
+                {
+                  id: "report",
+                  header: "Report",
+                  question: question.question,
+                  options: question.choices.map((label, index) => ({
+                    label,
+                    description: label,
+                    value: `value-${index}`,
+                  })),
+                },
+              ],
+            },
+          })),
+      }),
+      Layer.mock(Orchestrator.OrchestratorV2)({}),
+      FeatureFlags.layerTest({ chiefCoordination: true }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    );
+    const user = { kind: "user", subject: "thread-response" };
+    const cases = [
+      {
+        requestId: "thread-answer",
+        resolved: { answers: { report: "value-0" } },
+        decision: { choice: "Use the latest", decidedBy: user },
+      },
+      {
+        requestId: "agent-answer",
+        resolved: { answers: { report: "value-1" }, answeredByAgent: { senderThreadId: leadId } },
+        decision: { choice: "Use the earlier", decidedBy: { kind: "agent", subject: leadId } },
+      },
+      {
+        requestId: "typed-answer",
+        resolved: { answers: { report: "Neither report" } },
+        decision: { choice: "Neither report", decidedBy: user },
+      },
+      {
+        requestId: "overtaken-card",
+        card: "Use the latest",
+        resolved: { answers: { report: "value-1" } },
+        decision: { choice: "Use the earlier", decidedBy: user },
+      },
+      { requestId: "cancelled", resolved: { decision: "cancel" as const }, decision: null },
+    ];
+    yield* Effect.gen(function* () {
+      const relay = yield* Relay.ChiefQuestionRelay;
+      for (const { requestId, card, resolved, decision } of cases) {
+        // The card answer needs a pending request; the thread answers before the relay delivers it.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests
+            (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+          VALUES (${requestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+        `;
+        yield* service.submitQuestion(origin, {
+          ...question,
+          requestId,
+          runtimeQuestion: { id: "report", values: ["value-0", "value-1"] },
+        });
+        if (card !== undefined) {
+          yield* service.answerQuestion(owner, { ...key, requestId }, card);
+        }
+        requests.set(requestId, resolved);
+        yield* sql`
+          UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
+          WHERE runtime_request_id = ${requestId}
+        `;
+        yield* relay.sweepClosedQuestions();
+        yield* relay.sweepAnswers();
+
+        const [row] = yield* sql<{ decision: string | null; dismissed: number }>`
+          SELECT decision_json AS decision, dismissed_at_ms IS NOT NULL AS dismissed
+          FROM chief_coordination_questions WHERE request_id = ${requestId}
+        `;
+        expect(row).toEqual({
+          decision: decision === null ? null : expect.any(String),
+          dismissed: decision === null ? 1 : 0,
+        });
+        if (row?.decision != null) expect(JSON.parse(row.decision)).toEqual(decision);
+        expect(
+          yield* sql`
+            SELECT delivered_at_ms IS NOT NULL AS delivered FROM chief_coordination_outbox
+            WHERE request_id = ${requestId} AND kind = 'question-answered'
+          `,
+        ).toEqual(decision === null ? [] : [{ delivered: 1 }]);
+        expect(
+          yield* sql`
+            SELECT 1 AS sent FROM chief_coordination_outbox
+            WHERE request_id = ${requestId} AND kind = 'question-resolved'
+          `,
+        ).toEqual(decision === null ? [] : [{ sent: 1 }]);
+      }
+    }).pipe(
+      Effect.provide(
+        Relay.layer.pipe(Layer.provide(ChiefInbox.layer), Layer.provide(layerServices)),
       ),
     );
   }).pipe(Effect.provide(layerFor(true))),

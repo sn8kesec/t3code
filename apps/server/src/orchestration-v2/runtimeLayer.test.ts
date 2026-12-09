@@ -2912,6 +2912,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         threadId,
         requestId,
         answers,
+        answeredByAgent: { senderThreadId: threadId },
       });
       const errors = orchestrator
         .getThreadProjection(threadId)
@@ -2939,6 +2940,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const request = failed.runtimeRequests.find((row) => row.id === requestId);
       assert.equal(request?.status, "resolved");
       assert.deepEqual(request?.answers, answers);
+      assert.deepEqual(request?.answeredByAgent, { senderThreadId: threadId });
     }),
   );
 
