@@ -22,7 +22,7 @@ import {
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 import { create } from "zustand";
 
@@ -43,6 +43,7 @@ import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -109,6 +110,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const targets = useAddProjectTargets(project, useLogicalProjectEnvironments(project, false));
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
   const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
+  const home = project === null ? null : projectLeadTarget(project);
+  const links = useLinkedEnvironments(home?.environmentId ?? null, target?.environmentId);
+  const attempt = useRef<{
+    environmentId: EnvironmentId;
+    path: string;
+    projectId: ReturnType<typeof newProjectId>;
+    home: ScopedProjectRef | null;
+  } | null>(null);
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
@@ -225,21 +234,35 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     }
     setSubmitting(true);
     setError(null);
-    const requestedId = newProjectId();
+    const cleanPath = destinationPath.trim();
+    const previous = attempt.current;
+    const sameAttempt =
+      previous?.environmentId === target.environmentId && previous.path === cleanPath;
+    const requestedId = sameAttempt ? previous.projectId : newProjectId();
     // The clone list can arrive before the start reply.
     const releaseToastHold = holdProjectCloneToasts(
       scopeProjectRef(target.environmentId, requestedId),
     );
     try {
-      const home = projectLeadTarget(project);
       const homeEnvironment = environments.find(
-        (environment) => environment.environmentId === home.environmentId,
+        (environment) => environment.environmentId === home?.environmentId,
       );
-      const supportsAssociation =
-        homeEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true &&
-        targetEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true;
+      const compatibleHome = sameAttempt
+        ? previous.home
+        : home !== null &&
+            links.has(target.environmentId) &&
+            homeEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true &&
+            targetEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true
+          ? home
+          : null;
+      attempt.current = {
+        environmentId: target.environmentId,
+        path: cleanPath,
+        projectId: requestedId,
+        home: compatibleHome,
+      };
       const projectId = await addProjectToMachine({
-        ...(supportsAssociation ? { home } : {}),
+        ...(compatibleHome === null ? {} : { home: compatibleHome }),
         source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
         subdirectory: projectSubdirectory(
           project.repositoryIdentity?.rootPath,
@@ -249,7 +272,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         projectId: requestedId,
         title: project.title,
         remoteUrl,
-        destinationPath: destinationPath.trim(),
+        destinationPath: cleanPath,
         files: [...selectedFiles.keys()],
       });
       if (useRequest.getState().request === request) {

@@ -95,6 +95,21 @@ it("only accepts a member claim confirmed by the authenticated home", () => {
     expect(registry.get(member)?.associationVerified).toBe(true);
     registry.set(snapshotAtom(environmentId), null);
     expect(registry.get(member)?.associationVerified).toBe(true);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      projects: [
+        {
+          ...v2Project,
+          association: {
+            ...request,
+            home: { ...request.home, projectId: ProjectId.make("different-home") },
+            state: "attached",
+            formerLeadThreadId: null,
+          },
+        },
+      ],
+    });
+    expect(registry.get(member)?.associationVerified).toBe(false);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, projects: [] });
     expect(registry.get(member)?.associationVerified).toBe(false);
   } finally {

@@ -469,10 +469,12 @@ export function HomeScreen(props: HomeScreenProps) {
     displayUrl: connection.displayUrl,
   }));
   const environmentLabels = new Map(
-    labelledEnvironments.map((environment) => [
-      environment.environmentId,
-      environmentDisplayLabel(environment, labelledEnvironments),
-    ]),
+    labelledEnvironments.length > 1
+      ? labelledEnvironments.map((environment) => [
+          environment.environmentId,
+          environmentDisplayLabel(environment, labelledEnvironments),
+        ])
+      : [],
   );
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {

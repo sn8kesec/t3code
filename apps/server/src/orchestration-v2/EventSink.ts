@@ -1256,8 +1256,14 @@ const layerBase: Layer.Layer<
             Effect.mapError(writeError),
           );
           const status = yield* input.change;
-          const wasVisible = previous?.state === "attached" || previous?.state === "confirmed";
-          const isVisible = status.state === "attached" || status.state === "confirmed";
+          const wasVisible =
+            previous?.state === "reserved" ||
+            previous?.state === "attached" ||
+            previous?.state === "confirmed";
+          const isVisible =
+            status.state === "reserved" ||
+            status.state === "attached" ||
+            status.state === "confirmed";
           if (previous?.state === status.state || (!wasVisible && !isVisible)) return { status };
           const row = yield* projectStore.get(projectId).pipe(Effect.mapError(writeError));
           if (Option.isNone(row)) return { status };
@@ -1284,7 +1290,10 @@ const layerBase: Layer.Layer<
           committed.event === undefined
             ? Effect.void
             : eventStore.publishCommitted([committed.event]),
-      ).pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(writeError(cause)) }));
+      ).pipe(
+        // oxlint-disable-next-line t3code/prefer-catch-tags -- The change can carry generic errors alongside SqlError.
+        Effect.catchTag("SqlError", (cause) => Effect.fail(writeError(cause))),
+      );
       return result.status;
     });
 

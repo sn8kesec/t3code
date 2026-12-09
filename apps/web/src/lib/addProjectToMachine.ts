@@ -159,6 +159,14 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
     );
     if (reserved._tag === "Failure") throw new Error(failureMessage(reserved));
     association = { ...request, requestId: reserved.value.requestId };
+    if (reserved.value.state === "confirmed") return association.member.projectId;
+    const existing = appAtomRegistry
+      .get(environmentProjectClonesAtom(input.target.environmentId))
+      .find((clone) => clone.projectId === association?.member.projectId);
+    if (existing?.phase === "running" || existing?.phase === "done") {
+      await confirmProjectAssociation(association);
+      return association.member.projectId;
+    }
   }
   if (input.remoteUrl.length === 0) {
     if (association === undefined)
@@ -230,53 +238,52 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
       setFileCopy(requestedKey, null);
     }
   }
-  if (association !== undefined) await confirmProjectAssociation(association);
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
-  if (reads.length === 0) return projectId;
-
-  void (async () => {
-    const clone = await waitForClone(input.target.environmentId, projectId);
-    if (!clone) {
-      setFileCopy(copyKey, null);
-      return;
-    }
-    const failed: Array<string> = [];
-    for (const read of reads) {
-      if (!("contents" in read)) {
-        failed.push(`${read.relativePath}: ${read.error}`);
-        continue;
+  if (reads.length > 0)
+    void (async () => {
+      const clone = await waitForClone(input.target.environmentId, projectId);
+      if (!clone) {
+        setFileCopy(copyKey, null);
+        return;
       }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
+      const failed: Array<string> = [];
+      for (const read of reads) {
+        if (!("contents" in read)) {
+          failed.push(`${read.relativePath}: ${read.error}`);
+          continue;
+        }
+        const written = await runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            input: {
+              cwd: started.value.cwd,
+              relativePath: input.subdirectory
+                ? `${input.subdirectory}/${read.relativePath}`
+                : read.relativePath,
+              contents: read.contents,
+            },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
+          { label: "Copy file to machine", reportFailure: false },
+        );
+        if (written._tag === "Failure")
+          failed.push(`${read.relativePath}: ${failureMessage(written)}`);
+      }
+      setFileCopy(
+        copyKey,
+        failed.length === 0
+          ? null
+          : {
+              phase: "failed",
+              title: msg(
+                "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
+                { count: failed.length, target: input.target.label },
+              ),
+              failures: failed,
+            },
       );
-      if (written._tag === "Failure")
-        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
-    }
-    setFileCopy(
-      copyKey,
-      failed.length === 0
-        ? null
-        : {
-            phase: "failed",
-            title: msg(
-              "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
-              { count: failed.length, target: input.target.label },
-            ),
-            failures: failed,
-          },
-    );
-  })();
+    })();
+  if (association !== undefined) await confirmProjectAssociation(association);
   return projectId;
 }

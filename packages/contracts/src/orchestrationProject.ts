@@ -21,6 +21,7 @@ export const OrchestrationProjectShell = Schema.Struct({
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
   association: Schema.optional(ProjectAssociationStatus),
   confirmedMembers: Schema.optional(Schema.Array(ProjectAssociationRequest)),
+  pendingMembers: Schema.optional(Schema.Array(ProjectAssociationRequest)),
   defaultModelSelection: Schema.NullOr(ModelSelection),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   // Opt-in because background sync performs network I/O and may move the checkout.

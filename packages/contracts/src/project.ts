@@ -289,6 +289,7 @@ export const Project = Schema.Struct({
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
   association: Schema.optional(ProjectAssociationStatus),
   confirmedMembers: Schema.optional(Schema.Array(ProjectAssociationRequest)),
+  pendingMembers: Schema.optional(Schema.Array(ProjectAssociationRequest)),
   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
   defaultModelSelection: Schema.NullOr(ModelSelection),

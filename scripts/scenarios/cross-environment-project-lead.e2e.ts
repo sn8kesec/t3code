@@ -81,6 +81,35 @@ test(
               home: { environmentId: homeEnv, projectId: home.id },
               member: { environmentId: memberEnv, projectId: member.id },
             };
+            const abandoned = { ...request, requestId: CommandId.make(crypto.randomUUID()) };
+            expect(
+              yield* a["projects.changeAssociation"]({
+                ...abandoned,
+                action: "reserve",
+                leadRevision: local.revision,
+              }),
+            ).toMatchObject({ state: "reserved" });
+            expect((yield* find(a, homeRoot)).pendingMembers).toEqual([abandoned]);
+            expect(
+              yield* b["projects.changeAssociation"]({
+                ...abandoned,
+                action: "cancelMember",
+              }),
+            ).toMatchObject({ state: "cancelled" });
+            expect(
+              yield* a["projects.changeAssociation"]({
+                ...abandoned,
+                action: "closeHome",
+              }),
+            ).toMatchObject({ state: "cancelled" });
+            expect((yield* find(a, homeRoot)).pendingMembers).toBeUndefined();
+            expect(
+              yield* b["projects.changeAssociation"]({
+                ...abandoned,
+                action: "attach",
+                leadRevision: duplicate.revision,
+              }),
+            ).toMatchObject({ state: "cancelled" });
             expect(
               yield* a["projects.changeAssociation"]({
                 ...request,

@@ -66,7 +66,7 @@ export const readProjectAssociationsForShells = Effect.fn("ProjectAssociations.r
     const rows = yield* sql<AssociationRow & { readonly localProjectId: ProjectId }>`
       SELECT ${selection(sql)}, local_project_id AS "localProjectId"
       FROM project_association_requests
-      WHERE state IN ('attached', 'confirmed') ${filter}
+      WHERE state IN ('attached', 'confirmed', 'reserved') ${filter}
       ORDER BY request_id
     `;
     const associations = new Map<ProjectId, ProjectAssociationStatus[]>();
@@ -82,20 +82,26 @@ export const readProjectAssociationsForShells = Effect.fn("ProjectAssociations.r
 export function projectAssociationFields(
   associations: ReadonlyArray<ProjectAssociationStatus> | undefined,
 ) {
-  const association = associations?.[0];
-  if (association === undefined) return {};
-  if (association.state === "attached") return { association };
-  const confirmedMembers = associations?.map(({ requestId, home, member }) => ({
+  if (associations === undefined) return {};
+  const confirmed = associations.filter(({ state }) => state === "confirmed");
+  const pending = associations.filter(({ state }) => state === "reserved");
+  const association = associations.find(({ state }) => state === "attached") ?? confirmed[0];
+  const request = ({ requestId, home, member }: ProjectAssociationStatus) => ({
     requestId,
     home,
     member,
-  }));
-  return confirmedMembers === undefined ? { association } : { association, confirmedMembers };
+  });
+  return {
+    ...(association === undefined ? {} : { association }),
+    ...(confirmed.length === 0 ? {} : { confirmedMembers: confirmed.map(request) }),
+    ...(pending.length === 0 ? {} : { pendingMembers: pending.map(request) }),
+  };
 }
 
 export function sharesProjectHome(
   first: Pick<Project, "association" | "confirmedMembers">,
   second: Pick<Project, "association" | "confirmedMembers">,
+  home?: Pick<Project, "association" | "confirmedMembers">,
 ): boolean {
   const memberMatches = (member: typeof first, home: typeof first) =>
     member.association?.state === "attached" &&
@@ -104,7 +110,11 @@ export function sharesProjectHome(
       (receipt) =>
         member.association !== undefined && sameProjectAssociation(receipt, member.association),
     ) === true;
-  return memberMatches(first, second) || memberMatches(second, first);
+  return (
+    memberMatches(first, second) ||
+    memberMatches(second, first) ||
+    (home !== undefined && memberMatches(first, home) && memberMatches(second, home))
+  );
 }
 
 export function sameProjectAssociation(

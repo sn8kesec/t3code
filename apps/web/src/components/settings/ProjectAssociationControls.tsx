@@ -36,6 +36,15 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
     (environment) => environment.environmentId === project.environmentId,
   );
   const attached = project.association?.state === "attached" ? project.association : null;
+  const pendingMembers = project.pendingMembers ?? [];
+  const detachedMembers = (project.confirmedMembers ?? []).filter(({ member, requestId }) =>
+    projects.some(
+      (candidate) =>
+        candidate.environmentId === member.environmentId &&
+        candidate.id === member.projectId &&
+        candidate.association?.requestId !== requestId,
+    ),
+  );
   const candidates = projects.filter(
     (candidate) =>
       candidate.environmentId !== project.environmentId &&
@@ -136,6 +145,42 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
     }
   };
 
+  const reconcile = async (
+    request: ProjectAssociationRequest,
+    action: "confirm" | "cancelMember" | "closeHome",
+  ) => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    const failure = gt("Could not reconcile the project checkout");
+    try {
+      if (action === "cancelMember") {
+        const terminal = await change({
+          environmentId: request.member.environmentId,
+          input: { ...request, action },
+        });
+        if (terminal._tag !== "Success") return reportProjectFailure(failure, terminal);
+        if (terminal.value.state === "attached") {
+          toastManager.add({
+            type: "error",
+            title: gt("Finish linking this checkout before unlinking it."),
+          });
+          return;
+        }
+      }
+      const result = await change({
+        environmentId: request.home.environmentId,
+        input: { ...request, action: action === "confirm" ? "confirm" : "closeHome" },
+      });
+      if (result._tag !== "Success") reportProjectFailure(failure, result);
+    } catch {
+      toastManager.add({ type: "error", title: failure });
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+
   if (attached !== null) {
     return (
       <Button size="sm" variant="outline" disabled={pending} onClick={() => void update(null)}>
@@ -143,38 +188,99 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
       </Button>
     );
   }
-  if (candidates.length === 0) return null;
+  if (candidates.length === 0 && pendingMembers.length === 0 && detachedMembers.length === 0)
+    return null;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <Select value={selectedKey} onValueChange={(value) => setSelectedKey(value as string | null)}>
-        <SelectTrigger size="sm" aria-label={gt("Choose a checkout to link")}>
-          <SelectValue placeholder={gt("Choose a checkout to link")} />
-        </SelectTrigger>
-        <SelectPopup>
-          {candidates.map((candidate) => {
-            const key = scopedProjectKey(scopeProjectRef(candidate.environmentId, candidate.id));
-            const environment = environments.find(
-              (entry) => entry.environmentId === candidate.environmentId,
-            );
-            const label = environment
-              ? settingsScopeEnvironmentLabel(environment, environments)
-              : candidate.environmentId;
-            return (
-              <SelectItem key={key} value={key}>
-                {candidate.title} · {label} · {candidate.workspaceRoot}
-              </SelectItem>
-            );
-          })}
-        </SelectPopup>
-      </Select>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={pending || selected === undefined}
-        onClick={() => void update(selected ?? null)}
-      >
-        <T>Link checkout</T>
-      </Button>
+      {pendingMembers.map((request) => {
+        const target = environments.find(
+          (environment) => environment.environmentId === request.member.environmentId,
+        );
+        const destination = projects.find(
+          (candidate) =>
+            candidate.environmentId === request.member.environmentId &&
+            candidate.id === request.member.projectId,
+        );
+        const label = target
+          ? settingsScopeEnvironmentLabel(target, environments)
+          : request.member.environmentId;
+        return (
+          <div className="flex w-full flex-wrap items-center gap-2" key={request.requestId}>
+            <span className="text-sm">
+              {destination?.title ?? project.title} · {label}
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pending || destination?.association?.requestId !== request.requestId}
+              onClick={() => void reconcile(request, "confirm")}
+            >
+              <T>Finish linking</T>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={
+                pending ||
+                !writable.has(request.member.environmentId) ||
+                !operable.has(request.member.environmentId)
+              }
+              onClick={() => void reconcile(request, "cancelMember")}
+            >
+              <T>Cancel pending link</T>
+            </Button>
+          </div>
+        );
+      })}
+      {detachedMembers.map((request) => (
+        <Button
+          key={request.requestId}
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void reconcile(request, "closeHome")}
+        >
+          <T>Finish unlinking</T>
+        </Button>
+      ))}
+      {candidates.length > 0 ? (
+        <>
+          <Select
+            value={selectedKey}
+            onValueChange={(value) => setSelectedKey(value as string | null)}
+          >
+            <SelectTrigger size="sm" aria-label={gt("Choose a checkout to link")}>
+              <SelectValue placeholder={gt("Choose a checkout to link")} />
+            </SelectTrigger>
+            <SelectPopup>
+              {candidates.map((candidate) => {
+                const key = scopedProjectKey(
+                  scopeProjectRef(candidate.environmentId, candidate.id),
+                );
+                const environment = environments.find(
+                  (entry) => entry.environmentId === candidate.environmentId,
+                );
+                const label = environment
+                  ? settingsScopeEnvironmentLabel(environment, environments)
+                  : candidate.environmentId;
+                return (
+                  <SelectItem key={key} value={key}>
+                    {candidate.title} · {label} · {candidate.workspaceRoot}
+                  </SelectItem>
+                );
+              })}
+            </SelectPopup>
+          </Select>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pending || selected === undefined}
+            onClick={() => void update(selected ?? null)}
+          >
+            <T>Link checkout</T>
+          </Button>
+        </>
+      ) : null}
     </div>
   );
 }

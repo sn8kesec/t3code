@@ -13292,5 +13292,10 @@
   "71e74efffd88774f": "Unlink checkout",
   "bb4c58dafc7dc882": "Link checkout",
   "a5e0ba5fc12d1189": "The Lead is unavailable.",
-  "1a0367f08cd18171": "Former Lead"
+  "1a0367f08cd18171": "Former Lead",
+  "a939a0db62c2eb71": "Could not reconcile the project checkout",
+  "f6aeeb11e80b6042": "Finish linking this checkout before unlinking it.",
+  "75b77d6e76abd3d5": "Finish linking",
+  "7c8d20ab078de9a0": "Cancel pending link",
+  "b59f242cec4ee7f4": "Finish unlinking"
 }

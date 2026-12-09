@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   OrchestrationProjectShell,
   OrchestrationV2ShellSnapshot,
+  ProjectAssociationRequest,
   ProjectId,
   ScopedProjectRef,
   ServerConfig,
@@ -79,19 +80,18 @@ export function createEnvironmentProjectAtoms(input: {
       if (link?.state === "attached") {
         const home = get(input.snapshotAtom(link.home.environmentId));
         const homeProject = home?.projects.find((project) => project.id === link.home.projectId);
+        const matches = (receipt: ProjectAssociationRequest | undefined) =>
+          receipt?.requestId === link.requestId &&
+          receipt.home.environmentId === link.home.environmentId &&
+          receipt.home.projectId === link.home.projectId &&
+          receipt.member.environmentId === link.member.environmentId &&
+          receipt.member.projectId === link.member.projectId;
         verified =
-          home === null && previousSource?.association?.requestId === link.requestId
+          home === null && matches(previousSource?.association)
             ? previousVerified
             : link.member.environmentId === ref.environmentId &&
               link.member.projectId === ref.projectId &&
-              homeProject?.confirmedMembers?.some(
-                (receipt) =>
-                  receipt.requestId === link.requestId &&
-                  receipt.home.environmentId === link.home.environmentId &&
-                  receipt.home.projectId === link.home.projectId &&
-                  receipt.member.environmentId === link.member.environmentId &&
-                  receipt.member.projectId === link.member.projectId,
-              ) === true;
+              homeProject?.confirmedMembers?.some(matches) === true;
       }
       if (
         source === previousSource &&

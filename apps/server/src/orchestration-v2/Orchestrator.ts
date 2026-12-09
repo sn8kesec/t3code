@@ -187,6 +187,7 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
@@ -1709,6 +1710,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
@@ -6128,12 +6130,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { previousProjectId, confirmedWorkspaceRoot, expectedWorktreePath } = command.repair;
       if (thread.projectId !== previousProjectId || original?.deletedAt === null)
         return yield* reject("already belongs to a registered project.");
+      const recordedRoot =
+        original?.workspaceRoot ??
+        (yield* projects
+          .lastRecordedWorkspaceRoot(previousProjectId)
+          .pipe(mapDispatchError(command)));
       if (
         thread.worktreePath !== expectedWorktreePath ||
         confirmedWorkspaceRoot !== target.value.workspaceRoot ||
-        (original !== undefined && original.workspaceRoot !== confirmedWorkspaceRoot)
+        (recordedRoot !== null && recordedRoot !== confirmedWorkspaceRoot)
       )
         return yield* reject("does not match the confirmed checkout.");
+      if (
+        recordedRoot === null &&
+        thread.worktreePath !== null &&
+        thread.worktreePath !== confirmedWorkspaceRoot
+      ) {
+        const worktrees = yield* git
+          .listWorktreePaths(confirmedWorkspaceRoot)
+          .pipe(Effect.orElseSucceed((): string[] => []));
+        if (!worktrees.includes(thread.worktreePath))
+          return yield* reject("has no worktree belonging to the confirmed checkout.");
+      }
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -18165,6 +18183,7 @@ export const layer: Layer.Layer<
   | CheckpointServiceV2
   | FileSystem.FileSystem
   | Path.Path
+  | GitVcsDriver.GitVcsDriver
   | CommandPolicyV2
   | CommandReceiptStoreV2
   | ContextHandoffServiceV2

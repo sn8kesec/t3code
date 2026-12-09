@@ -205,6 +205,22 @@ const make = Effect.gen(function* () {
         message: "Pass target.projectId: this thread's project has no repository to match there.",
       });
     }
+    const homeRef = here?.association?.state === "attached" ? here.association.home : undefined;
+    const home =
+      homeRef === undefined || homeRef.environmentId === environmentId
+        ? undefined
+        : yield* forwarding
+            .call(scope, ProjectToolkit.tools.t3_project_read, homeRef.environmentId, {
+              projectId: homeRef.projectId,
+            })
+            .pipe(
+              Effect.map((project) =>
+                project.id === homeRef.projectId && project.archivedAt == null
+                  ? project
+                  : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
@@ -219,7 +235,7 @@ const make = Effect.gen(function* () {
             project.archivedAt == null &&
             (here?.association === undefined
               ? project.repositoryIdentity?.canonicalKey === key
-              : sharesProjectHome(here, project)),
+              : sharesProjectHome(here, project, home)),
         ),
       );
       cursor = listed.nextCursor;

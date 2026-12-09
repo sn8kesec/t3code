@@ -107,6 +107,9 @@ export class ProjectStoreV2 extends Context.Service<
     readonly findActiveByWorkspaceRoot: (
       workspaceRoot: string,
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
+    readonly lastRecordedWorkspaceRoot: (
+      projectId: ProjectId,
+    ) => Effect.Effect<string | null, ProjectStoreV2Error>;
     readonly getShell: (
       projectId: ProjectId,
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectStoreV2Error>;
@@ -313,6 +316,22 @@ export const make = Effect.gen(function* () {
     get,
     list,
     findActiveByWorkspaceRoot,
+    lastRecordedWorkspaceRoot: Effect.fn("ProjectStoreV2.lastRecordedWorkspaceRoot")(
+      (projectId: ProjectId) =>
+        sql<{ workspaceRoot: string }>`
+      SELECT json_extract(payload_json, '$.workspaceRoot') AS workspaceRoot
+      FROM orchestration_events
+      WHERE aggregate_kind = 'project' AND stream_id = ${projectId}
+        AND event_type IN ('project.created', 'project.meta-updated')
+        AND json_type(payload_json, '$.workspaceRoot') = 'text'
+      ORDER BY stream_version DESC
+      LIMIT 1
+    `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows[0]?.workspaceRoot ?? null),
+          mapError("last-recorded-workspace-root"),
+        ),
+    ),
     getShell: Effect.fn("ProjectStoreV2.getShell")(function* (projectId) {
       const row = yield* get(projectId);
       if (Option.isNone(row)) return Option.none();

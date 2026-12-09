@@ -31,6 +31,7 @@ import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sharesProjectHome } from "../orchestration-v2/ProjectAssociations.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
@@ -208,12 +209,39 @@ const make = Effect.gen(function* () {
         : Option.getOrUndefined(
             yield* projects.value.getById(caller.projectId).pipe(Effect.mapError(unavailable)),
           );
+      const homeRef = here?.association?.state === "attached" ? here.association.home : undefined;
+      const home =
+        homeRef === undefined || homeRef.environmentId === environmentId
+          ? undefined
+          : yield* peers
+              .call({
+                environmentId: homeRef.environmentId,
+                tool: "t3_project_read",
+                arguments: { projectId: homeRef.projectId },
+                limits,
+                success: Project,
+              })
+              .pipe(
+                Effect.map((project) =>
+                  project.id === homeRef.projectId && project.archivedAt == null
+                    ? project
+                    : undefined,
+                ),
+                Effect.orElseSucceed(() => undefined),
+              );
+      const resolver = yield* Effect.serviceOption(
+        RepositoryIdentityResolver.RepositoryIdentityResolver,
+      );
+      const identity =
+        here?.repositoryIdentity ??
+        (here !== undefined && here.association === undefined && Option.isSome(resolver)
+          ? yield* resolver.value.resolve(here.workspaceRoot)
+          : undefined);
       const match = (project: Project) =>
         project.archivedAt == null &&
         (here?.association !== undefined
-          ? sharesProjectHome(here, project)
-          : here?.repositoryIdentity != null &&
-            here.repositoryIdentity.canonicalKey === project.repositoryIdentity?.canonicalKey);
+          ? sharesProjectHome(here, project, home)
+          : identity != null && identity.canonicalKey === project.repositoryIdentity?.canonicalKey);
       const choices: ProjectId[] = [];
       let cursor: number | null = here === undefined ? null : 0;
       while (cursor !== null && choices.length < 2) {
