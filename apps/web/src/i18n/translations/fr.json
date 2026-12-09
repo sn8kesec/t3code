@@ -13269,5 +13269,11 @@
   "eec2b41050ff45b0": "A utilisé la boîte de réception de Chief",
   "58df7eb4d5d1b692": "A essayé d’utiliser la boîte de réception de Chief",
   "1bb9cac5cdb52c1c": "Envoyer un rapport à Chief",
-  "dd82cf1533021da5": "Lire la boîte de réception de Chief"
+  "dd82cf1533021da5": "Lire la boîte de réception de Chief",
+  "9277e6e19d266978": "Impossible de modifier l’inscription aux questions à Chief",
+  "456d9e5c607b4abd": "Questions à Chief par projet",
+  "141afea6fde475e1": "Pour inscrire le projet, activez la coordination Chief et désignez un Chief et un Lead de projet actifs.",
+  "67906703374185d2": "Envoyer à Chief les questions compatibles du Lead du projet et de ses agents.",
+  "8843657f9b5c45ea": "Projet pour les questions à Chief",
+  "1341c9ee247aec28": "Transmettre les questions du projet à Chief"
 }

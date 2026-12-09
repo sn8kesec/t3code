@@ -2989,6 +2989,28 @@ export const layerWsRpc = (
                   message: "Only the local desktop owner can answer Chief coordination cards.",
                 }),
               ),
+        [WS_METHODS.chiefQuestionEnrollment]: (input) =>
+          canDesignateChief
+            ? chiefCoordination
+                .questionEnrollment(currentSession, input)
+                .pipe(Effect.mapError(ChiefCoordination.toRpcError))
+            : Effect.fail(
+                new EnvironmentAuthorizationError({
+                  ...authScopeRequiredResponse(AuthRelayConfigureScope),
+                  message: "Only the local desktop owner can read Chief question enrollment.",
+                }),
+              ),
+        [WS_METHODS.chiefQuestionSetEnrollment]: (input) =>
+          canDesignateChief
+            ? chiefCoordination
+                .setQuestionEnrollment(currentSession, input)
+                .pipe(Effect.mapError(ChiefCoordination.toRpcError))
+            : Effect.fail(
+                new EnvironmentAuthorizationError({
+                  ...authScopeRequiredResponse(AuthRelayConfigureScope),
+                  message: "Only the local desktop owner can change Chief question enrollment.",
+                }),
+              ),
         [WS_METHODS.chiefInboxSet]: ({ threadId }) =>
           canDesignateChief
             ? chiefInbox.designate(threadId)

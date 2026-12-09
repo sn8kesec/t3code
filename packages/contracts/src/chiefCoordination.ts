@@ -59,6 +59,19 @@ export const ChiefCoordinationRecord = Schema.Struct({
 });
 export type ChiefCoordinationRecord = typeof ChiefCoordinationRecord.Type;
 
+export const ChiefQuestionEnrollmentInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+});
+export const ChiefQuestionEnrollmentUpdate = Schema.Struct({
+  ...ChiefQuestionEnrollmentInput.fields,
+  enrolled: Schema.Boolean,
+});
+export const ChiefQuestionEnrollment = Schema.Struct({
+  enrolled: Schema.Boolean,
+  canEnroll: Schema.Boolean,
+});
+
 export const ChiefCoordinationCardInput = Schema.Struct({ threadId: ThreadId });
 export const ChiefCoordinationAnswerInput = Schema.Struct({
   ...ChiefCoordinationRequestKey.fields,

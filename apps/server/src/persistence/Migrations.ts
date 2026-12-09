@@ -136,6 +136,7 @@ import Migration0122 from "./Migrations/122_ChiefInbox.ts";
 import Migration0123 from "./Migrations/123_ChiefCoordination.ts";
 import Migration0124 from "./Migrations/124_SupervisorInterventions.ts";
 import Migration0125 from "./Migrations/125_ChiefQuestionLifecycle.ts";
+import Migration0126 from "./Migrations/126_ChiefQuestionEnrollment.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -264,6 +265,7 @@ const migrationEntries = [
   [123, "ChiefCoordination", Migration0123],
   [124, "SupervisorInterventions", Migration0124],
   [125, "ChiefQuestionLifecycle", Migration0125],
+  [126, "ChiefQuestionEnrollment", Migration0126],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

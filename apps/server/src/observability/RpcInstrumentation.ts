@@ -72,6 +72,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetDatabaseStorage]: "server",
   [WS_METHODS.chiefCoordinationSubscribe]: "server",
   [WS_METHODS.chiefCoordinationAnswer]: "server",
+  [WS_METHODS.chiefQuestionEnrollment]: "server",
+  [WS_METHODS.chiefQuestionSetEnrollment]: "server",
   [WS_METHODS.chiefInboxSet]: "server",
   [WS_METHODS.chiefInboxSubscribe]: "server",
   [WS_METHODS.serverBoardRefresh]: "server",

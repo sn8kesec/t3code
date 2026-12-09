@@ -4,6 +4,8 @@ import {
   ChiefCoordinationRecord,
   ChiefCoordinationRpcError,
   type ChiefCoordinationRequestKey,
+  type ChiefQuestionEnrollmentInput,
+  type ChiefQuestionEnrollmentUpdate,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -142,6 +144,48 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       AND json_extract(t.payload_json, '$.linkOrigin') IS NULL
   `;
 
+  const questionEnrollment = Effect.fn("ChiefCoordination.questionEnrollment")(function* (
+    owner: { readonly subject: string },
+    input: typeof ChiefQuestionEnrollmentInput.Type,
+  ) {
+    if (owner.subject !== host.ownerSubject || input.environmentId !== host.environmentId) {
+      return yield* new CoordinationError({ reason: "forbidden" });
+    }
+    const [project] = yield* sql<{ readonly enrolled: number; readonly canEnroll: number }>`
+      SELECT COALESCE(enrollment.questions_enabled, enrollment.enabled, 0) AS enrolled,
+        project.archived_at IS NULL AND EXISTS (
+          SELECT 1 FROM project_leads AS binding
+          JOIN orchestration_v2_projection_threads AS lead ON lead.thread_id = binding.lead_thread_id
+          WHERE binding.project_id = project.project_id AND binding.state = 'bound'
+            AND lead.project_id = project.project_id AND lead.archived_at IS NULL AND lead.deleted_at IS NULL
+            AND json_extract(lead.payload_json, '$.linkOrigin') IS NULL
+        ) AND EXISTS (${activeChief}) AS canEnroll
+      FROM projection_projects AS project
+      LEFT JOIN chief_coordination_enrollments AS enrollment ON enrollment.project_id = project.project_id
+      WHERE project.project_id = ${input.projectId} AND project.deleted_at IS NULL
+    `;
+    if (project === undefined) return yield* new CoordinationError({ reason: "not-found" });
+    return { enrolled: project.enrolled === 1, canEnroll: host.enabled && project.canEnroll === 1 };
+  });
+
+  const setQuestionEnrollment = Effect.fn("ChiefCoordination.setQuestionEnrollment")(function* (
+    owner: { readonly subject: string },
+    input: typeof ChiefQuestionEnrollmentUpdate.Type,
+  ) {
+    const current = yield* questionEnrollment(owner, input);
+    if (input.enrolled && !current.canEnroll) {
+      return yield* new CoordinationError({
+        reason: host.enabled ? "routing-unavailable" : "disabled",
+      });
+    }
+    yield* sql`
+      INSERT INTO chief_coordination_enrollments (project_id, enabled, questions_enabled)
+      VALUES (${input.projectId}, 0, ${input.enrolled ? 1 : 0})
+      ON CONFLICT (project_id) DO UPDATE SET questions_enabled = excluded.questions_enabled
+    `;
+    return { ...current, enrolled: input.enrolled };
+  }, sql.withTransaction);
+
   const enqueue = Effect.fn("ChiefCoordination.enqueue")(function* (
     record: ChiefCoordinationRecord,
     kind: "question-opened" | "question-answered" | "question-resolved",
@@ -208,8 +252,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         JOIN projection_projects AS project ON project.project_id = enrolled.project_id
         JOIN project_leads AS binding ON binding.project_id = project.project_id
         JOIN orchestration_v2_projection_threads AS lead ON lead.thread_id = binding.lead_thread_id
-        WHERE enrolled.project_id = ${projectId} AND enrolled.enabled = 1
-          AND project.deleted_at IS NULL AND binding.state = 'bound'
+        WHERE enrolled.project_id = ${projectId} AND COALESCE(enrolled.questions_enabled, enrolled.enabled) = 1
+          AND project.deleted_at IS NULL AND project.archived_at IS NULL AND binding.state = 'bound'
           AND lead.project_id = project.project_id
           AND lead.archived_at IS NULL AND lead.deleted_at IS NULL
           AND json_extract(lead.payload_json, '$.linkOrigin') IS NULL
@@ -419,6 +463,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     retryAnswer,
     dismiss,
     hasOutstandingCards,
+    questionEnrollment,
+    setQuestionEnrollment,
   };
 });
 

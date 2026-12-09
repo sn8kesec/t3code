@@ -1553,6 +1553,15 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.originEnvironmentId, input.requestId]),
       },
     }),
+    chiefQuestionEnrollment: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chief-question-enrollment",
+      tag: WS_METHODS.chiefQuestionEnrollment,
+      staleTimeMs: 0,
+    }),
+    setChiefQuestionEnrollment: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-chief-question-enrollment",
+      tag: WS_METHODS.chiefQuestionSetEnrollment,
+    }),
     chiefInboxStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:chief-inbox-status",
       tag: WS_METHODS.chiefInboxSubscribe,

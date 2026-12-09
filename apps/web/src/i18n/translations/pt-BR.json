@@ -13269,5 +13269,11 @@
   "eec2b41050ff45b0": "Usou a caixa de entrada do Chief",
   "58df7eb4d5d1b692": "Tentou usar a caixa de entrada do Chief",
   "1bb9cac5cdb52c1c": "Enviar um relatório ao Chief",
-  "dd82cf1533021da5": "Ler a caixa de entrada do Chief"
+  "dd82cf1533021da5": "Ler a caixa de entrada do Chief",
+  "9277e6e19d266978": "Não foi possível alterar a inscrição para perguntas ao Chief",
+  "456d9e5c607b4abd": "Perguntas ao Chief por projeto",
+  "141afea6fde475e1": "Para inscrever o projeto, ative a coordenação do Chief e defina um Chief e um Lead de projeto ativos.",
+  "67906703374185d2": "Envie ao Chief as perguntas compatíveis do Lead do projeto e de seus agentes.",
+  "8843657f9b5c45ea": "Projeto para perguntas ao Chief",
+  "1341c9ee247aec28": "Encaminhar perguntas do projeto ao Chief"
 }

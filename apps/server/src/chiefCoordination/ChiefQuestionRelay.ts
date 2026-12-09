@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
             : sql`AND r.thread_id = ${arrival.senderId}
           AND EXISTS (SELECT 1 FROM chief_inbox_designation WHERE thread_id = ${arrival.chiefId})`
         }
-        AND enrolled.enabled = 1 AND lead.state = 'bound'
+        AND COALESCE(enrolled.questions_enabled, enrolled.enabled) = 1 AND lead.state = 'bound'
         AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
         AND json_extract(thread.payload_json, '$.linkOrigin') IS NULL
         AND (thread.thread_id = lead.lead_thread_id OR EXISTS (

@@ -76,10 +76,73 @@ const seed = Effect.gen(function* () {
   return sql;
 });
 
+it.effect("enrolls only Chief questions with the host owner and an active project Lead", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    yield* sql`DELETE FROM chief_coordination_enrollments`;
+    const target = { environmentId, projectId };
+    const enroll = { ...target, enrolled: true };
+    expect(yield* service.questionEnrollment(owner, target)).toEqual({
+      enrolled: false,
+      canEnroll: true,
+    });
+    expect(
+      yield* Effect.flip(service.setQuestionEnrollment({ subject: "paired" }, enroll)),
+    ).toMatchObject({ reason: "forbidden" });
+    expect(
+      yield* Effect.flip(
+        service.setQuestionEnrollment(owner, {
+          ...enroll,
+          environmentId: EnvironmentId.make("other-host"),
+        }),
+      ),
+    ).toMatchObject({ reason: "forbidden" });
+    expect(yield* Effect.flip(service.submitQuestion(origin, question))).toMatchObject({
+      reason: "routing-unavailable",
+    });
+    yield* sql`UPDATE project_leads SET state = 'suppressed', lead_thread_id = NULL WHERE project_id = ${projectId}`;
+    expect(yield* Effect.flip(service.setQuestionEnrollment(owner, enroll))).toMatchObject({
+      reason: "routing-unavailable",
+    });
+    yield* sql`UPDATE project_leads SET state = 'bound', lead_thread_id = ${leadId} WHERE project_id = ${projectId}`;
+    yield* sql`DELETE FROM chief_inbox_designation`;
+    expect(yield* Effect.flip(service.setQuestionEnrollment(owner, enroll))).toMatchObject({
+      reason: "routing-unavailable",
+    });
+    yield* sql`INSERT INTO chief_inbox_designation VALUES (1, ${chiefId})`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(yield* service.setQuestionEnrollment(owner, enroll)).toEqual({
+        enrolled: true,
+        canEnroll: true,
+      });
+    }
+    expect(
+      yield* sql`SELECT enabled, questions_enabled FROM chief_coordination_enrollments`,
+    ).toEqual([{ enabled: 0, questions_enabled: 1 }]);
+    expect(yield* service.submitQuestion(origin, question)).toMatchObject({ state: "open" });
+    yield* service.setQuestionEnrollment(owner, { ...target, enrolled: false });
+    expect(
+      yield* Effect.flip(service.submitQuestion(origin, { ...question, requestId: "next" })),
+    ).toMatchObject({ reason: "routing-unavailable" });
+    expect(yield* service.answerQuestion(owner, key, "Use the latest")).toMatchObject({
+      state: "answered",
+    });
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
 it.effect("declines new questions while host coordination is disabled", () =>
   Effect.gen(function* () {
     const sql = yield* seed;
     const service = yield* Coordination.ChiefCoordination;
+    expect(
+      yield* Effect.flip(
+        service.setQuestionEnrollment(owner, { environmentId, projectId, enrolled: true }),
+      ),
+    ).toMatchObject({ reason: "disabled" });
+    expect(
+      yield* service.setQuestionEnrollment(owner, { environmentId, projectId, enrolled: false }),
+    ).toEqual({ enrolled: false, canEnroll: false });
     expect(yield* Effect.flip(service.submitQuestion(origin, question))).toMatchObject({
       reason: "disabled",
     });

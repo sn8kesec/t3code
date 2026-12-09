@@ -3073,115 +3073,145 @@ const chiefOwnerRpcs = WsRpcGroup.omit(
       tag,
     ): tag is Exclude<
       keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      typeof WS_METHODS.chiefInboxSet | typeof WS_METHODS.chiefCoordinationAnswer
-    > => tag !== WS_METHODS.chiefInboxSet && tag !== WS_METHODS.chiefCoordinationAnswer,
+      | typeof WS_METHODS.chiefInboxSet
+      | typeof WS_METHODS.chiefCoordinationAnswer
+      | typeof WS_METHODS.chiefQuestionEnrollment
+      | typeof WS_METHODS.chiefQuestionSetEnrollment
+    > =>
+      tag !== WS_METHODS.chiefInboxSet &&
+      tag !== WS_METHODS.chiefCoordinationAnswer &&
+      tag !== WS_METHODS.chiefQuestionEnrollment &&
+      tag !== WS_METHODS.chiefQuestionSetEnrollment,
   ),
 );
 
-it.effect("requires desktop bootstrap and relay:configure for Chief designation and answers", () =>
-  Effect.gen(function* () {
-    const changes: Array<ThreadId | null> = [];
-    const chiefId = ThreadId.make("chief");
-    const environmentId = EnvironmentId.make("chief-host");
-    const answers: Array<string> = [];
-    const key = { originEnvironmentId: environmentId, requestId: "question-1" };
-    const services = Layer.mergeAll(
-      layerUnusedConfigRpcServices,
-      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-      ServerSettings.layerTest(),
-    ).pipe(
-      Layer.merge(
-        Layer.mock(ChiefCoordination.ChiefCoordination)({
-          answerQuestion: (owner, incomingKey, choice) =>
-            Effect.sync(() => {
-              answers.push(owner.subject);
-              return {
-                ...incomingKey,
-                chiefThreadId: chiefId,
-                leadThreadId: ThreadId.make("lead"),
-                originThreadId: ThreadId.make("worker"),
-                projectId: ProjectId.make("project"),
-                question: {
-                  question: "Which report should I use?",
-                  recommendation: "Use the latest",
-                  consequence: "Selects a report for the summary.",
-                  waitingOnAnswer: "The summary is waiting.",
-                  choices: ["Use the latest", "Use the earlier"],
-                },
-                state: "answered" as const,
-                decision: { choice, decidedBy: { kind: "user" as const, subject: owner.subject } },
-              };
-            }),
-        }),
-      ),
-      Layer.merge(
-        Layer.mock(ChiefInbox.ChiefInbox)({
-          designate: (threadId) =>
-            Effect.sync(() => {
-              changes.push(threadId);
-              return undefined;
-            }),
-        }),
-      ),
-    );
-    const serverBrowser = yield* ServerBrowser.ServerBrowser;
-    for (const [subject, scopes, allowed] of [
-      ["one-time-token", [AuthRelayConfigureScope], false],
-      ["mcp-client", [AuthRelayConfigureScope], false],
-      ["scheduled-task", [AuthRelayConfigureScope], false],
-      ["peer-link", [AuthRelayConfigureScope], false],
-      ["desktop-bootstrap", [AuthOrchestrationReadScope], false],
-      ["desktop-bootstrap", [AuthRelayConfigureScope], true],
-    ] as const) {
-      const client = yield* RpcTest.makeClient(chiefOwnerRpcs).pipe(
-        Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make(subject),
-              subject,
-              method: "browser-session-cookie",
-              scopes: [...scopes],
-            },
-            {},
-            serverBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+it.effect(
+  "requires desktop bootstrap and relay:configure for Chief designation, enrollment and answers",
+  () =>
+    Effect.gen(function* () {
+      const changes: Array<ThreadId | null> = [];
+      const chiefId = ThreadId.make("chief");
+      const environmentId = EnvironmentId.make("chief-host");
+      const answers: Array<string> = [];
+      const enrollment: Array<boolean> = [];
+      const key = { originEnvironmentId: environmentId, requestId: "question-1" };
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        ServerSettings.layerTest(),
+      ).pipe(
+        Layer.merge(
+          Layer.mock(ChiefCoordination.ChiefCoordination)({
+            questionEnrollment: () => Effect.succeed({ enrolled: false, canEnroll: true }),
+            setQuestionEnrollment: (_owner, input) =>
+              Effect.sync(() => {
+                enrollment.push(input.enrolled);
+                return { enrolled: input.enrolled, canEnroll: true };
+              }),
+            answerQuestion: (owner, incomingKey, choice) =>
+              Effect.sync(() => {
+                answers.push(owner.subject);
+                return {
+                  ...incomingKey,
+                  chiefThreadId: chiefId,
+                  leadThreadId: ThreadId.make("lead"),
+                  originThreadId: ThreadId.make("worker"),
+                  projectId: ProjectId.make("project"),
+                  question: {
+                    question: "Which report should I use?",
+                    recommendation: "Use the latest",
+                    consequence: "Selects a report for the summary.",
+                    waitingOnAnswer: "The summary is waiting.",
+                    choices: ["Use the latest", "Use the earlier"],
+                  },
+                  state: "answered" as const,
+                  decision: {
+                    choice,
+                    decidedBy: { kind: "user" as const, subject: owner.subject },
+                  },
+                };
+              }),
+          }),
+        ),
+        Layer.merge(
+          Layer.mock(ChiefInbox.ChiefInbox)({
+            designate: (threadId) =>
+              Effect.sync(() => {
+                changes.push(threadId);
+                return undefined;
+              }),
+          }),
         ),
       );
-      const response = yield* Effect.result(
-        client[WS_METHODS.chiefCoordinationAnswer]({ ...key, choice: "Use the latest" }),
-      );
-      if (allowed) {
-        assert.strictEqual(response._tag, "Success");
-      } else {
-        assert.strictEqual(response._tag, "Failure");
-        if (response._tag === "Failure") {
-          assert.strictEqual(response.failure._tag, "EnvironmentAuthorizationError");
+      const serverBrowser = yield* ServerBrowser.ServerBrowser;
+      for (const [subject, scopes, allowed] of [
+        ["one-time-token", [AuthRelayConfigureScope], false],
+        ["mcp-client", [AuthRelayConfigureScope], false],
+        ["scheduled-task", [AuthRelayConfigureScope], false],
+        ["peer-link", [AuthRelayConfigureScope], false],
+        ["desktop-bootstrap", [AuthOrchestrationReadScope], false],
+        ["desktop-bootstrap", [AuthRelayConfigureScope], true],
+      ] as const) {
+        const client = yield* RpcTest.makeClient(chiefOwnerRpcs).pipe(
+          Effect.provide(
+            layerWsRpc(
+              {
+                sessionId: AuthSessionId.make(subject),
+                subject,
+                method: "browser-session-cookie",
+                scopes: [...scopes],
+              },
+              {},
+              serverBrowser,
+              () => Effect.void,
+              { secretReferences: true },
+            ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+          ),
+        );
+        const response = yield* Effect.result(
+          client[WS_METHODS.chiefCoordinationAnswer]({ ...key, choice: "Use the latest" }),
+        );
+        if (allowed) {
+          assert.strictEqual(response._tag, "Success");
+        } else {
+          assert.strictEqual(response._tag, "Failure");
+          if (response._tag === "Failure") {
+            assert.strictEqual(response.failure._tag, "EnvironmentAuthorizationError");
+          }
         }
-      }
-      for (const threadId of [chiefId, null]) {
-        const result = yield* Effect.result(client[WS_METHODS.chiefInboxSet]({ threadId }));
-        if (allowed) assert.strictEqual(result._tag, "Success");
-        else {
-          assert.strictEqual(result._tag, "Failure");
-          if (result._tag === "Failure") {
+        const enrollmentInput = { environmentId, projectId: ProjectId.make("project") };
+        for (const request of [
+          client[WS_METHODS.chiefQuestionEnrollment](enrollmentInput),
+          client[WS_METHODS.chiefQuestionSetEnrollment]({ ...enrollmentInput, enrolled: true }),
+        ]) {
+          const result = yield* Effect.result(request);
+          assert.strictEqual(result._tag, allowed ? "Success" : "Failure");
+          if (result._tag === "Failure")
             assert.strictEqual(result.failure._tag, "EnvironmentAuthorizationError");
+        }
+        for (const threadId of [chiefId, null]) {
+          const result = yield* Effect.result(client[WS_METHODS.chiefInboxSet]({ threadId }));
+          if (allowed) assert.strictEqual(result._tag, "Success");
+          else {
+            assert.strictEqual(result._tag, "Failure");
+            if (result._tag === "Failure") {
+              assert.strictEqual(result.failure._tag, "EnvironmentAuthorizationError");
+            }
           }
         }
       }
-    }
-    assert.deepStrictEqual(changes, [chiefId, null]);
-    assert.deepStrictEqual(answers, ["desktop-bootstrap"]);
-  }).pipe(Effect.provide(layerWorkflowRpcTest)),
+      assert.deepStrictEqual(changes, [chiefId, null]);
+      assert.deepStrictEqual(answers, ["desktop-bootstrap"]);
+      assert.deepStrictEqual(enrollment, [true]);
+    }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */

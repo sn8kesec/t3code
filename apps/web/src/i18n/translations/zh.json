@@ -13283,5 +13283,11 @@
   "eec2b41050ff45b0": "已使用 Chief 收件箱",
   "58df7eb4d5d1b692": "尝试使用 Chief 收件箱",
   "1bb9cac5cdb52c1c": "向 Chief 提交报告",
-  "dd82cf1533021da5": "读取 Chief 收件箱"
+  "dd82cf1533021da5": "读取 Chief 收件箱",
+  "9277e6e19d266978": "无法更改 Chief 问题登记",
+  "456d9e5c607b4abd": "按项目设置 Chief 问题",
+  "141afea6fde475e1": "要登记项目，请启用 Chief 协调并指定处于活动状态的 Chief 和项目 Lead。",
+  "67906703374185d2": "将项目 Lead 及其工作线程中符合条件的问题发送给 Chief。",
+  "8843657f9b5c45ea": "向 Chief 提问的项目",
+  "1341c9ee247aec28": "将项目问题转交给 Chief"
 }

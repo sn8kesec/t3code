@@ -13276,5 +13276,11 @@
   "eec2b41050ff45b0": "Använde Chiefs inkorg",
   "58df7eb4d5d1b692": "Försökte använda Chiefs inkorg",
   "1bb9cac5cdb52c1c": "Skicka en rapport till Chief",
-  "dd82cf1533021da5": "Läs Chiefs inkorg"
+  "dd82cf1533021da5": "Läs Chiefs inkorg",
+  "9277e6e19d266978": "Det gick inte att ändra anslutningen för frågor till Chief",
+  "456d9e5c607b4abd": "Frågor till Chief per projekt",
+  "141afea6fde475e1": "Aktivera Chief-samordning och utse en aktiv Chief och projektledare för att ansluta projektet.",
+  "67906703374185d2": "Skicka frågor som stöds från projektets Lead och dess arbetsagenter till Chief.",
+  "8843657f9b5c45ea": "Projekt för frågor till Chief",
+  "1341c9ee247aec28": "Skicka projektets frågor till Chief"
 }
