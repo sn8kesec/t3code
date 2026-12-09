@@ -308,7 +308,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "chief-inbox",
     title: msg("Chief inbox"),
     to: "/settings/threads",
-    scope: "environment",
+    scope: "environment-defaults",
     desktopOnly: true,
     chiefInboxOnly: true,
   },
