@@ -11,6 +11,15 @@ export const SupervisorReservation = Schema.Struct({
 });
 export type SupervisorReservation = typeof SupervisorReservation.Type;
 
+export const SUPERVISOR_PEER_INTERVENTION_ROUTE =
+  "/api/links/chief-coordination/supervisor-intervention";
+
+export const SupervisorPeerInterventionRequest = Schema.Struct({
+  operation: Schema.Literals(["stage", "accept", "cancel-expired"]),
+  reservation: SupervisorReservation,
+});
+export type SupervisorPeerInterventionRequest = typeof SupervisorPeerInterventionRequest.Type;
+
 export const SupervisorInterventionStatus = Schema.Union([
   Schema.Struct({ state: Schema.Literal("pending") }),
   Schema.Struct({ state: Schema.Literal("cancelled") }),

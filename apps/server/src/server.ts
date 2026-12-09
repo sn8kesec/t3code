@@ -100,6 +100,8 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as ChiefCoordination from "./chiefCoordination/ChiefCoordination.ts";
 import * as ChiefQuestionRelay from "./chiefCoordination/ChiefQuestionRelay.ts";
+import * as SupervisorInterventions from "./chiefCoordination/SupervisorInterventions.ts";
+import * as SupervisorPeerHttp from "./chiefCoordination/supervisorPeerHttp.ts";
 import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -930,6 +932,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    SupervisorPeerHttp.layer.pipe(Layer.provide(SupervisorInterventions.layerHost)),
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,

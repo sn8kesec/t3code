@@ -1,8 +1,10 @@
 import {
+  type AuthSessionId,
   type EnvironmentId,
   SupervisorInterventionStatus,
   SupervisorReservation,
 } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,17 +13,21 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+
 const ReservationJson = Schema.fromJsonString(SupervisorReservation);
 const encodeReservation = Schema.encodeEffect(ReservationJson);
 const decodeReservation = Schema.decodeUnknownEffect(SupervisorReservation);
 const decodeStatus = Schema.decodeUnknownEffect(SupervisorInterventionStatus);
 
-class SupervisorInterventionError extends Schema.TaggedError<
+export class SupervisorInterventionError extends Schema.TaggedError<
   SupervisorInterventionError,
   { readonly brand: unique symbol }
 >()("SupervisorInterventionError", {
   reason: Schema.Literals([
     "disabled",
+    "forbidden",
+    "admission-unavailable",
     "wrong-host",
     "conflict",
     "not-expired",
@@ -34,7 +40,9 @@ export class SupervisorNudgeAdmission extends Context.Service<
   SupervisorNudgeAdmission,
   {
     // Admission must persist the local thread event in the same SQL transaction.
-    readonly admit: (reservation: SupervisorReservation) => Effect.Effect<void, SqlError.SqlError>;
+    readonly admit: (
+      reservation: SupervisorReservation,
+    ) => Effect.Effect<void, SqlError.SqlError | SupervisorInterventionError>;
   }
 >()("t3/chiefCoordination/SupervisorInterventions/SupervisorNudgeAdmission") {}
 
@@ -49,10 +57,20 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
 
   const validate = Effect.fn("SupervisorInterventions.validate")(function* (
     input: SupervisorReservation,
+    peerSessionId: AuthSessionId | undefined,
   ) {
     const reservation = yield* decodeReservation(input);
     if (reservation.environmentId !== host.environmentId) {
       return yield* new SupervisorInterventionError({ reason: "wrong-host" });
+    }
+    if (peerSessionId !== undefined) {
+      const [binding] = yield* sql`
+        SELECT 1 FROM chief_coordination_enrollments
+        WHERE project_id = ${reservation.projectId} AND supervisor_peer_session_id = ${peerSessionId}
+      `;
+      if (binding === undefined) {
+        return yield* new SupervisorInterventionError({ reason: "forbidden" });
+      }
     }
     return yield* encodeReservation(reservation);
   });
@@ -60,16 +78,21 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
   const read = Effect.fn("SupervisorInterventions.read")(function* (
     reservation: SupervisorReservation,
     encoded: string,
+    peerSessionId: AuthSessionId | undefined,
   ) {
     const [row] = yield* sql<{
       state: string;
       accepted_at_ms: number | null;
       reservation_json: string;
+      supervisor_peer_session_id: string | null;
     }>`
-      SELECT state, accepted_at_ms, reservation_json FROM chief_coordination_interventions
+      SELECT state, accepted_at_ms, reservation_json, supervisor_peer_session_id FROM chief_coordination_interventions
       WHERE environment_id = ${host.environmentId} AND intervention_id = ${reservation.interventionId}
     `;
     if (row === undefined) return null;
+    if (row.supervisor_peer_session_id !== (peerSessionId ?? null)) {
+      return yield* new SupervisorInterventionError({ reason: "forbidden" });
+    }
     if (row.reservation_json !== encoded) {
       return yield* new SupervisorInterventionError({ reason: "conflict" });
     }
@@ -84,11 +107,12 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
     reservation: SupervisorReservation,
     encoded: string,
     state: "pending" | "cancelled",
+    peerSessionId: AuthSessionId | undefined,
   ) {
     yield* sql`
       INSERT INTO chief_coordination_interventions
-        (environment_id, intervention_id, reservation_json, expires_at_ms, state)
-      VALUES (${host.environmentId}, ${reservation.interventionId}, ${encoded}, ${reservation.expiresAtMs}, ${state})
+        (environment_id, intervention_id, reservation_json, expires_at_ms, state, supervisor_peer_session_id)
+      VALUES (${host.environmentId}, ${reservation.interventionId}, ${encoded}, ${reservation.expiresAtMs}, ${state}, ${peerSessionId ?? null})
     `;
   });
 
@@ -112,9 +136,10 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
     encoded: string,
     previous: SupervisorInterventionStatus | null,
     now: number,
+    peerSessionId: AuthSessionId | undefined,
   ) {
     if (previous === null) {
-      yield* insert(reservation, encoded, "cancelled");
+      yield* insert(reservation, encoded, "cancelled", peerSessionId);
     } else {
       yield* sql`
         UPDATE chief_coordination_interventions SET state = 'cancelled'
@@ -145,17 +170,19 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
 
   const stage = Effect.fn("SupervisorInterventions.stage")(function* (
     reservation: SupervisorReservation,
+    peerSessionId?: AuthSessionId,
   ) {
     if (!host.enabled) return yield* new SupervisorInterventionError({ reason: "disabled" });
-    const encoded = yield* validate(reservation);
-    const previous = yield* read(reservation, encoded);
+    const encoded = yield* validate(reservation, peerSessionId);
+    const previous = yield* read(reservation, encoded, peerSessionId);
     if (previous !== null && previous.state !== "pending") return previous;
     const now = yield* Clock.currentTimeMillis;
-    if (now >= reservation.expiresAtMs) return yield* cancel(reservation, encoded, previous, now);
+    if (now >= reservation.expiresAtMs)
+      return yield* cancel(reservation, encoded, previous, now, peerSessionId);
     if (previous !== null) return previous;
 
     yield* requireDestination(reservation);
-    yield* insert(reservation, encoded, "pending");
+    yield* insert(reservation, encoded, "pending", peerSessionId);
     yield* sql`
         INSERT INTO chief_coordination_outbox (
           origin_environment_id, request_id, destination_environment_id, destination_key,
@@ -170,27 +197,30 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
 
   const cancelExpired = Effect.fn("SupervisorInterventions.cancelExpired")(function* (
     reservation: SupervisorReservation,
+    peerSessionId?: AuthSessionId,
   ) {
-    const encoded = yield* validate(reservation);
-    const previous = yield* read(reservation, encoded);
+    const encoded = yield* validate(reservation, peerSessionId);
+    const previous = yield* read(reservation, encoded, peerSessionId);
     if (previous !== null && previous.state !== "pending") return previous;
     const now = yield* Clock.currentTimeMillis;
     if (now < reservation.expiresAtMs) {
       return yield* new SupervisorInterventionError({ reason: "not-expired" });
     }
-    return yield* cancel(reservation, encoded, previous, now);
+    return yield* cancel(reservation, encoded, previous, now, peerSessionId);
   }, sql.withTransaction);
 
   const accept = Effect.fn("SupervisorInterventions.accept")(function* (
     reservation: SupervisorReservation,
+    peerSessionId?: AuthSessionId,
   ) {
-    const encoded = yield* validate(reservation);
-    const previous = yield* read(reservation, encoded);
+    const encoded = yield* validate(reservation, peerSessionId);
+    const previous = yield* read(reservation, encoded, peerSessionId);
     if (previous === null) return yield* new SupervisorInterventionError({ reason: "not-staged" });
     if (previous.state !== "pending") return previous;
 
     const now = yield* Clock.currentTimeMillis;
-    if (now >= reservation.expiresAtMs) return yield* cancel(reservation, encoded, previous, now);
+    if (now >= reservation.expiresAtMs)
+      return yield* cancel(reservation, encoded, previous, now, peerSessionId);
     if (!host.enabled) return yield* new SupervisorInterventionError({ reason: "disabled" });
     yield* requireDestination(reservation);
 
@@ -213,3 +243,20 @@ export class SupervisorInterventions extends Context.Service<
 
 export const layer = (host: { readonly environmentId: EnvironmentId; readonly enabled: boolean }) =>
   Layer.effect(SupervisorInterventions, make(host));
+
+export const layerHost = Layer.unwrap(
+  Effect.gen(function* () {
+    const { chiefCoordination } = yield* FeatureFlags.FeatureFlags;
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    const environmentId = yield* environment.getEnvironmentId;
+    return layer({ environmentId, enabled: chiefCoordination }).pipe(
+      Layer.provide(
+        Layer.succeed(SupervisorNudgeAdmission, {
+          admit: Effect.fn("SupervisorNudgeAdmission.admit")(() =>
+            Effect.fail(new SupervisorInterventionError({ reason: "admission-unavailable" })),
+          ),
+        }),
+      ),
+    );
+  }),
+);
