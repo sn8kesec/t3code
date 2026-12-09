@@ -253,6 +253,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
     const nodeId = NodeId.make("question-node");
     const choiceValue = "provider-option-latest";
     let resolved = false;
+    let prompt = "Which verified report should I use?";
     const dispatched: unknown[] = [];
     const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
       getRuntimeResponseContext: () =>
@@ -292,7 +293,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
               {
                 id: "report",
                 header: "Report",
-                question: "Which verified report should I use?",
+                question: prompt,
                 options: [
                   {
                     label: "Use the latest",
@@ -360,6 +361,18 @@ it.effect("relays an authenticated choice to the originating runtime request exa
       expect(
         yield* Effect.flip(service.answerQuestion(owner, closedKey, question.recommendation)),
       ).toMatchObject({ reason: "not-found" });
+      const blankRequestId = RuntimeRequestId.make("runtime-question-blank");
+      prompt = " ";
+      resolved = false;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES (${blankRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+      `;
+      yield* relay.sweepQuestions();
+      expect(yield* sql`SELECT request_id FROM chief_coordination_unrouted_requests`).toEqual([
+        { request_id: blankRequestId },
+      ]);
       expect(dispatched).toHaveLength(2);
       expect(dispatched[0]).toMatchObject({
         commandId: `server:chief-question:${runtimeRequestId}:0`,

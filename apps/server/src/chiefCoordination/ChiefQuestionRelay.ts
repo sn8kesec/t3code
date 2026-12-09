@@ -59,7 +59,10 @@ const make = Effect.gen(function* () {
     )
       return false;
     const choices = question.options.map((option) => option.label);
-    if (new Set(choices).size !== choices.length || choices.some((choice) => choice.length > 120))
+    if (
+      new Set(choices).size !== choices.length ||
+      choices.some((choice) => choice.length > 120 || choice.trim().length === 0)
+    )
       return false;
     const options = question.options.map((option) => option.value ?? option.label);
     if (
@@ -77,6 +80,7 @@ const make = Effect.gen(function* () {
       .join("\n");
     if (
       question.question.length > 2000 ||
+      question.question.trim().length === 0 ||
       question.header.length > 2000 ||
       consequence.length > 2000
     )
