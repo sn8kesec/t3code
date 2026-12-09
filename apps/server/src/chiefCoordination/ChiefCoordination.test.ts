@@ -1,0 +1,180 @@
+import { expect, it } from "@effect/vitest";
+import {
+  type ChiefCoordinationQuestion,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as Coordination from "./ChiefCoordination.ts";
+
+const environmentId = EnvironmentId.make("local-environment");
+const projectId = ProjectId.make("enrolled-project");
+const chiefId = ThreadId.make("chief");
+const leadId = ThreadId.make("lead");
+const workerId = ThreadId.make("worker");
+const unrelatedId = ThreadId.make("unrelated");
+const owner = { subject: "owner" };
+const origin = { environmentId, threadId: workerId };
+const key = { originEnvironmentId: environmentId, requestId: "question-1" };
+const question = {
+  requestId: key.requestId,
+  projectId,
+  question: "Which verified report should I use?",
+  recommendation: "Use the latest",
+  consequence: "This changes the report selection.",
+  waitingOnAnswer: "The summary is waiting.",
+  choices: ["Use the latest", "Use the earlier"],
+} satisfies ChiefCoordinationQuestion;
+
+const layerFor = (enabled: boolean) =>
+  Coordination.layer({ environmentId, enabled, ownerSubject: owner.subject }).pipe(
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  );
+
+const seed = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const epoch = "2026-01-01T00:00:00.000Z";
+  yield* sql`
+    INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES (${projectId}, 'Project', '/fixture', '[]', ${epoch}, ${epoch})
+  `;
+  for (const id of [chiefId, leadId, workerId, unrelatedId]) {
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      )
+      VALUES (${id}, ${projectId}, ${id}, 'codex', 'auto', 'default', ${epoch}, ${epoch}, '{}')
+    `;
+  }
+  yield* sql`INSERT INTO chief_inbox_designation VALUES (1, ${chiefId})`;
+  yield* sql`INSERT INTO project_leads (project_id, lead_thread_id, state)
+    VALUES (${projectId}, ${leadId}, 'bound')`;
+  yield* sql`INSERT INTO project_lead_workers (project_id, thread_id, launched_by_thread_id)
+    VALUES (${projectId}, ${workerId}, ${leadId})`;
+  yield* sql`INSERT INTO chief_coordination_enrollments (project_id, enabled) VALUES (${projectId}, 1)`;
+  return sql;
+});
+
+it.effect("declines new questions while host coordination is disabled", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    expect(yield* Effect.flip(service.submitQuestion(origin, question))).toMatchObject({
+      reason: "disabled",
+    });
+    expect(yield* sql`SELECT 1 FROM chief_coordination_questions`).toEqual([]);
+    expect(yield* sql`SELECT 1 FROM chief_coordination_outbox`).toEqual([]);
+  }).pipe(Effect.provide(layerFor(false))),
+);
+
+it.effect(
+  "binds question, user answer, and acknowledgement to one request with atomic outbox writes",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* seed;
+      const service = yield* Coordination.ChiefCoordination;
+      const [opened, retried] = yield* Effect.all(
+        [service.submitQuestion(origin, question), service.submitQuestion(origin, question)],
+        { concurrency: "unbounded" },
+      );
+      expect(opened).toMatchObject({
+        state: "open",
+        originThreadId: workerId,
+        leadThreadId: leadId,
+        chiefThreadId: chiefId,
+      });
+      expect(retried).toEqual(opened);
+      expect(
+        yield* Effect.flip(service.submitQuestion(origin, { ...question, question: "Different" })),
+      ).toMatchObject({ reason: "conflict" });
+      expect(yield* Effect.flip(service.acknowledgeAnswer(origin, key))).toMatchObject({
+        reason: "conflict",
+      });
+
+      yield* sql`UPDATE chief_coordination_enrollments SET enabled = 0`;
+      const answered = yield* service.answerQuestion(owner, key, question.recommendation);
+      expect(answered).toMatchObject({
+        state: "answered",
+        decision: {
+          choice: question.recommendation,
+          decidedBy: { kind: "user", subject: owner.subject },
+        },
+      });
+      expect(yield* service.answerQuestion(owner, key, question.recommendation)).toEqual(answered);
+      expect(
+        yield* Effect.flip(service.answerQuestion(owner, key, question.choices[1])),
+      ).toMatchObject({
+        reason: "conflict",
+      });
+
+      const resolved = yield* service.acknowledgeAnswer(origin, key);
+      expect(resolved.state).toBe("resolved");
+      expect(yield* service.acknowledgeAnswer(origin, key)).toEqual(resolved);
+      expect(
+        yield* sql`
+      SELECT kind, destination_key FROM chief_coordination_outbox ORDER BY rowid
+    `,
+      ).toEqual([
+        { kind: "question-opened", destination_key: chiefId },
+        { kind: "question-answered", destination_key: workerId },
+        { kind: "question-resolved", destination_key: chiefId },
+      ]);
+    }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("rejects mismatched origins, non-owners, and answers outside the listed choices", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    expect(
+      yield* Effect.flip(service.submitQuestion({ ...origin, threadId: unrelatedId }, question)),
+    ).toMatchObject({ reason: "routing-unavailable" });
+    expect(
+      yield* Effect.flip(
+        service.submitQuestion(
+          {
+            ...origin,
+            environmentId: EnvironmentId.make("peer"),
+          },
+          question,
+        ),
+      ),
+    ).toMatchObject({ reason: "forbidden" });
+    yield* service.submitQuestion(origin, question);
+    expect(
+      yield* Effect.flip(
+        service.answerQuestion({ subject: "agent" }, key, question.recommendation),
+      ),
+    ).toMatchObject({ reason: "forbidden" });
+    expect(
+      yield* Effect.flip(service.answerQuestion(owner, key, "Arbitrary action")),
+    ).toMatchObject({ reason: "invalid-choice" });
+    yield* service.answerQuestion(owner, key, question.recommendation);
+    expect(
+      yield* Effect.flip(service.acknowledgeAnswer({ ...origin, threadId: leadId }, key)),
+    ).toMatchObject({ reason: "forbidden" });
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("rolls back a question when its outbox append fails", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    yield* sql`
+      CREATE TRIGGER reject_outbox BEFORE INSERT ON chief_coordination_outbox
+      BEGIN SELECT RAISE(ABORT, 'outbox unavailable'); END
+    `;
+    expect(yield* Effect.flip(service.submitQuestion(origin, question))).toMatchObject({
+      _tag: "SqlError",
+    });
+    expect(yield* sql`SELECT 1 FROM chief_coordination_questions`).toEqual([]);
+    yield* sql`DROP TRIGGER reject_outbox`;
+    expect((yield* service.submitQuestion(origin, question)).state).toBe("open");
+  }).pipe(Effect.provide(layerFor(true))),
+);

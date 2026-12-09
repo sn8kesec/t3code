@@ -1,0 +1,49 @@
+import * as Schema from "effect/Schema";
+
+import { EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
+
+const QuestionText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000));
+const ChoiceLabel = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120));
+const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+
+export const ChiefCoordinationRequestKey = Schema.Struct({
+  originEnvironmentId: EnvironmentId,
+  requestId: RequestId,
+});
+export type ChiefCoordinationRequestKey = typeof ChiefCoordinationRequestKey.Type;
+
+const questionFields = {
+  question: QuestionText,
+  recommendation: ChoiceLabel,
+  consequence: QuestionText,
+  waitingOnAnswer: QuestionText,
+  choices: Schema.Array(ChoiceLabel).check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+};
+
+export const ChiefCoordinationQuestion = Schema.Struct({
+  requestId: RequestId,
+  projectId: ProjectId,
+  ...questionFields,
+});
+export type ChiefCoordinationQuestion = typeof ChiefCoordinationQuestion.Type;
+
+export const ChiefCoordinationDecision = Schema.Struct({
+  choice: ChoiceLabel,
+  decidedBy: Schema.Struct({
+    kind: Schema.Literal("user"),
+    subject: Schema.String,
+  }),
+});
+export type ChiefCoordinationDecision = typeof ChiefCoordinationDecision.Type;
+
+export const ChiefCoordinationRecord = Schema.Struct({
+  ...ChiefCoordinationRequestKey.fields,
+  projectId: ProjectId,
+  originThreadId: ThreadId,
+  leadThreadId: ThreadId,
+  chiefThreadId: ThreadId,
+  question: Schema.Struct(questionFields),
+  decision: Schema.NullOr(ChiefCoordinationDecision),
+  state: Schema.Literals(["open", "answered", "resolved"]),
+});
+export type ChiefCoordinationRecord = typeof ChiefCoordinationRecord.Type;
