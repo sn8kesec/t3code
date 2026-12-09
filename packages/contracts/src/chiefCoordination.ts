@@ -14,10 +14,16 @@ export type ChiefCoordinationRequestKey = typeof ChiefCoordinationRequestKey.Typ
 
 const questionFields = {
   question: QuestionText,
-  recommendation: ChoiceLabel,
+  recommendation: Schema.NullOr(ChoiceLabel),
   consequence: QuestionText,
   waitingOnAnswer: QuestionText,
   choices: Schema.Array(ChoiceLabel).check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+  runtimeQuestion: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      values: Schema.Array(Schema.String).check(Schema.isMinLength(2), Schema.isMaxLength(5)),
+    }),
+  ),
 };
 
 export const ChiefCoordinationQuestion = Schema.Struct({
@@ -45,5 +51,27 @@ export const ChiefCoordinationRecord = Schema.Struct({
   question: Schema.Struct(questionFields),
   decision: Schema.NullOr(ChiefCoordinationDecision),
   state: Schema.Literals(["open", "answered", "resolved"]),
+  deliveryBlocked: Schema.optionalKey(Schema.Boolean),
 });
 export type ChiefCoordinationRecord = typeof ChiefCoordinationRecord.Type;
+
+export const ChiefCoordinationCardInput = Schema.Struct({ threadId: ThreadId });
+export const ChiefCoordinationAnswerInput = Schema.Struct({
+  ...ChiefCoordinationRequestKey.fields,
+  choice: ChoiceLabel,
+});
+export const ChiefCoordinationCards = Schema.Array(ChiefCoordinationRecord);
+
+export class ChiefCoordinationRpcError extends Schema.TaggedError<
+  ChiefCoordinationRpcError,
+  { readonly brand: unique symbol }
+>()("ChiefCoordinationRpcError", {
+  reason: Schema.Literals([
+    "forbidden",
+    "disabled",
+    "invalid-choice",
+    "not-found",
+    "conflict",
+    "unavailable",
+  ]),
+}) {}

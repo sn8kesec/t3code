@@ -2,15 +2,26 @@ import { expect, it } from "@effect/vitest";
 import {
   type ChiefCoordinationQuestion,
   EnvironmentId,
+  NodeId,
+  RuntimeRequestId,
+  TurnItemId,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Coordination from "./ChiefCoordination.ts";
+import * as Relay from "./ChiefQuestionRelay.ts";
 
 const environmentId = EnvironmentId.make("local-environment");
 const projectId = ProjectId.make("enrolled-project");
@@ -176,5 +187,143 @@ it.effect("rolls back a question when its outbox append fails", () =>
     expect(yield* sql`SELECT 1 FROM chief_coordination_questions`).toEqual([]);
     yield* sql`DROP TRIGGER reject_outbox`;
     expect((yield* service.submitQuestion(origin, question)).state).toBe("open");
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("only streams cards to the owner on the designated thread", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    const opened = yield* service.submitQuestion(origin, question);
+    expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
+      _tag: "Some",
+      value: [opened],
+    });
+    expect(yield* Stream.runHead(service.cards(owner, leadId))).toMatchObject({
+      _tag: "Some",
+      value: [],
+    });
+    expect(
+      yield* Effect.flip(Stream.runHead(service.cards({ subject: "agent" }, chiefId))),
+    ).toMatchObject({ reason: "forbidden" });
+    yield* service.answerQuestion(owner, key, question.recommendation);
+    yield* service.acknowledgeAnswer(origin, key);
+    expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
+      _tag: "Some",
+      value: [],
+    });
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("relays an authenticated choice to the originating runtime request exactly once", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    const runtimeRequestId = RuntimeRequestId.make("runtime-question-1");
+    const now = DateTime.makeUnsafe(0);
+    const nodeId = NodeId.make("question-node");
+    const choiceValue = "provider-option-latest";
+    let resolved = false;
+    const dispatched: unknown[] = [];
+    const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getRuntimeResponseContext: () =>
+        Effect.sync(() => ({
+          request: {
+            id: runtimeRequestId,
+            nodeId,
+            providerTurnId: null,
+            nativeRequestRef: null,
+            kind: "user_input" as const,
+            status: resolved ? ("resolved" as const) : ("pending" as const),
+            responseCapability: { type: "message" as const },
+            createdAt: now,
+            resolvedAt: resolved ? now : null,
+            ...(resolved ? { answers: { report: [choiceValue] } } : {}),
+          },
+          node: undefined,
+          session: undefined,
+          item: {
+            id: TurnItemId.make("question-item"),
+            type: "user_input_request" as const,
+            threadId: workerId,
+            runId: null,
+            nodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "waiting" as const,
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            requestId: runtimeRequestId,
+            questions: [
+              {
+                id: "report",
+                header: "Report",
+                question: "Which verified report should I use?",
+                options: [
+                  {
+                    label: "Use the latest",
+                    description: "Use the latest report.",
+                    value: choiceValue,
+                  },
+                  { label: "Use the earlier", description: "Use the previous report." },
+                ],
+                initialAnswer: choiceValue,
+              },
+            ],
+          },
+        })),
+    });
+    const engine = Layer.mock(Orchestrator.OrchestratorV2)({
+      dispatch: (command) =>
+        Effect.sync(() => {
+          dispatched.push(command);
+          resolved = true;
+          return { sequence: 1, storedEvents: [] };
+        }),
+    });
+    const layerServices = Layer.mergeAll(
+      projections,
+      engine,
+      FeatureFlags.layerTest({ chiefCoordination: true }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    );
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+      VALUES (${runtimeRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+    `;
+
+    yield* Effect.gen(function* () {
+      const relay = yield* Relay.ChiefQuestionRelay;
+      yield* relay.sweepQuestions();
+      expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
+        _tag: "Some",
+        value: [{ requestId: runtimeRequestId, state: "open" }],
+      });
+      const routed = { originEnvironmentId: environmentId, requestId: runtimeRequestId };
+      yield* service.answerQuestion(owner, routed, "Use the latest");
+      yield* relay.sweepAnswers();
+      yield* relay.sweepAnswers();
+      expect(dispatched).toEqual([
+        {
+          type: "runtime-request.respond",
+          commandId: `server:chief-question:${runtimeRequestId}`,
+          threadId: workerId,
+          requestId: runtimeRequestId,
+          answers: { report: [choiceValue] },
+        },
+      ]);
+      expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
+        _tag: "Some",
+        value: [],
+      });
+    }).pipe(Effect.provide(Relay.layer.pipe(Layer.provide(layerServices))));
   }).pipe(Effect.provide(layerFor(true))),
 );

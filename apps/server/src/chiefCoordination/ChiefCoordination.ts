@@ -2,18 +2,27 @@ import {
   ChiefCoordinationDecision,
   ChiefCoordinationQuestion,
   ChiefCoordinationRecord,
+  ChiefCoordinationRpcError,
   type ChiefCoordinationRequestKey,
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+
 const OPEN_QUESTION_LIMIT = 200;
+const CARD_PAGE_LIMIT = 20;
+export const CHIEF_ANSWER_MAX_ATTEMPTS = 5;
 
 interface HostConfiguration {
   readonly environmentId: EnvironmentId;
@@ -26,7 +35,10 @@ interface AuthenticatedOrigin {
   readonly threadId: ThreadId;
 }
 
-class CoordinationError extends Schema.TaggedError<CoordinationError>()("CoordinationError", {
+class CoordinationError extends Schema.TaggedError<
+  CoordinationError,
+  { readonly brand: unique symbol }
+>()("CoordinationError", {
   reason: Schema.Literals([
     "disabled",
     "forbidden",
@@ -57,17 +69,27 @@ interface QuestionRow {
   readonly question_json: string;
   readonly decision_json: string | null;
   readonly acknowledged_at_ms: number | null;
+  readonly delivery_blocked: number;
 }
 
 const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfiguration) {
   const sql = yield* SqlClient.SqlClient;
+  const changes = yield* PubSub.sliding<void>(1);
+  const notifyCommit = sql.afterCommit(PubSub.publish(changes, undefined).pipe(Effect.asVoid));
 
   const readQuestion = Effect.fn("ChiefCoordination.readQuestion")(function* (
     key: ChiefCoordinationRequestKey,
   ) {
     const [row] = yield* sql<QuestionRow>`
       SELECT project_id, origin_thread_id, lead_thread_id, chief_thread_id,
-        question_json, decision_json, acknowledged_at_ms
+        question_json, decision_json, acknowledged_at_ms,
+        EXISTS (
+          SELECT 1 FROM chief_coordination_outbox AS outbox
+          WHERE outbox.origin_environment_id = chief_coordination_questions.origin_environment_id
+            AND outbox.request_id = chief_coordination_questions.request_id
+            AND outbox.kind = 'question-answered' AND outbox.delivered_at_ms IS NULL
+            AND outbox.attempts >= ${CHIEF_ANSWER_MAX_ATTEMPTS}
+        ) AS delivery_blocked
       FROM chief_coordination_questions
       WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${key.requestId}
     `;
@@ -81,6 +103,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       chiefThreadId: row.chief_thread_id,
       question: yield* decodeQuestion(row.question_json),
       decision,
+      deliveryBlocked: row.delivery_blocked === 1,
       state: row.acknowledged_at_ms !== null ? "resolved" : decision === null ? "open" : "answered",
     });
   });
@@ -128,7 +151,10 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     }
     const { projectId, requestId, ...question } = yield* decodeQuestionInput(input);
     if (
-      !question.choices.includes(question.recommendation) ||
+      (question.recommendation !== null && !question.choices.includes(question.recommendation)) ||
+      (question.runtimeQuestion !== undefined &&
+        (question.runtimeQuestion.values.length !== question.choices.length ||
+          new Set(question.runtimeQuestion.values).size !== question.choices.length)) ||
       new Set(question.choices).size !== question.choices.length ||
       [question.question, question.waitingOnAnswer, question.consequence, ...question.choices].some(
         (text) => text.trim().length === 0,
@@ -195,6 +221,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       question,
       decision: null,
       state: "open",
+      deliveryBlocked: false,
     });
     const now = yield* Clock.currentTimeMillis;
     yield* sql`
@@ -207,6 +234,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         )
       `;
     yield* enqueue(record, "question-opened", record.chiefThreadId, now);
+    yield* notifyCommit;
     return record;
   }, sql.withTransaction);
 
@@ -244,6 +272,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       record.originThreadId,
       yield* Clock.currentTimeMillis,
     );
+    yield* notifyCommit;
     return answered;
   }, sql.withTransaction);
 
@@ -269,11 +298,61 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         UPDATE chief_coordination_questions SET acknowledged_at_ms = ${now}
         WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${key.requestId}
       `;
+    yield* sql`
+      UPDATE chief_coordination_outbox SET delivered_at_ms = ${now}
+      WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${key.requestId}
+        AND destination_key = ${origin.threadId} AND kind = 'question-answered'
+    `;
     yield* enqueue(resolved, "question-resolved", record.chiefThreadId, now);
+    yield* notifyCommit;
     return resolved;
   }, sql.withTransaction);
 
-  return { submitQuestion, answerQuestion, acknowledgeAnswer };
+  const listCards = Effect.fn("ChiefCoordination.listCards")(function* (
+    owner: { readonly subject: string },
+    threadId: ThreadId,
+  ) {
+    if (owner.subject !== host.ownerSubject) {
+      return yield* new CoordinationError({ reason: "forbidden" });
+    }
+    const rows = yield* sql<{ request_id: string }>`
+      SELECT request_id FROM chief_coordination_questions
+      WHERE origin_environment_id = ${host.environmentId} AND chief_thread_id = ${threadId}
+        AND acknowledged_at_ms IS NULL
+      ORDER BY created_at_ms ASC, request_id ASC
+      LIMIT ${CARD_PAGE_LIMIT}
+    `.pipe(NodeSqliteClient.readOnly);
+    return yield* Effect.forEach(rows, ({ request_id }) =>
+      requireQuestion({ originEnvironmentId: host.environmentId, requestId: request_id }),
+    );
+  });
+
+  const cards = (owner: { readonly subject: string }, threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        const load = listCards(owner, threadId);
+        return Stream.concat(
+          Stream.fromEffect(load),
+          Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => load)),
+        );
+      }),
+    );
+
+  const retryAnswer = Effect.fn("ChiefCoordination.retryAnswer")(function* (
+    rowId: number,
+    attempts: number,
+    retryAt: number,
+  ) {
+    yield* sql`
+        UPDATE chief_coordination_outbox SET attempts = attempts + 1, available_at_ms = ${retryAt}
+        WHERE rowid = ${rowId} AND kind = 'question-answered' AND origin_environment_id = ${host.environmentId}
+          AND delivered_at_ms IS NULL AND attempts = ${attempts}
+      `;
+    if (attempts + 1 === CHIEF_ANSWER_MAX_ATTEMPTS) yield* notifyCommit;
+  }, sql.withTransaction);
+
+  return { submitQuestion, answerQuestion, acknowledgeAnswer, cards, retryAnswer };
 });
 
 export class ChiefCoordination extends Context.Service<
@@ -282,3 +361,30 @@ export class ChiefCoordination extends Context.Service<
 >()("t3/chiefCoordination/ChiefCoordination") {}
 
 export const layer = (host: HostConfiguration) => Layer.effect(ChiefCoordination, make(host));
+
+export const layerHost = Layer.unwrap(
+  Effect.gen(function* () {
+    const { chiefCoordination } = yield* FeatureFlags.FeatureFlags;
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    return layer({
+      environmentId: yield* environment.getEnvironmentId,
+      enabled: chiefCoordination,
+      ownerSubject: "desktop-bootstrap",
+    });
+  }),
+);
+
+const isCoordinationError = Schema.is(CoordinationError);
+
+export const toRpcError = (error: unknown) =>
+  new ChiefCoordinationRpcError({
+    reason:
+      isCoordinationError(error) &&
+      (error.reason === "forbidden" ||
+        error.reason === "disabled" ||
+        error.reason === "invalid-choice" ||
+        error.reason === "not-found" ||
+        error.reason === "conflict")
+        ? error.reason
+        : "unavailable",
+  });

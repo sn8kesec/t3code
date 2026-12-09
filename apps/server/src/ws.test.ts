@@ -1,3 +1,4 @@
+import * as ChiefCoordination from "./chiefCoordination/ChiefCoordination.ts";
 import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -835,6 +836,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ChiefInbox.ChiefInbox)({}),
+  Layer.mock(ChiefCoordination.ChiefCoordination)({}),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
@@ -3065,21 +3067,24 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.mock(ServerBrowser.ServerBrowser)({}),
 );
 
-const chiefInboxRpcs = WsRpcGroup.omit(
+const chiefOwnerRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
     (
       tag,
     ): tag is Exclude<
       keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
-      typeof WS_METHODS.chiefInboxSet
-    > => tag !== WS_METHODS.chiefInboxSet,
+      typeof WS_METHODS.chiefInboxSet | typeof WS_METHODS.chiefCoordinationAnswer
+    > => tag !== WS_METHODS.chiefInboxSet && tag !== WS_METHODS.chiefCoordinationAnswer,
   ),
 );
 
-it.effect("requires desktop bootstrap and relay:configure for Chief designation", () =>
+it.effect("requires desktop bootstrap and relay:configure for Chief designation and answers", () =>
   Effect.gen(function* () {
     const changes: Array<ThreadId | null> = [];
     const chiefId = ThreadId.make("chief");
+    const environmentId = EnvironmentId.make("chief-host");
+    const answers: Array<string> = [];
+    const key = { originEnvironmentId: environmentId, requestId: "question-1" };
     const services = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -3093,6 +3098,30 @@ it.effect("requires desktop bootstrap and relay:configure for Chief designation"
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
       ServerSettings.layerTest(),
     ).pipe(
+      Layer.merge(
+        Layer.mock(ChiefCoordination.ChiefCoordination)({
+          answerQuestion: (owner, incomingKey, choice) =>
+            Effect.sync(() => {
+              answers.push(owner.subject);
+              return {
+                ...incomingKey,
+                chiefThreadId: chiefId,
+                leadThreadId: ThreadId.make("lead"),
+                originThreadId: ThreadId.make("worker"),
+                projectId: ProjectId.make("project"),
+                question: {
+                  question: "Which report should I use?",
+                  recommendation: "Use the latest",
+                  consequence: "Selects a report for the summary.",
+                  waitingOnAnswer: "The summary is waiting.",
+                  choices: ["Use the latest", "Use the earlier"],
+                },
+                state: "answered" as const,
+                decision: { choice, decidedBy: { kind: "user" as const, subject: owner.subject } },
+              };
+            }),
+        }),
+      ),
       Layer.merge(
         Layer.mock(ChiefInbox.ChiefInbox)({
           designate: (threadId) =>
@@ -3112,7 +3141,7 @@ it.effect("requires desktop bootstrap and relay:configure for Chief designation"
       ["desktop-bootstrap", [AuthOrchestrationReadScope], false],
       ["desktop-bootstrap", [AuthRelayConfigureScope], true],
     ] as const) {
-      const client = yield* RpcTest.makeClient(chiefInboxRpcs).pipe(
+      const client = yield* RpcTest.makeClient(chiefOwnerRpcs).pipe(
         Effect.provide(
           layerWsRpc(
             {
@@ -3128,6 +3157,17 @@ it.effect("requires desktop bootstrap and relay:configure for Chief designation"
           ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
         ),
       );
+      const response = yield* Effect.result(
+        client[WS_METHODS.chiefCoordinationAnswer]({ ...key, choice: "Use the latest" }),
+      );
+      if (allowed) {
+        assert.strictEqual(response._tag, "Success");
+      } else {
+        assert.strictEqual(response._tag, "Failure");
+        if (response._tag === "Failure") {
+          assert.strictEqual(response.failure._tag, "EnvironmentAuthorizationError");
+        }
+      }
       for (const threadId of [chiefId, null]) {
         const result = yield* Effect.result(client[WS_METHODS.chiefInboxSet]({ threadId }));
         if (allowed) assert.strictEqual(result._tag, "Success");
@@ -3140,6 +3180,7 @@ it.effect("requires desktop bootstrap and relay:configure for Chief designation"
       }
     }
     assert.deepStrictEqual(changes, [chiefId, null]);
+    assert.deepStrictEqual(answers, ["desktop-bootstrap"]);
   }).pipe(Effect.provide(layerWorkflowRpcTest)),
 );
 

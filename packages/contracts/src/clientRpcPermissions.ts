@@ -29,6 +29,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   [WS_METHODS.serverBoardRefresh]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.chiefCoordinationSubscribe]: AuthRelayConfigureScope,
+  [WS_METHODS.chiefCoordinationAnswer]: AuthRelayConfigureScope,
   [WS_METHODS.chiefInboxSet]: AuthRelayConfigureScope,
   [WS_METHODS.chiefInboxSubscribe]: AuthOrchestrationReadScope,
   // Restarts the server, as an update does.

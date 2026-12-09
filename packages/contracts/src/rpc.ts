@@ -187,6 +187,13 @@ import {
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
+import {
+  ChiefCoordinationAnswerInput,
+  ChiefCoordinationCardInput,
+  ChiefCoordinationCards,
+  ChiefCoordinationRecord,
+  ChiefCoordinationRpcError,
+} from "./chiefCoordination.ts";
 import { ChiefInboxError, ChiefInboxSetInput, ChiefInboxStatus } from "./chiefInbox.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -634,6 +641,8 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
+  chiefCoordinationSubscribe: "chiefCoordination.subscribe",
+  chiefCoordinationAnswer: "chiefCoordination.answer",
   chiefInboxSet: "chiefInbox.set",
   chiefInboxSubscribe: "chiefInbox.subscribe",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1080,6 +1089,18 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettings,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsChiefCoordinationSubscribeRpc = Rpc.make(WS_METHODS.chiefCoordinationSubscribe, {
+  payload: ChiefCoordinationCardInput,
+  success: ChiefCoordinationCards,
+  error: Schema.Union([ChiefCoordinationRpcError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsChiefCoordinationAnswerRpc = Rpc.make(WS_METHODS.chiefCoordinationAnswer, {
+  payload: ChiefCoordinationAnswerInput,
+  success: ChiefCoordinationRecord,
+  error: Schema.Union([ChiefCoordinationRpcError, EnvironmentAuthorizationError]),
 });
 
 const WsChiefInboxSetRpc = Rpc.make(WS_METHODS.chiefInboxSet, {
@@ -2613,6 +2634,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerBoardRefreshRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsChiefCoordinationSubscribeRpc,
+  WsChiefCoordinationAnswerRpc,
   WsChiefInboxSetRpc,
   WsChiefInboxSubscribeRpc,
   WsPeerLinksListRpc,
