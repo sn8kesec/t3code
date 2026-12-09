@@ -1557,6 +1557,8 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:chief-question-enrollment",
       tag: WS_METHODS.chiefQuestionEnrollment,
       staleTimeMs: 0,
+      idleTtlMs: 0,
+      refreshIntervalMs: 5_000,
     }),
     setChiefQuestionEnrollment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:set-chief-question-enrollment",

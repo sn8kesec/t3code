@@ -320,24 +320,29 @@ it.effect("relays an authenticated choice to the originating runtime request exa
     const now = DateTime.makeUnsafe(0);
     const nodeId = NodeId.make("question-node");
     const choiceValue = "provider-option-latest";
+    const blockedRequestId = RuntimeRequestId.make("runtime-question-blocked");
     let resolved = false;
+    let blockedOriginClosed = false;
     let prompt = "Which verified report should I use?";
     const dispatched: unknown[] = [];
     const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getRuntimeResponseContext: () =>
+      getRuntimeResponseContext: (_threadId, requestId) =>
         Effect.sync(() => ({
-          request: {
-            id: runtimeRequestId,
-            nodeId,
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "user_input" as const,
-            status: resolved ? ("resolved" as const) : ("pending" as const),
-            responseCapability: { type: "message" as const },
-            createdAt: now,
-            resolvedAt: resolved ? now : null,
-            ...(resolved ? { answers: { report: [choiceValue] } } : {}),
-          },
+          request:
+            blockedOriginClosed && requestId === blockedRequestId
+              ? undefined
+              : {
+                  id: requestId,
+                  nodeId,
+                  providerTurnId: null,
+                  nativeRequestRef: null,
+                  kind: "user_input" as const,
+                  status: resolved ? ("resolved" as const) : ("pending" as const),
+                  responseCapability: { type: "message" as const },
+                  createdAt: now,
+                  resolvedAt: resolved ? now : null,
+                  ...(resolved ? { answers: { report: choiceValue } } : {}),
+                },
           node: undefined,
           session: undefined,
           item: {
@@ -388,7 +393,15 @@ it.effect("relays an authenticated choice to the originating runtime request exa
             });
           }
           resolved = true;
-          return { sequence: 1, storedEvents: [] };
+          yield* sql`
+            UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
+            WHERE runtime_request_id = ${runtimeRequestId}
+          `.pipe(Effect.orDie);
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "fixture: response lost after dispatch committed",
+          });
         }),
     });
     const layerServices = Layer.mergeAll(
@@ -446,6 +459,39 @@ it.effect("relays an authenticated choice to the originating runtime request exa
       expect(
         yield* Effect.flip(service.answerQuestion(owner, closedKey, question.recommendation)),
       ).toMatchObject({ reason: "not-found" });
+      const blockedKey = { originEnvironmentId: environmentId, requestId: blockedRequestId };
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES (${blockedRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+      `;
+      yield* service.submitQuestion(origin, {
+        ...question,
+        requestId: blockedRequestId,
+        runtimeQuestion: { id: "report", values: [choiceValue, "earlier"] },
+      });
+      yield* service.answerQuestion(owner, blockedKey, question.recommendation);
+      yield* sql`
+        UPDATE chief_coordination_outbox SET attempts = ${Coordination.CHIEF_ANSWER_MAX_ATTEMPTS}
+        WHERE request_id = ${blockedRequestId} AND kind = 'question-answered'
+      `;
+      yield* relay.sweepAnswers();
+      expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
+        _tag: "Some",
+        value: [{ requestId: blockedRequestId, state: "answered", deliveryBlocked: true }],
+      });
+      blockedOriginClosed = true;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runtime_requests SET status = 'cancelled'
+        WHERE runtime_request_id = ${blockedRequestId}
+      `;
+      yield* relay.sweepAnswers();
+      expect(
+        yield* sql`
+        SELECT cancelled_at_ms IS NOT NULL AS cancelled FROM chief_coordination_outbox
+        WHERE request_id = ${blockedRequestId} AND kind = 'question-answered'
+      `,
+      ).toEqual([{ cancelled: 1 }]);
       const blankRequestId = RuntimeRequestId.make("runtime-question-blank");
       prompt = " ";
       resolved = false;
@@ -468,7 +514,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
           commandId: `server:chief-question:${runtimeRequestId}:1`,
           threadId: workerId,
           requestId: runtimeRequestId,
-          answers: { report: [choiceValue] },
+          answers: { report: choiceValue },
         },
       ]);
       expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({

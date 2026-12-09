@@ -148,22 +148,17 @@ const make = Effect.gen(function* () {
       return false;
 
     if (response.request.status === "pending") {
+      if (attempt >= ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS) return null;
       yield* engine.dispatch({
         type: "runtime-request.respond",
         commandId,
         threadId: originThreadId,
         requestId: runtimeRequestId,
-        answers: { [route.id]: [value] },
+        answers: { [route.id]: value },
       });
     } else {
       const existing = response.request.answers?.[route.id];
-      if (
-        response.request.status !== "resolved" ||
-        !Array.isArray(existing) ||
-        existing.length !== 1 ||
-        existing[0] !== value
-      )
-        return false;
+      if (response.request.status !== "resolved" || existing !== value) return false;
     }
 
     yield* coordination.acknowledgeAnswer({ environmentId, threadId: originThreadId }, card);
@@ -238,13 +233,25 @@ const make = Effect.gen(function* () {
       payload: string;
       attempts: number;
     }>`
-      SELECT rowid AS rowId, payload_json AS payload, attempts
-      FROM chief_coordination_outbox
-      WHERE origin_environment_id = ${environmentId} AND destination_environment_id = ${environmentId}
-        AND kind = 'question-answered' AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
-        AND available_at_ms <= ${now} AND attempts < ${ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS}
-        AND json_extract(payload_json, '$.question.runtimeQuestion.id') IS NOT NULL
-      ORDER BY available_at_ms, rowid
+      SELECT outbox.rowid AS rowId, outbox.payload_json AS payload, outbox.attempts
+      FROM chief_coordination_outbox AS outbox
+      JOIN chief_coordination_questions AS question
+        ON question.origin_environment_id = outbox.origin_environment_id AND question.request_id = outbox.request_id
+      WHERE outbox.origin_environment_id = ${environmentId} AND outbox.destination_environment_id = ${environmentId}
+        AND outbox.kind = 'question-answered' AND outbox.delivered_at_ms IS NULL AND outbox.cancelled_at_ms IS NULL
+        AND json_extract(outbox.payload_json, '$.question.runtimeQuestion.id') IS NOT NULL
+        AND (
+          (outbox.available_at_ms <= ${now} AND outbox.attempts < ${ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS})
+          OR NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+            JOIN orchestration_v2_projection_threads AS origin ON origin.thread_id = request.thread_id
+            WHERE request.thread_id = question.origin_thread_id AND request.runtime_request_id = question.request_id
+              AND request.kind = 'user_input' AND request.status = 'pending'
+              AND origin.archived_at IS NULL AND origin.deleted_at IS NULL AND origin.project_id = question.project_id
+              AND json_extract(origin.payload_json, '$.linkOrigin') IS NULL
+          )
+        )
+      ORDER BY outbox.available_at_ms, outbox.rowid
       LIMIT 20
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of rows) {
@@ -255,7 +262,7 @@ const make = Effect.gen(function* () {
           : yield* deliver(card, row.attempts).pipe(Effect.orElseSucceed(() => null));
       if (success === false && card !== null) {
         yield* coordination.dismiss(card.requestId, card.originThreadId);
-      } else if (success === null) {
+      } else if (success === null && row.attempts < ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS) {
         const retryAt = now + 5_000 * 2 ** row.attempts;
         yield* coordination.retryAnswer(row.rowId, row.attempts, retryAt);
       }
@@ -294,7 +301,6 @@ const make = Effect.gen(function* () {
     SELECT 1 FROM chief_coordination_outbox
     WHERE origin_environment_id = ${environmentId} AND kind = 'question-answered'
       AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
-      AND attempts < ${ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS}
       AND json_extract(payload_json, '$.question.runtimeQuestion.id') IS NOT NULL
     LIMIT 1
   `.pipe(
