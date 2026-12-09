@@ -1,5 +1,7 @@
-import { CommandId } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { CommandId, EnvironmentId } from "@t3tools/contracts";
 import { expect } from "e2e";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -76,12 +78,13 @@ test(
             const duplicate = yield* b["projects.ensureLead"]({ projectId: member.id });
             expect(local.state).toBe("bound");
             expect(duplicate.state).toBe("bound");
+            const random = yield* SecureRandom.SecureRandom;
             const request = {
-              requestId: CommandId.make(crypto.randomUUID()),
-              home: { environmentId: homeEnv, projectId: home.id },
-              member: { environmentId: memberEnv, projectId: member.id },
+              requestId: CommandId.make(yield* random.uuidV4()),
+              home: { environmentId: EnvironmentId.make(homeEnv), projectId: home.id },
+              member: { environmentId: EnvironmentId.make(memberEnv), projectId: member.id },
             };
-            const abandoned = { ...request, requestId: CommandId.make(crypto.randomUUID()) };
+            const abandoned = { ...request, requestId: CommandId.make(yield* random.uuidV4()) };
             expect(
               yield* a["projects.changeAssociation"]({
                 ...abandoned,
@@ -141,7 +144,7 @@ test(
               threadId: null,
             });
           }),
-        ),
+        ).pipe(Effect.provide(NodeCrypto.layer)),
       );
 
       await t3.open("/settings/connections");
@@ -164,10 +167,11 @@ test(
         if (grouped) {
           const parents = await browser.evaluate(
             ([homeId, memberId]) =>
-              [homeId, memberId].map((id) =>
-                Array.from(document.querySelectorAll("[data-sidebar-row]"))
-                  .find((row) => row.getAttribute("data-sidebar-row")?.endsWith(`:${id}`))
-                  ?.getAttribute("data-sidebar-parent"),
+              [homeId, memberId].map(
+                (id) =>
+                  Array.from(document.querySelectorAll("[data-sidebar-row]"))
+                    .find((row) => row.getAttribute("data-sidebar-row")?.endsWith(`:${id}`))
+                    ?.getAttribute("data-sidebar-parent") ?? null,
               ),
             [homeThread.threadId, memberThread.threadId],
           );

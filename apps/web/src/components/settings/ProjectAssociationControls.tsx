@@ -81,7 +81,7 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
     busy.current = true;
     setPending(true);
     const failure = gt("Could not link the project checkout");
-    try {
+    const run = async () => {
       if (attached !== null) {
         const detached = await change({
           environmentId: project.environmentId,
@@ -137,12 +137,15 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
       });
       if (confirmed._tag !== "Success") return reportProjectFailure(failure, confirmed);
       setSelectedKey(null);
-    } catch {
-      toastManager.add({ type: "error", title: failure });
-    } finally {
-      busy.current = false;
-      setPending(false);
-    }
+    };
+    await run()
+      .catch(() => {
+        toastManager.add({ type: "error", title: failure });
+      })
+      .finally(() => {
+        busy.current = false;
+        setPending(false);
+      });
   };
 
   const reconcile = async (
@@ -153,7 +156,7 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
     busy.current = true;
     setPending(true);
     const failure = gt("Could not reconcile the project checkout");
-    try {
+    const run = async () => {
       if (action === "cancelMember") {
         const terminal = await change({
           environmentId: request.member.environmentId,
@@ -173,12 +176,15 @@ export function ProjectAssociationControls({ project }: { readonly project: Envi
         input: { ...request, action: action === "confirm" ? "confirm" : "closeHome" },
       });
       if (result._tag !== "Success") reportProjectFailure(failure, result);
-    } catch {
-      toastManager.add({ type: "error", title: failure });
-    } finally {
-      busy.current = false;
-      setPending(false);
-    }
+    };
+    await run()
+      .catch(() => {
+        toastManager.add({ type: "error", title: failure });
+      })
+      .finally(() => {
+        busy.current = false;
+        setPending(false);
+      });
   };
 
   if (attached !== null) {
