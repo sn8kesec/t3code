@@ -251,7 +251,9 @@ it.effect("relays an authenticated choice to the originating runtime request exa
   Effect.gen(function* () {
     const sql = yield* seed;
     const service = yield* Coordination.ChiefCoordination;
-    const runtimeRequestId = RuntimeRequestId.make("runtime-question-1");
+    const runtimeRequestId = RuntimeRequestId.make(
+      "runtime-request:provider:acpRegistry:provider-turn:provider-turn%3Aprovider%3AacpRegistry%3Anative-turn%3Aprovider-instance%253Afixture-chief-inbox-acp%253Achief-inbox-fixture%253Aturn%253A2:native-request:chief-inbox-fixture%3Aelicitation%3A0:335934fe-f27b-428e-8614-5a694e8604a8",
+    );
     const now = DateTime.makeUnsafe(0);
     const nodeId = NodeId.make("question-node");
     const choiceValue = "provider-option-latest";

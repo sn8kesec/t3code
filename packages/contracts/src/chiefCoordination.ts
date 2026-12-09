@@ -4,7 +4,8 @@ import { EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const QuestionText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000));
 const ChoiceLabel = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120));
-const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+// Runtime request IDs include escaped provider, turn and native request identities.
+const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2048));
 
 export const ChiefCoordinationRequestKey = Schema.Struct({
   originEnvironmentId: EnvironmentId,
