@@ -12,7 +12,7 @@ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3too
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
-import type { AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -23,6 +23,7 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
+import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -42,6 +43,26 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { toastManager } from "./ui/toast";
+
+const chiefQuestionsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    if (
+      get(serverEnvironment.configValueAtom(environmentId))?.featureFlags?.chiefCoordination !==
+      true
+    ) {
+      return null;
+    }
+    const inbox = get(serverEnvironment.chiefInboxStatus({ environmentId, input: {} }));
+    if (inbox._tag !== "Success" || !inbox.value.canDesignate || inbox.value.threadId === null) {
+      return null;
+    }
+    const threadId = inbox.value.threadId;
+    const cards = get(
+      serverEnvironment.chiefCoordinationCards({ environmentId, input: { threadId } }),
+    );
+    return cards._tag === "Success" ? { threadId, cards: cards.value } : null;
+  }),
+);
 
 interface NotificationState extends ThreadNotificationObservation {
   readonly raw: OrchestrationV2ThreadShell;
@@ -142,8 +163,6 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
-    const active = activeThread();
     const title =
       kind === "completion"
         ? m(msg("Thread completed"))
@@ -156,6 +175,19 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
+    notify(environmentId, thread.id, thread.title, title, status, kind);
+  };
+
+  const notify = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    threadTitle: string,
+    title: string,
+    status: SidebarThreadStatus,
+    kind: ThreadNotificationKind,
+  ) => {
+    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const active = activeThread();
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -165,14 +197,14 @@ export function startThreadNotifications(
       inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
+      (active.environmentId !== environmentId || active.threadId !== threadId)
     ) {
-      const toastKey = threadKey({ environmentId, threadId: thread.id });
+      const toastKey = threadKey({ environmentId, threadId });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
         title,
-        description: thread.title,
+        description: threadTitle,
         data: {
           hideCopyButton: true,
           leadingIcon:
@@ -194,7 +226,7 @@ export function startThreadNotifications(
             toastManager.close(toastId);
             void router.navigate({
               to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
+              params: { environmentId, threadId },
             });
           },
         },
@@ -211,20 +243,20 @@ export function startThreadNotifications(
       return;
     try {
       const notification = new Notification(title, {
-        body: thread.title,
-        tag: threadNotificationTag(environmentId, thread.id),
+        body: threadTitle,
+        tag: threadNotificationTag(environmentId, threadId),
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, threadId, notification);
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         void router.navigate({
           to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: thread.id },
+          params: { environmentId, threadId },
         });
       });
     } catch {
@@ -351,8 +383,29 @@ export function startThreadNotifications(
       environmentThreadShells.delegatedUnderParentAtom,
       reobserve,
     );
+    let chiefThreadId: ThreadId | null = null;
+    let knownChiefQuestions = new Set<string>();
+    const unsubscribeChiefQuestions = registry.subscribe(
+      chiefQuestionsAtom(environmentId),
+      (snapshot) => {
+        if (snapshot === null) return;
+        const { threadId, cards } = snapshot;
+        const next = new Set(cards.map((card) => card.requestId));
+        if (
+          chiefThreadId === threadId &&
+          cards.some((card) => card.state === "open" && !knownChiefQuestions.has(card.requestId))
+        ) {
+          const threadTitle = entry.previous.get(threadId)?.thread.title ?? m(msg("Chief"));
+          notify(environmentId, threadId, threadTitle, m(msg("Input needed")), "input", "input");
+        }
+        chiefThreadId = threadId;
+        knownChiefQuestions = next;
+      },
+      { immediate: true },
+    );
     entry.unsubscribe = () => {
       unsubscribeShell();
+      unsubscribeChiefQuestions();
       unsubscribeRequests();
       unsubscribeDelegated();
       entry.gate.clear();

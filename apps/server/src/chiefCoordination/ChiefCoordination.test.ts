@@ -8,7 +8,9 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -21,6 +23,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 import * as Coordination from "./ChiefCoordination.ts";
 import * as Relay from "./ChiefQuestionRelay.ts";
 
@@ -331,19 +334,36 @@ it.effect("relays an authenticated choice to the originating runtime request exa
         getEnvironmentId: Effect.succeed(environmentId),
       }),
     );
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_runtime_requests
-        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-      VALUES (${runtimeRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
-    `;
-
     yield* Effect.gen(function* () {
       const relay = yield* Relay.ChiefQuestionRelay;
-      yield* relay.sweepQuestions();
-      expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
-        _tag: "Some",
-        value: [{ requestId: runtimeRequestId, state: "open" }],
-      });
+      const inbox = yield* ChiefInbox.ChiefInbox;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* relay.setup;
+          // Let the startup sweep finish with no pending requests. The next sweep is in five seconds.
+          yield* TestClock.adjust(1);
+          const notification = yield* service.cards(owner, chiefId).pipe(
+            Stream.filter((cards) => cards.some((card) => card.requestId === runtimeRequestId)),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES (${runtimeRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+      `;
+          yield* inbox.post(workerId, "The report selection needs an answer.");
+          expect(yield* Fiber.join(notification)).toMatchObject({
+            _tag: "Some",
+            value: [{ requestId: runtimeRequestId, state: "open" }],
+          });
+          expect(yield* Clock.currentTimeMillis).toBe(1);
+          expect(yield* sql`SELECT kind, request_id FROM chief_coordination_outbox`).toEqual([
+            { kind: "question-opened", request_id: runtimeRequestId },
+          ]);
+          expect(dispatched).toEqual([]);
+        }),
+      );
       const routed = { originEnvironmentId: environmentId, requestId: runtimeRequestId };
       yield* service.answerQuestion(owner, routed, "Use the latest");
       yield* relay.sweepAnswers();
@@ -390,6 +410,10 @@ it.effect("relays an authenticated choice to the originating runtime request exa
         _tag: "Some",
         value: [],
       });
-    }).pipe(Effect.provide(Relay.layer.pipe(Layer.provide(layerServices))));
+    }).pipe(
+      Effect.provide(
+        Relay.layer.pipe(Layer.provideMerge(ChiefInbox.layer), Layer.provide(layerServices)),
+      ),
+    );
   }).pipe(Effect.provide(layerFor(true))),
 );

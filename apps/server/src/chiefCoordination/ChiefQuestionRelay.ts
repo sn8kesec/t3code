@@ -15,6 +15,9 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -28,6 +31,7 @@ const make = Effect.gen(function* () {
   const { chiefCoordination: enabled } = yield* FeatureFlags.FeatureFlags;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
+  const inbox = yield* ChiefInbox.ChiefInbox;
   const coordination = yield* ChiefCoordination.ChiefCoordination;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -165,9 +169,12 @@ const make = Effect.gen(function* () {
     return true;
   });
 
-  const sweepQuestions = Effect.fn("ChiefQuestionRelay.sweepQuestions")(function* () {
+  const sweepQuestions = Effect.fn("ChiefQuestionRelay.sweepQuestions")(function* (arrival?: {
+    readonly senderId: ThreadId;
+    readonly chiefId: ThreadId;
+  }) {
     if (!enabled) return;
-    const after = yield* Ref.get(cursor);
+    const after = arrival === undefined ? yield* Ref.get(cursor) : "";
     const rows = yield* sql<{ threadId: string; requestId: string; projectId: string }>`
       SELECT r.thread_id AS threadId, r.runtime_request_id AS requestId, thread.project_id AS projectId
       FROM orchestration_v2_projection_runtime_requests AS r
@@ -175,6 +182,12 @@ const make = Effect.gen(function* () {
       JOIN chief_coordination_enrollments AS enrolled ON enrolled.project_id = thread.project_id
       JOIN project_leads AS lead ON lead.project_id = enrolled.project_id
       WHERE r.kind = 'user_input' AND r.status = 'pending' AND r.runtime_request_id > ${after}
+        ${
+          arrival === undefined
+            ? sql``
+            : sql`AND r.thread_id = ${arrival.senderId}
+          AND EXISTS (SELECT 1 FROM chief_inbox_designation WHERE thread_id = ${arrival.chiefId})`
+        }
         AND enrolled.enabled = 1 AND lead.state = 'bound'
         AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
         AND json_extract(thread.payload_json, '$.linkOrigin') IS NULL
@@ -196,7 +209,9 @@ const make = Effect.gen(function* () {
       LIMIT 32
     `.pipe(NodeSqliteClient.readOnly);
 
-    yield* Ref.set(cursor, rows.length === 32 ? (rows.at(-1)?.requestId ?? "") : "");
+    if (arrival === undefined) {
+      yield* Ref.set(cursor, rows.length === 32 ? (rows.at(-1)?.requestId ?? "") : "");
+    }
     for (const row of rows) {
       const captured = yield* capture(
         ThreadId.make(row.threadId),
@@ -287,7 +302,7 @@ const make = Effect.gen(function* () {
   const setup = Effect.gen(function* () {
     if (!enabled && !(yield* hasRelayWork)) return;
     const tick = sweepClosedQuestions().pipe(
-      Effect.andThen(sweepQuestions),
+      Effect.andThen(sweepQuestions()),
       Effect.andThen(sweepAnswers),
       Effect.andThen(enabled ? Effect.succeed(true) : hasRelayWork),
       Effect.catch(() =>
@@ -296,10 +311,32 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    if (!enabled) {
+      yield* forkParked(
+        tick.pipe(
+          Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (more) => !more }),
+          Effect.asVoid,
+        ),
+      );
+      return;
+    }
+
+    const reports = yield* inbox.reportArrivals;
+    const ticks = Stream.fromSchedule(Schedule.spaced("5 seconds")).pipe(
+      Stream.map(() => null),
+      Stream.prepend([null]),
+    );
     yield* forkParked(
-      tick.pipe(
-        Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (more) => !more }),
-        Effect.asVoid,
+      Stream.merge(ticks, reports).pipe(
+        Stream.runForEach((arrival) =>
+          arrival === null
+            ? Effect.asVoid(tick)
+            : sweepQuestions(arrival).pipe(
+                Effect.catch(() =>
+                  Effect.logWarning("Could not check the Chief report sender for an open question"),
+                ),
+              ),
+        ),
       ),
     );
   });
