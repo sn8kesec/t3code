@@ -5785,5 +5785,10 @@
   "879c44868ae31cbc": "Det gick inte att öppna projektets Lead",
   "e838c9a57fe889b2": "Öppna Lead",
   "a5e0ba5fc12d1189": "Lead är inte tillgänglig.",
-  "a029aa66c53e248f": "Välj projektets Lead i webb- eller skrivbordsinställningarna."
+  "a029aa66c53e248f": "Välj projektets Lead i webb- eller skrivbordsinställningarna.",
+  "63aa66fabaf6a1f6": "Chiefs inkorg · {count} olästa",
+  "eec2b41050ff45b0": "Använde Chiefs inkorg",
+  "58df7eb4d5d1b692": "Försökte använda Chiefs inkorg",
+  "1bb9cac5cdb52c1c": "Skicka en rapport till Chief",
+  "dd82cf1533021da5": "Läs Chiefs inkorg"
 }

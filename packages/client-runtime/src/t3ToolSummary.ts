@@ -1322,6 +1322,12 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
+    case "chief-inbox": {
+      label = done
+        ? resolve(msg("Used Chief's inbox"))
+        : resolve(msg("Tried to use Chief's inbox"));
+      break;
+    }
     case "thread-send": {
       const messages = countEntities(selected.map((call) => id(call.output?.messageId)));
       const threads = new Set(threadIds).size;

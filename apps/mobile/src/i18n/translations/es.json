@@ -5779,5 +5779,10 @@
   "879c44868ae31cbc": "No se pudo abrir el Lead del proyecto",
   "e838c9a57fe889b2": "Abrir Lead",
   "a5e0ba5fc12d1189": "El Lead no está disponible.",
-  "a029aa66c53e248f": "Elige el Lead del proyecto en los ajustes de la web o de escritorio."
+  "a029aa66c53e248f": "Elige el Lead del proyecto en los ajustes de la web o de escritorio.",
+  "63aa66fabaf6a1f6": "Bandeja de Chief · {count} sin leer",
+  "eec2b41050ff45b0": "Usó la bandeja de Chief",
+  "58df7eb4d5d1b692": "Intentó usar la bandeja de Chief",
+  "1bb9cac5cdb52c1c": "Enviar un informe a Chief",
+  "dd82cf1533021da5": "Leer la bandeja de Chief"
 }

@@ -13266,5 +13266,16 @@
   "f09ac584f503dbc1": "No successful update yet",
   "ba945e91f318efd5": "Until {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Milestone: {name}"
+  "f03d7b84b13f1b59": "Milestone: {name}",
+  "63aa66fabaf6a1f6": "Chief inbox · {count} unread",
+  "77c8f210153825d1": "Could not update the Chief inbox",
+  "38518c3e93f6d23a": "Threads can leave reports for Chief to read during an existing turn. Posting a report never starts a turn.",
+  "d172e54a7dc5070b": "Choose the Chief thread",
+  "30fdd31d496cf139": "Chief thread unavailable",
+  "951e30c4cd9539f3": "Clear Chief",
+  "6308a63b6f28b522": "Chief inbox",
+  "eec2b41050ff45b0": "Used Chief's inbox",
+  "58df7eb4d5d1b692": "Tried to use Chief's inbox",
+  "1bb9cac5cdb52c1c": "Post a report to Chief",
+  "dd82cf1533021da5": "Read Chief's inbox"
 }

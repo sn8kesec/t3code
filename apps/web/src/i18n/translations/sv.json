@@ -13265,5 +13265,16 @@
   "f09ac584f503dbc1": "Ingen lyckad uppdatering ännu",
   "ba945e91f318efd5": "Till {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Milstolpe: {name}"
+  "f03d7b84b13f1b59": "Milstolpe: {name}",
+  "63aa66fabaf6a1f6": "Chiefs inkorg · {count} olästa",
+  "77c8f210153825d1": "Det gick inte att uppdatera Chiefs inkorg",
+  "38518c3e93f6d23a": "Trådar kan lämna rapporter som Chief läser under en pågående tur. En rapport startar aldrig en tur.",
+  "d172e54a7dc5070b": "Välj Chief-tråd",
+  "30fdd31d496cf139": "Chief-tråden är inte tillgänglig",
+  "951e30c4cd9539f3": "Ta bort Chief-tilldelningen",
+  "6308a63b6f28b522": "Chiefs inkorg",
+  "eec2b41050ff45b0": "Använde Chiefs inkorg",
+  "58df7eb4d5d1b692": "Försökte använda Chiefs inkorg",
+  "1bb9cac5cdb52c1c": "Skicka en rapport till Chief",
+  "dd82cf1533021da5": "Läs Chiefs inkorg"
 }

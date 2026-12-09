@@ -13258,5 +13258,16 @@
   "f09ac584f503dbc1": "Aucune mise à jour réussie pour le moment",
   "ba945e91f318efd5": "Jusqu’au {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Jalon : {name}"
+  "f03d7b84b13f1b59": "Jalon : {name}",
+  "63aa66fabaf6a1f6": "Boîte de réception de Chief · {count} non lus",
+  "77c8f210153825d1": "Impossible de mettre à jour la boîte de réception de Chief",
+  "38518c3e93f6d23a": "Les fils peuvent déposer des rapports que Chief lira pendant un tour en cours. Déposer un rapport ne lance jamais de tour.",
+  "d172e54a7dc5070b": "Choisir le fil de Chief",
+  "30fdd31d496cf139": "Fil de Chief indisponible",
+  "951e30c4cd9539f3": "Retirer la désignation de Chief",
+  "6308a63b6f28b522": "Boîte de réception de Chief",
+  "eec2b41050ff45b0": "A utilisé la boîte de réception de Chief",
+  "58df7eb4d5d1b692": "A essayé d’utiliser la boîte de réception de Chief",
+  "1bb9cac5cdb52c1c": "Envoyer un rapport à Chief",
+  "dd82cf1533021da5": "Lire la boîte de réception de Chief"
 }

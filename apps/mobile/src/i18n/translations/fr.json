@@ -5779,5 +5779,10 @@
   "879c44868ae31cbc": "Impossible d’ouvrir le Lead du projet",
   "e838c9a57fe889b2": "Ouvrir le Lead",
   "a5e0ba5fc12d1189": "Le Lead n’est pas disponible.",
-  "a029aa66c53e248f": "Choisissez le Lead du projet dans les paramètres web ou de bureau."
+  "a029aa66c53e248f": "Choisissez le Lead du projet dans les paramètres web ou de bureau.",
+  "63aa66fabaf6a1f6": "Boîte de réception de Chief · {count} non lus",
+  "eec2b41050ff45b0": "A utilisé la boîte de réception de Chief",
+  "58df7eb4d5d1b692": "A essayé d’utiliser la boîte de réception de Chief",
+  "1bb9cac5cdb52c1c": "Envoyer un rapport à Chief",
+  "dd82cf1533021da5": "Lire la boîte de réception de Chief"
 }

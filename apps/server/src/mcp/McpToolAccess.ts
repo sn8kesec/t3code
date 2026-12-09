@@ -156,6 +156,28 @@ export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>)
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))), undefined);
 
+export const chiefInbox = <P, A, E, R>(
+  handle: (
+    params: P,
+    scope: McpInvocationContext.McpThreadInvocationScope,
+  ) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const scope = yield* requireThreadCaller;
+        const caller = yield* orchestratingCaller;
+        if (scope.client !== undefined || callerLinkOrigin(caller) !== undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "The Chief inbox is only available to local threads without a linked origin.",
+          });
+        }
+        return yield* handle(params, scope);
+      }),
+    undefined,
+  );
+
 export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(
     (params: P) =>

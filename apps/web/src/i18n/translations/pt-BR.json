@@ -13258,5 +13258,16 @@
   "f09ac584f503dbc1": "Nenhuma atualização bem-sucedida ainda",
   "ba945e91f318efd5": "Até {date}",
   "0da6f34a61127fea": "Close panel",
-  "f03d7b84b13f1b59": "Marco: {name}"
+  "f03d7b84b13f1b59": "Marco: {name}",
+  "63aa66fabaf6a1f6": "Caixa de entrada do Chief · {count} não lidos",
+  "77c8f210153825d1": "Não foi possível atualizar a caixa de entrada do Chief",
+  "38518c3e93f6d23a": "As conversas podem deixar relatórios para o Chief ler durante um turno em andamento. Enviar um relatório nunca inicia um turno.",
+  "d172e54a7dc5070b": "Escolher a conversa do Chief",
+  "30fdd31d496cf139": "Conversa do Chief indisponível",
+  "951e30c4cd9539f3": "Remover a designação do Chief",
+  "6308a63b6f28b522": "Caixa de entrada do Chief",
+  "eec2b41050ff45b0": "Usou a caixa de entrada do Chief",
+  "58df7eb4d5d1b692": "Tentou usar a caixa de entrada do Chief",
+  "1bb9cac5cdb52c1c": "Enviar um relatório ao Chief",
+  "dd82cf1533021da5": "Ler a caixa de entrada do Chief"
 }

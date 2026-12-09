@@ -5779,5 +5779,10 @@
   "879c44868ae31cbc": "Não foi possível abrir o Lead do projeto",
   "e838c9a57fe889b2": "Abrir Lead",
   "a5e0ba5fc12d1189": "O Lead está indisponível.",
-  "a029aa66c53e248f": "Escolha o Lead do projeto nas configurações da web ou do desktop."
+  "a029aa66c53e248f": "Escolha o Lead do projeto nas configurações da web ou do desktop.",
+  "63aa66fabaf6a1f6": "Caixa de entrada do Chief · {count} não lidos",
+  "eec2b41050ff45b0": "Usou a caixa de entrada do Chief",
+  "58df7eb4d5d1b692": "Tentou usar a caixa de entrada do Chief",
+  "1bb9cac5cdb52c1c": "Enviar um relatório ao Chief",
+  "dd82cf1533021da5": "Ler a caixa de entrada do Chief"
 }

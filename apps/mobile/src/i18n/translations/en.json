@@ -5787,5 +5787,10 @@
   "879c44868ae31cbc": "Could not open the project Lead",
   "e838c9a57fe889b2": "Open Lead",
   "a5e0ba5fc12d1189": "The Lead is unavailable.",
-  "a029aa66c53e248f": "Choose the project Lead in web or desktop settings."
+  "a029aa66c53e248f": "Choose the project Lead in web or desktop settings.",
+  "63aa66fabaf6a1f6": "Chief inbox · {count} unread",
+  "eec2b41050ff45b0": "Used Chief's inbox",
+  "58df7eb4d5d1b692": "Tried to use Chief's inbox",
+  "1bb9cac5cdb52c1c": "Post a report to Chief",
+  "dd82cf1533021da5": "Read Chief's inbox"
 }

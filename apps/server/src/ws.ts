@@ -1,4 +1,5 @@
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -111,6 +112,8 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  AuthRelayConfigureScope,
+  authScopeRequiredResponse,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -1476,6 +1479,10 @@ export const layerWsRpc = (
   Layer.effectContext(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
+      const chiefInbox = yield* ChiefInbox.ChiefInbox;
+      const canDesignateChief =
+        currentSession.subject === "desktop-bootstrap" &&
+        currentSession.scopes.includes(AuthRelayConfigureScope);
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const intakeContext = yield* Effect.context<
@@ -2952,6 +2959,19 @@ export const layerWsRpc = (
             return ServerSettings.redactServerSettingsForClient(settings, settingsClient);
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
+        [WS_METHODS.chiefInboxSet]: ({ threadId }) =>
+          canDesignateChief
+            ? chiefInbox.designate(threadId)
+            : Effect.fail(
+                new EnvironmentAuthorizationError({
+                  ...authScopeRequiredResponse(AuthRelayConfigureScope),
+                  message: "Only the local desktop owner can designate or clear Chief.",
+                }),
+              ),
+        [WS_METHODS.chiefInboxSubscribe]: () =>
+          chiefInbox.status.pipe(
+            Stream.map((status) => ({ ...status, canDesignate: canDesignateChief })),
+          ),
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({
@@ -3936,6 +3956,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const chiefInbox = yield* ChiefInbox.ChiefInbox;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4029,6 +4050,7 @@ export const layer = Layer.unwrap(
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+              Layer.provide(Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox)),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(

@@ -327,6 +327,13 @@ describe("searchSettings", () => {
 });
 
 describe("settings search targets", () => {
+  it("opens Chief inbox settings from the default scope", () => {
+    const target = getSettingsSearchTargetScope("chief-inbox")!;
+    expect(isSettingsSearchScopeAvailable(target.scope, "all")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(target.scope, "environment")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(target.scope, "project")).toBe(false);
+  });
+
   it("requires an environment for the resolved telemetry export destination", () => {
     const result = searchSettings("OpenTelemetry export").find(
       (item) => item.id === "telemetry-export",

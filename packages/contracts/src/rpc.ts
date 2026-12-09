@@ -187,6 +187,7 @@ import {
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
+import { ChiefInboxError, ChiefInboxSetInput, ChiefInboxStatus } from "./chiefInbox.ts";
 import {
   ProviderMcpSignInCompleteInput,
   ProviderMcpSignInCompleteResult,
@@ -633,6 +634,8 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
+  chiefInboxSet: "chiefInbox.set",
+  chiefInboxSubscribe: "chiefInbox.subscribe",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1077,6 +1080,18 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettings,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsChiefInboxSetRpc = Rpc.make(WS_METHODS.chiefInboxSet, {
+  payload: ChiefInboxSetInput,
+  error: Schema.Union([ChiefInboxError, EnvironmentAuthorizationError]),
+});
+
+const WsChiefInboxSubscribeRpc = Rpc.make(WS_METHODS.chiefInboxSubscribe, {
+  payload: Schema.Struct({}),
+  success: ChiefInboxStatus,
+  error: Schema.Union([ChiefInboxError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -2598,6 +2613,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerBoardRefreshRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsChiefInboxSetRpc,
+  WsChiefInboxSubscribeRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsPeerLinksLinkRpc,

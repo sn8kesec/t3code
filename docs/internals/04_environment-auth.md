@@ -43,6 +43,13 @@ model.
 
 ## Non-standard principals
 
+- **Chief inbox designation is a desktop action.** The designation RPC requires the
+  `desktop-bootstrap` subject and `relay:configure`. The desktop bootstrap grant includes that
+  scope. Local OS administration is inside the trust boundary. The inbox accepts reports from
+  live local threads and excludes threads created through
+  a peer link. Only the currently designated thread can read its inbox. The read adds attributed,
+  untrusted text to Chief's context and accepts reports from lower-mode threads. Inbox writes never
+  dispatch messages or start agent work.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes

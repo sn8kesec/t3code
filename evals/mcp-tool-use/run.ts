@@ -71,6 +71,7 @@ import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
+import { ChiefInboxToolkit } from "../../apps/server/src/mcp/toolkits/chiefInbox/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
@@ -497,6 +498,7 @@ export const normalizeToolInput = (name: string, input: unknown) => {
 // description, and schema through unchanged.
 const t3SourceTools: ReadonlyArray<Tool.Any> = [
   OrchestratorToolkit,
+  ChiefInboxToolkit,
   ThreadToolkit,
   AttachmentToolkit,
   ProjectToolkit,
@@ -1863,6 +1865,24 @@ const withProductFields = (name: string, value: unknown, child: boolean): unknow
       const running = task.status === "running" && task.next === undefined;
       return running ? { ...task, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : task;
     }
+    case "t3_chief_inbox_read":
+      return Array.isArray(value.entries)
+        ? {
+            ...value,
+            entries: value.entries.map((entry: unknown) => {
+              if (!isRecord(entry) || typeof entry.senderThreadId !== "string") return entry;
+              const { senderThreadId, ...report } = entry;
+              return {
+                ...report,
+                senderLink: formatThreadLink({
+                  environmentId: EVAL_ENVIRONMENT_ID,
+                  threadId: ThreadId.make(senderThreadId),
+                }),
+                contentLabel: Contracts.ChiefInboxContentLabel,
+              };
+            }),
+          }
+        : value;
     case "t3_thread_read":
       return { ...value, thread: linked(value.thread) };
     case "t3_thread_launch":

@@ -68,6 +68,7 @@ export interface SettingsSearchItem {
   readonly localBackendManagementOnly?: boolean;
   readonly localEnvironmentOnly?: boolean;
   readonly primaryEnvironmentOnly?: boolean;
+  readonly chiefInboxOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
@@ -93,6 +94,7 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
+  readonly hasChiefInbox?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
 }
 
@@ -301,6 +303,14 @@ export const SETTINGS_SEARCH_ITEMS = [
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),
     ],
+  },
+  {
+    id: "chief-inbox",
+    title: msg("Chief inbox"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    desktopOnly: true,
+    chiefInboxOnly: true,
   },
   {
     id: "project-defaults",
@@ -1717,6 +1727,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
       (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
+      (!item.chiefInboxOnly || availability.hasChiefInbox === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
