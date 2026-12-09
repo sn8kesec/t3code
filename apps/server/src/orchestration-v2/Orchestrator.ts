@@ -6111,15 +6111,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
     }
-    const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+    const current = yield* projects
+      .get(thread.projectId, { includeDeleted: command.repair !== undefined })
+      .pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
     if (Option.isNone(target) || target.value.deletedAt !== null) {
       return yield* reject(`cannot move to missing project ${command.projectId}.`);
     }
-    // The thread always lands in the project root, so the move must not change its cwd.
-    const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
-    if (cwd !== target.value.workspaceRoot) {
-      return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
+    const original = Option.getOrUndefined(current);
+    if (command.repair === undefined) {
+      // Regular folder adoption moves the thread to the root and must keep its cwd.
+      const cwd = thread.worktreePath ?? original?.workspaceRoot;
+      if (cwd !== target.value.workspaceRoot)
+        return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
+    } else {
+      const { previousProjectId, confirmedWorkspaceRoot, expectedWorktreePath } = command.repair;
+      if (thread.projectId !== previousProjectId || original?.deletedAt === null)
+        return yield* reject("already belongs to a registered project.");
+      if (
+        thread.worktreePath !== expectedWorktreePath ||
+        confirmedWorkspaceRoot !== target.value.workspaceRoot ||
+        (original !== undefined && original.workspaceRoot !== confirmedWorkspaceRoot)
+      )
+        return yield* reject("does not match the confirmed checkout.");
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -6130,7 +6144,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
+      payload: {
+        ...thread,
+        projectId: command.projectId,
+        worktreePath: command.repair === undefined ? null : thread.worktreePath,
+        updatedAt: now,
+      },
     });
   });
 

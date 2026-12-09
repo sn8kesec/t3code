@@ -13272,6 +13272,64 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
     }),
   );
 
+  it.effect("reattaches a thread with a missing project and keeps its checkout", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const previousProjectId = ProjectId.make("runtime-layer-missing-project");
+      const target = ProjectId.make("runtime-layer-repair-target");
+      const threadId = ThreadId.make("runtime-layer-repair-orphan");
+      const workspaceRoot = "/tmp/runtime-layer-repair-target";
+      const worktreePath = "/tmp/runtime-layer-repair-worktree";
+      yield* projects.create({
+        commandId: CommandId.make("repair-target-create"),
+        projectId: target,
+        title: "Linked project",
+        workspaceRoot,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("orphan-fixture"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        title: "Orphan",
+        modelSelection,
+        projectId: previousProjectId,
+        worktreePath,
+        branch: "work",
+        runtimeMode: "auto",
+        interactionMode: "default",
+      });
+      const mutation = {
+        type: "thread.project.adopt-folder" as const,
+        threadId,
+        projectId: target,
+        repair: {
+          previousProjectId,
+          confirmedWorkspaceRoot: workspaceRoot,
+          expectedWorktreePath: worktreePath,
+        },
+      };
+      yield* orchestrator
+        .dispatch({
+          ...mutation,
+          commandId: CommandId.make("orphan-repair-wrong-folder"),
+          repair: { ...mutation.repair, confirmedWorkspaceRoot: "/tmp/another-project" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.projectId,
+        previousProjectId,
+      );
+      yield* orchestrator.dispatch({ ...mutation, commandId: CommandId.make("orphan-repair") });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.thread.id, threadId);
+      assert.equal(projection.thread.projectId, target);
+      assert.equal(projection.thread.worktreePath, worktreePath);
+    }),
+  );
+
   it.effect("moves a thread into a project rooted at its own folder", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;

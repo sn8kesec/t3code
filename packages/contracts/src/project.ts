@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
-import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
+import { RepositoryIdentity, ScopedProjectRef, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   CommandId,
@@ -250,11 +250,45 @@ export const ReceivedProjectIcon = ForwardCompatibleUnion(projectIconMembers, "k
   ),
 );
 
+export const ProjectRepairThreadInput = Schema.Struct({
+  commandId: CommandId,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  repair: Schema.Struct({
+    previousProjectId: ProjectId,
+    confirmedWorkspaceRoot: TrimmedNonEmptyString,
+    expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  }),
+});
+
+export const PEER_LINK_PROJECT_ASSOCIATION_ROUTE = "/api/links/project-association-receipt";
+
+export const ProjectAssociationRequest = Schema.Struct({
+  requestId: CommandId.check(Schema.isMaxLength(200)),
+  home: ScopedProjectRef,
+  member: ScopedProjectRef,
+});
+export type ProjectAssociationRequest = typeof ProjectAssociationRequest.Type;
+
+export const ProjectAssociationStatus = Schema.Struct({
+  ...ProjectAssociationRequest.fields,
+  state: Schema.Literals(["reserved", "confirmed", "attached", "cancelled", "detached"]),
+  formerLeadThreadId: Schema.NullOr(ThreadId),
+});
+export type ProjectAssociationStatus = typeof ProjectAssociationStatus.Type;
+
+export class ProjectAssociationError extends Schema.TaggedError<ProjectAssociationError>()(
+  "ProjectAssociationError",
+  { requestId: CommandId, message: Schema.String },
+) {}
+
 export const Project = Schema.Struct({
   id: ProjectId,
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
+  association: Schema.optional(ProjectAssociationStatus),
+  confirmedMembers: Schema.optional(Schema.Array(ProjectAssociationRequest)),
   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
   defaultModelSelection: Schema.NullOr(ModelSelection),
@@ -287,6 +321,24 @@ export const ProjectCreatePayload = Schema.Struct({
   trackedFolders: Schema.optional(ProjectAddedFolders),
 });
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
+
+export const ProjectAssociationMutation = Schema.Union([
+  Schema.Struct({
+    ...ProjectAssociationRequest.fields,
+    action: Schema.Literals(["reserve", "attach"]),
+    leadRevision: NonNegativeInt,
+  }),
+  Schema.Struct({
+    ...ProjectAssociationRequest.fields,
+    action: Schema.Literal("createMember"),
+    project: ProjectCreatePayload,
+  }),
+  Schema.Struct({
+    ...ProjectAssociationRequest.fields,
+    action: Schema.Literals(["confirm", "cancelMember", "closeHome", "detachMember"]),
+  }),
+]);
+export type ProjectAssociationMutation = typeof ProjectAssociationMutation.Type;
 
 export const ProjectUpdatePayload = Schema.Struct({
   title: Schema.optional(TrimmedNonEmptyString),

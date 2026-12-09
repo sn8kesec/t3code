@@ -1674,14 +1674,6 @@
   "e7c56e395c084bb2": "マシンにクローン",
   "efa8a676b22fb847": "1 MB 超",
   "dbb08d8033f0a1a8": "別のマシンに追加",
-  "a679fa27ddfabfd5": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " をクローンし、git で追跡されていないローカルファイルも持ってきます。"
-  ],
   "77494a56d6315a2e": "クローンの方式",
   "1c7a3992dd8e38af": "無視されたファイルをコピー",
   "7d4bb884e519b298": "ファイルはクローンの完了後にコピーされます。node_modules のように git がフォルダーごと無視しているものは除外されます。",
@@ -13205,5 +13197,29 @@
   "eec2b41050ff45b0": "Chief の受信箱を使用しました",
   "58df7eb4d5d1b692": "Chief の受信箱を使おうとしました",
   "1bb9cac5cdb52c1c": "Chief にレポートを送信",
-  "dd82cf1533021da5": "Chief の受信箱を読む"
+  "dd82cf1533021da5": "Chief の受信箱を読む",
+  "87a58d242d7d435f": "Existing folder",
+  "5bad2b519d900317": "Register folder",
+  "cd9d1e8b3e6883b7": [
+    "Add a checkout of",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " on another machine."
+  ],
+  "2c469198d64cc6ad": "Attach \"{thread}\" to the project at {path}?",
+  "b1f5c80facd7679b": "Could not attach the thread to the project",
+  "f622551419c1d76d": "Attach to project",
+  "68724c9d948acbc1": "This machine cannot register a linked checkout.",
+  "16f943e5f31f069f": "Could not link the project checkout",
+  "d24d93d9f0371803": "Could not unlink the project checkout",
+  "d904e93ff475dc14": "Could not update the home project",
+  "84040e118e6c5d09": "Choose a checkout to link",
+  "71e74efffd88774f": "Unlink checkout",
+  "bb4c58dafc7dc882": "Link checkout",
+  "a5e0ba5fc12d1189": "The Lead is unavailable.",
+  "1a0367f08cd18171": "以前のリード"
 }

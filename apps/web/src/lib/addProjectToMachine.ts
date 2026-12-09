@@ -5,16 +5,19 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentId,
-  ProjectCloneSnapshot,
-  ProjectId,
-  ScopedProjectRef,
+import {
+  CommandId,
+  type ProjectAssociationRequest,
+  type EnvironmentId,
+  type ProjectCloneSnapshot,
+  type ProjectId,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
 
 import { m } from "../i18n/messages";
+import { randomUUID } from "./utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 import { environmentProjectClonesAtom } from "../state/projectClones";
@@ -41,10 +44,24 @@ export interface AddProjectToMachineInput {
   readonly subdirectory: string;
   readonly target: { readonly environmentId: EnvironmentId; readonly label: string };
   readonly projectId: ProjectId;
+  readonly home?: ScopedProjectRef;
   readonly title: string;
   readonly remoteUrl: string;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
+}
+
+async function confirmProjectAssociation(request: ProjectAssociationRequest) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    projectEnvironment.changeAssociation,
+    {
+      environmentId: request.home.environmentId,
+      input: { ...request, action: "confirm" },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") throw new Error(failureMessage(result));
 }
 
 function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
@@ -113,6 +130,56 @@ export function dismissProjectFileCopy(ref: ScopedProjectRef) {
  * caller decides whether to open it and show progress in the composer.
  */
 export async function addProjectToMachine(input: AddProjectToMachineInput): Promise<ProjectId> {
+  let association: ProjectAssociationRequest | undefined;
+  if (input.home !== undefined) {
+    const home = input.home;
+    const lead = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.getLead,
+      {
+        environmentId: home.environmentId,
+        input: { projectId: home.projectId },
+      },
+      { reportFailure: false },
+    );
+    if (lead._tag === "Failure") throw new Error(failureMessage(lead));
+    const request = {
+      requestId: CommandId.make(randomUUID()),
+      home,
+      member: { environmentId: input.target.environmentId, projectId: input.projectId },
+    };
+    const reserved = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.changeAssociation,
+      {
+        environmentId: home.environmentId,
+        input: { ...request, action: "reserve", leadRevision: lead.value.revision },
+      },
+      { reportFailure: false },
+    );
+    if (reserved._tag === "Failure") throw new Error(failureMessage(reserved));
+    association = { ...request, requestId: reserved.value.requestId };
+  }
+  if (input.remoteUrl.length === 0) {
+    if (association === undefined)
+      throw new Error(m(msg("This machine cannot register a linked checkout.")));
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.changeAssociation,
+      {
+        environmentId: input.target.environmentId,
+        input: {
+          ...association,
+          action: "createMember",
+          project: { title: input.title, workspaceRoot: input.destinationPath },
+        },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") throw new Error(failureMessage(result));
+    await confirmProjectAssociation(association);
+    return input.projectId;
+  }
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -140,6 +207,7 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
       environmentId: input.target.environmentId,
       input: {
         projectId: input.projectId,
+        ...(association === undefined ? {} : { association }),
         title: input.title,
         createdAt: new Date().toISOString(),
         remoteUrl: input.remoteUrl,
@@ -162,6 +230,7 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
       setFileCopy(requestedKey, null);
     }
   }
+  if (association !== undefined) await confirmProjectAssociation(association);
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
   if (reads.length === 0) return projectId;
 

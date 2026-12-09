@@ -13,6 +13,8 @@ import {
   RuntimeRequestId,
   NodeId,
   type ProjectId,
+  type ProjectAssociationRequest,
+  type ProjectAssociationStatus,
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
@@ -39,6 +41,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { insertProjectAssociation, readProjectAssociation } from "./ProjectAssociations.ts";
 import {
   backupProjectLeadDecision,
   readProjectLead,
@@ -255,11 +258,17 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    readonly memberAssociation?: ProjectAssociationRequest;
     readonly restoreThreadId?: ThreadId;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
   >;
+  readonly commitProjectAssociation: <E>(input: {
+    readonly projectId: ProjectId;
+    readonly requestId: CommandId;
+    readonly change: Effect.Effect<ProjectAssociationStatus, E>;
+  }) => Effect.Effect<ProjectAssociationStatus, E | EventSinkV2Error>;
   readonly commitRejectedProjectCommand: (input: {
     readonly commandId: CommandId;
     readonly projectId: ProjectId;
@@ -1162,8 +1171,18 @@ const layerBase: Layer.Layer<
             const event = yield* eventStore.appendProjectEvent(input.event);
             yield* projectStore.apply(event);
             if (event.type === "project.created") {
+              const association = input.memberAssociation;
+              if (association !== undefined) {
+                if (association.member.projectId !== input.projectId)
+                  return yield* Effect.fail("The association belongs to a different project.");
+                yield* insertProjectAssociation(sql, association, {
+                  side: "member",
+                  state: "attached",
+                });
+              }
               yield* sql`
-                INSERT INTO project_leads (project_id, state) VALUES (${input.projectId}, 'eligible')
+                INSERT INTO project_leads (project_id, state)
+                VALUES (${input.projectId}, ${association === undefined ? "eligible" : "suppressed"})
                 ON CONFLICT (project_id) DO NOTHING
               `;
             } else if (event.type === "project.deleted") {
@@ -1220,6 +1239,54 @@ const layerBase: Layer.Layer<
         return { receipt: result.receipt, committed: result.event !== undefined };
       },
     );
+
+    const commitProjectAssociation: EventSinkV2Shape["commitProjectAssociation"] = Effect.fn(
+      "orchestrationV2.EventSink.commitProjectAssociation",
+    )(function* <E>(input: {
+      readonly projectId: ProjectId;
+      readonly requestId: CommandId;
+      readonly change: Effect.Effect<ProjectAssociationStatus, E>;
+    }) {
+      const { projectId, requestId } = input;
+      const writeError = (cause: unknown) => new EventSinkWriteError({ eventCount: 1, cause });
+      const result = yield* commitThenPublish(
+        [],
+        Effect.gen(function* () {
+          const previous = yield* readProjectAssociation(sql, requestId).pipe(
+            Effect.mapError(writeError),
+          );
+          const status = yield* input.change;
+          const wasVisible = previous?.state === "attached" || previous?.state === "confirmed";
+          const isVisible = status.state === "attached" || status.state === "confirmed";
+          if (previous?.state === status.state || (!wasVisible && !isVisible)) return { status };
+          const row = yield* projectStore.get(projectId).pipe(Effect.mapError(writeError));
+          if (Option.isNone(row)) return { status };
+
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const event = yield* eventStore
+            .appendProjectEvent({
+              eventId: EventId.make(`project-association:${requestId}:${status.state}`),
+              commandId: CommandId.make(`project-association:${requestId}:${status.state}`),
+              causationEventId: null,
+              correlationId: requestId,
+              metadata: {},
+              aggregateKind: "project",
+              aggregateId: projectId,
+              type: "project.meta-updated",
+              occurredAt: now,
+              payload: { projectId, updatedAt: now },
+            })
+            .pipe(Effect.mapError(writeError));
+          yield* projectStore.apply(event).pipe(Effect.mapError(writeError));
+          return { status, event };
+        }),
+        (committed) =>
+          committed.event === undefined
+            ? Effect.void
+            : eventStore.publishCommitted([committed.event]),
+      ).pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(writeError(cause)) }));
+      return result.status;
+    });
 
     const commitRejectedProjectCommandEffect = Effect.fn(
       "orchestrationV2.EventSink.commitRejectedProjectCommand",
@@ -1534,6 +1601,7 @@ const layerBase: Layer.Layer<
               new EventSinkWriteError({ commandId: input.commandId, eventCount: 1, cause }),
           ),
         ),
+      commitProjectAssociation,
       commitRejectedProjectCommand: (input) =>
         commitRejectedProjectCommandEffect(input).pipe(
           Effect.mapError(

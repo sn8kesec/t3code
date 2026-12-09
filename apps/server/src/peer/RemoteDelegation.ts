@@ -20,6 +20,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { sharesProjectHome } from "../orchestration-v2/ProjectAssociations.ts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -195,10 +196,10 @@ const make = Effect.gen(function* () {
     // The project's own identity is a one-minute cache that reads blank when
     // cold, so resolve it here, as the other side's t3_project_list does.
     const key =
-      here === undefined
+      here === undefined || here.association !== undefined
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
+    if (key === undefined && here?.association === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
         message: "Pass target.projectId: this thread's project has no repository to match there.",
@@ -213,7 +214,13 @@ const make = Effect.gen(function* () {
           limit: 100,
         });
       matches.push(
-        ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
+        ...listed.projects.filter(
+          (project) =>
+            project.archivedAt == null &&
+            (here?.association === undefined
+              ? project.repositoryIdentity?.canonicalKey === key
+              : sharesProjectHome(here, project)),
+        ),
       );
       cursor = listed.nextCursor;
     }
@@ -221,9 +228,11 @@ const make = Effect.gen(function* () {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
-        matches.length === 0
-          ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
-          : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
+        matches.length === 0 && here?.association !== undefined
+          ? "There is no linked checkout of this project on that environment. Ask the owner to register and link it first."
+          : matches.length === 0
+            ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
+            : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
   });
 

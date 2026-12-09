@@ -9,6 +9,9 @@ import {
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
+  Project,
+  NonNegativeInt,
+  type ProjectId,
   RuntimeMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -27,6 +30,8 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import { sharesProjectHome } from "../orchestration-v2/ProjectAssociations.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 
 // Match local waits: return before MCP client timeouts and T3 Connect's ~100 s idle drop.
@@ -90,6 +95,11 @@ const isRuntimeMode = Schema.is(RuntimeMode);
 
 const linkStorageFailure = (error: PeerLinkError) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+
+const PeerProjectList = Schema.Struct({
+  projects: Schema.Array(Project),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+});
 
 /** The linked environment a call names, or nothing when it names this one. */
 export const remoteTarget = (scope: Scope, environmentId: EnvironmentId | undefined) =>
@@ -185,6 +195,48 @@ const make = Effect.gen(function* () {
         code: "invalid_request",
         message: "A launch in a linked environment cannot carry attachments yet.",
       });
+    }
+    if (
+      toolName === "t3_thread_launch" &&
+      args.scratch !== true &&
+      args.projectId === undefined &&
+      caller !== undefined
+    ) {
+      const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const here = Option.isNone(projects)
+        ? undefined
+        : Option.getOrUndefined(
+            yield* projects.value.getById(caller.projectId).pipe(Effect.mapError(unavailable)),
+          );
+      const match = (project: Project) =>
+        project.archivedAt == null &&
+        (here?.association !== undefined
+          ? sharesProjectHome(here, project)
+          : here?.repositoryIdentity != null &&
+            here.repositoryIdentity.canonicalKey === project.repositoryIdentity?.canonicalKey);
+      const choices: ProjectId[] = [];
+      let cursor: number | null = here === undefined ? null : 0;
+      while (cursor !== null && choices.length < 2) {
+        const page: typeof PeerProjectList.Type = yield* peers.call({
+          environmentId,
+          tool: "t3_project_list",
+          arguments: { cursor, limit: 100 },
+          limits,
+          success: PeerProjectList,
+        });
+        choices.push(...page.projects.filter(match).map((project) => project.id));
+        cursor = page.nextCursor;
+      }
+      if (choices.length !== 1) {
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message:
+            choices.length === 0
+              ? "No matching checkout is registered on that environment. Pass its projectId or ask the owner to link the project first."
+              : "Several checkouts match on that environment. Pass the destination projectId.",
+        });
+      }
+      args.projectId = choices[0];
     }
     if (typeof args.clientRequestId === "string") {
       args.clientRequestId = yield* scopedRequestId(scope.requestNamespace, args.clientRequestId);

@@ -2,6 +2,7 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { projectLeadTarget } from "@t3tools/client-runtime/state/project-grouping";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
@@ -130,10 +131,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     ),
   );
   const [pathOverride, setPathOverride] = useState<string | null>(null);
-  const destinationPath = pathOverride ?? defaultPath;
+  const destinationPath = pathOverride ?? (sourceUrl ? defaultPath : "");
 
   const capabilities = source?.serverConfig?.environment.capabilities;
-  const canListFiles = capabilities?.ignoredFileListing === true;
+  const canListFiles = sourceUrl.length > 0 && capabilities?.ignoredFileListing === true;
   const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
@@ -230,7 +231,15 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       scopeProjectRef(target.environmentId, requestedId),
     );
     try {
+      const home = projectLeadTarget(project);
+      const homeEnvironment = environments.find(
+        (environment) => environment.environmentId === home.environmentId,
+      );
+      const supportsAssociation =
+        homeEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true &&
+        targetEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true;
       const projectId = await addProjectToMachine({
+        ...(supportsAssociation ? { home } : {}),
         source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
         subdirectory: projectSubdirectory(
           project.repositoryIdentity?.rootPath,
@@ -277,8 +286,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             </DialogTitle>
             <DialogDescription>
               <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
+                Add a checkout of{" "}
+                <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> on another
+                machine.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -298,7 +308,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </div>
               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- git command name */}
-                <span>git clone</span>
+                <span>{sourceUrl ? "git clone" : gt("Existing folder")}</span>
                 <span className="flex w-full items-center">
                   <span className="h-px flex-1 bg-border" />
                   <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
@@ -351,25 +361,29 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <Label>
-                <T>Clone over</T>
-              </Label>
-              {sshUrl && httpsUrl ? (
-                <ToggleGroup
-                  aria-label={gt("Clone protocol")}
-                  value={protocol ? [protocol] : []}
-                  onValueChange={(next) => {
-                    const value = next[0];
-                    if (value === "ssh" || value === "https") setProtocol(value);
-                  }}
-                >
-                  <Toggle value="ssh">SSH</Toggle>
-                  <Toggle value="https">HTTPS</Toggle>
-                </ToggleGroup>
-              ) : null}
-              <span className="truncate font-mono text-muted-foreground text-xs">{remoteUrl}</span>
-            </div>
+            {sourceUrl ? (
+              <div className="flex flex-col gap-1.5">
+                <Label>
+                  <T>Clone over</T>
+                </Label>
+                {sshUrl && httpsUrl ? (
+                  <ToggleGroup
+                    aria-label={gt("Clone protocol")}
+                    value={protocol ? [protocol] : []}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value === "ssh" || value === "https") setProtocol(value);
+                    }}
+                  >
+                    <Toggle value="ssh">SSH</Toggle>
+                    <Toggle value="https">HTTPS</Toggle>
+                  </ToggleGroup>
+                ) : null}
+                <span className="truncate font-mono text-muted-foreground text-xs">
+                  {remoteUrl}
+                </span>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-path`}>
@@ -493,9 +507,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <Button type="submit" disabled={unavailable || submitting}>
               {submitting
                 ? gt("Starting…")
-                : target
-                  ? gt("Clone to {machine}", { machine: target.label })
-                  : gt("Clone to machine")}
+                : !sourceUrl
+                  ? gt("Register folder")
+                  : target
+                    ? gt("Clone to {machine}", { machine: target.label })
+                    : gt("Clone to machine")}
             </Button>
           </DialogFooter>
         </form>

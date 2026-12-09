@@ -1674,14 +1674,6 @@
   "e7c56e395c084bb2": "Auf Rechner klonen",
   "efa8a676b22fb847": "Über 1 MB",
   "dbb08d8033f0a1a8": "Zu einem anderen Rechner hinzufügen",
-  "a679fa27ddfabfd5": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " klonen und die lokalen Dateien mitnehmen, die git nicht verfolgt."
-  ],
   "77494a56d6315a2e": "Klonen über",
   "1c7a3992dd8e38af": "Ignorierte Dateien kopieren",
   "7d4bb884e519b298": "Dateien werden nach dem Klonen kopiert. Ordner, die git komplett ignoriert, etwa node_modules, werden ausgelassen.",
@@ -13269,5 +13261,29 @@
   "eec2b41050ff45b0": "Chief-Posteingang verwendet",
   "58df7eb4d5d1b692": "Versucht, den Chief-Posteingang zu verwenden",
   "1bb9cac5cdb52c1c": "Bericht an Chief senden",
-  "dd82cf1533021da5": "Chief-Posteingang lesen"
+  "dd82cf1533021da5": "Chief-Posteingang lesen",
+  "87a58d242d7d435f": "Existing folder",
+  "5bad2b519d900317": "Register folder",
+  "cd9d1e8b3e6883b7": [
+    "Add a checkout of",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " on another machine."
+  ],
+  "2c469198d64cc6ad": "Attach \"{thread}\" to the project at {path}?",
+  "b1f5c80facd7679b": "Could not attach the thread to the project",
+  "f622551419c1d76d": "Attach to project",
+  "68724c9d948acbc1": "This machine cannot register a linked checkout.",
+  "16f943e5f31f069f": "Could not link the project checkout",
+  "d24d93d9f0371803": "Could not unlink the project checkout",
+  "d904e93ff475dc14": "Could not update the home project",
+  "84040e118e6c5d09": "Choose a checkout to link",
+  "71e74efffd88774f": "Unlink checkout",
+  "bb4c58dafc7dc882": "Link checkout",
+  "a5e0ba5fc12d1189": "The Lead is unavailable.",
+  "1a0367f08cd18171": "Ehemaliger Lead"
 }

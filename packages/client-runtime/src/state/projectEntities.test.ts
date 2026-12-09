@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, type ServerConfig } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  type OrchestrationV2ShellSnapshot,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -12,7 +18,7 @@ const remoteEnvironmentId = EnvironmentId.make("remote");
 
 function makeHarness(withConfig = true) {
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make({
+    Atom.make<OrchestrationV2ShellSnapshot | null>({
       ...v2ShellSnapshot,
       projects: [
         { ...v2Project, title: "No project" },
@@ -53,6 +59,48 @@ function makeHarness(withConfig = true) {
   });
   return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
 }
+
+it("only accepts a member claim confirmed by the authenticated home", () => {
+  const { registry, projects, snapshotAtom } = makeHarness(false);
+  try {
+    const request = {
+      requestId: CommandId.make("request"),
+      home: { environmentId, projectId: v2Project.id },
+      member: { environmentId: remoteEnvironmentId, projectId: v2Project.id },
+    };
+    const member = projects.projectAtom(request.member);
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      projects: [
+        { ...v2Project, association: { ...request, state: "attached", formerLeadThreadId: null } },
+      ],
+    });
+    expect(registry.get(member)?.associationVerified).toBe(false);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      projects: [
+        {
+          ...v2Project,
+          confirmedMembers: [
+            { ...request, member: { ...request.member, projectId: ProjectId.make("another") } },
+          ],
+        },
+      ],
+    });
+    expect(registry.get(member)?.associationVerified).toBe(false);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      projects: [{ ...v2Project, confirmedMembers: [request] }],
+    });
+    expect(registry.get(member)?.associationVerified).toBe(true);
+    registry.set(snapshotAtom(environmentId), null);
+    expect(registry.get(member)?.associationVerified).toBe(true);
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, projects: [] });
+    expect(registry.get(member)?.associationVerified).toBe(false);
+  } finally {
+    registry.dispose();
+  }
+});
 
 describe("project scratch identity", () => {
   it("waits for enabled project configs and ignores a disabled environment with no config", () => {

@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   OrchestrationDispatchCommandError,
@@ -328,6 +328,24 @@ describe("ProjectCloneTracker", () => {
       });
       expect(harness.cloned).toEqual([owner]);
       expect(yield* tracker.get(projectId)).toBeNull();
+      const associated = yield* tracker
+        .start(
+          {
+            ...startInput,
+            association: {
+              requestId: CommandId.make("clone-association"),
+              home: {
+                environmentId: EnvironmentId.make("home"),
+                projectId: ProjectId.make("original"),
+              },
+              member: { environmentId: EnvironmentId.make("destination"), projectId },
+            },
+          },
+          hooks,
+        )
+        .pipe(Effect.flip);
+      expect(associated.message).toContain("Link the existing checkout instead");
+      expect(harness.cloned).toEqual([owner]);
     }).pipe(Effect.provide(harness.layer));
   });
 
