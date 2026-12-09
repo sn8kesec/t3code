@@ -321,28 +321,29 @@ it.effect("relays an authenticated choice to the originating runtime request exa
     const nodeId = NodeId.make("question-node");
     const choiceValue = "provider-option-latest";
     const blockedRequestId = RuntimeRequestId.make("runtime-question-blocked");
-    let resolved = false;
-    let blockedOriginClosed = false;
+    const resolved = new Map<string, string | readonly string[]>();
+    const closed = new Set<string>();
     let prompt = "Which verified report should I use?";
     const dispatched: unknown[] = [];
     const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
       getRuntimeResponseContext: (_threadId, requestId) =>
         Effect.sync(() => ({
-          request:
-            blockedOriginClosed && requestId === blockedRequestId
-              ? undefined
-              : {
-                  id: requestId,
-                  nodeId,
-                  providerTurnId: null,
-                  nativeRequestRef: null,
-                  kind: "user_input" as const,
-                  status: resolved ? ("resolved" as const) : ("pending" as const),
-                  responseCapability: { type: "message" as const },
-                  createdAt: now,
-                  resolvedAt: resolved ? now : null,
-                  ...(resolved ? { answers: { report: choiceValue } } : {}),
-                },
+          request: closed.has(requestId)
+            ? undefined
+            : {
+                id: requestId,
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input" as const,
+                status: resolved.has(requestId) ? ("resolved" as const) : ("pending" as const),
+                responseCapability: { type: "message" as const },
+                createdAt: now,
+                resolvedAt: resolved.has(requestId) ? now : null,
+                ...(resolved.has(requestId)
+                  ? { answers: { report: resolved.get(requestId) } }
+                  : {}),
+              },
           node: undefined,
           session: undefined,
           item: {
@@ -361,7 +362,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
             startedAt: now,
             completedAt: null,
             updatedAt: now,
-            requestId: runtimeRequestId,
+            requestId,
             questions: [
               {
                 id: "report",
@@ -392,7 +393,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
               cause: "fixture: transient rejection",
             });
           }
-          resolved = true;
+          resolved.set(runtimeRequestId, choiceValue);
           yield* sql`
             UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
             WHERE runtime_request_id = ${runtimeRequestId}
@@ -447,6 +448,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
       yield* relay.sweepAnswers();
       yield* TestClock.adjust("5 seconds");
       yield* relay.sweepAnswers();
+      yield* TestClock.adjust("10 seconds");
       yield* relay.sweepAnswers();
       const closedRequestId = RuntimeRequestId.make("runtime-question-closed-elsewhere");
       const closedKey = { originEnvironmentId: environmentId, requestId: closedRequestId };
@@ -480,7 +482,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
         _tag: "Some",
         value: [{ requestId: blockedRequestId, state: "answered", deliveryBlocked: true }],
       });
-      blockedOriginClosed = true;
+      closed.add(blockedRequestId);
       yield* sql`
         UPDATE orchestration_v2_projection_runtime_requests SET status = 'cancelled'
         WHERE runtime_request_id = ${blockedRequestId}
@@ -492,9 +494,43 @@ it.effect("relays an authenticated choice to the originating runtime request exa
         WHERE request_id = ${blockedRequestId} AND kind = 'question-answered'
       `,
       ).toEqual([{ cancelled: 1 }]);
+      for (const corrupt of [true, false]) {
+        const terminalId = RuntimeRequestId.make(
+          corrupt ? "runtime-question-corrupt" : "runtime-question-legacy",
+        );
+        const terminalKey = { originEnvironmentId: environmentId, requestId: terminalId };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests
+            (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+          VALUES (${terminalId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+        `;
+        yield* service.submitQuestion(origin, {
+          ...question,
+          requestId: terminalId,
+          runtimeQuestion: { id: "report", values: [choiceValue, "Use the earlier"] },
+        });
+        yield* service.answerQuestion(owner, terminalKey, question.recommendation);
+        yield* sql`
+          UPDATE chief_coordination_outbox
+          SET attempts = ${Coordination.CHIEF_ANSWER_MAX_ATTEMPTS},
+            payload_json = CASE WHEN ${corrupt ? 1 : 0} = 1 THEN '{}' ELSE payload_json END
+          WHERE request_id = ${terminalId} AND kind = 'question-answered'
+        `;
+        resolved.set(terminalId, [choiceValue]);
+        yield* sql`
+          UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
+          WHERE runtime_request_id = ${terminalId}
+        `;
+        yield* relay.sweepAnswers();
+        expect(
+          yield* sql`
+          SELECT cancelled_at_ms IS NOT NULL AS cancelled, delivered_at_ms IS NOT NULL AS delivered
+          FROM chief_coordination_outbox WHERE request_id = ${terminalId} AND kind = 'question-answered'
+        `,
+        ).toEqual([{ cancelled: corrupt ? 1 : 0, delivered: corrupt ? 0 : 1 }]);
+      }
       const blankRequestId = RuntimeRequestId.make("runtime-question-blank");
       prompt = " ";
-      resolved = false;
       yield* sql`
         INSERT INTO orchestration_v2_projection_runtime_requests
           (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)

@@ -418,7 +418,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     retryAt: number,
   ) {
     yield* sql`
-        UPDATE chief_coordination_outbox SET attempts = attempts + 1, available_at_ms = ${retryAt}
+        UPDATE chief_coordination_outbox
+        SET attempts = MIN(attempts + 1, ${CHIEF_ANSWER_MAX_ATTEMPTS}), available_at_ms = ${retryAt}
         WHERE rowid = ${rowId} AND kind = 'question-answered' AND origin_environment_id = ${host.environmentId}
           AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL AND attempts = ${attempts}
       `;
