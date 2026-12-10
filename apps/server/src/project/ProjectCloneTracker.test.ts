@@ -62,6 +62,10 @@ function makeHarness(options?: {
               remoteUrl: input.remoteUrl ?? "",
               repository: null,
             })),
+        normalizeDestination: (destination) =>
+          Effect.succeed(
+            destination.startsWith("~/") ? `/home/me/${destination.slice(2)}` : destination,
+          ),
         discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
       }),
     ),
@@ -317,6 +321,18 @@ describe("ProjectCloneTracker", () => {
         tracker.start({ ...startInput, destinationPath: "/workspace/other" }, hooks),
       );
       expect(String(elsewhere)).toContain("not empty");
+      expect(owned).toEqual([projectId, ProjectId.make("project-2"), projectId]);
+      const home = yield* tracker.start(
+        { ...startInput, destinationPath: "~/workspace/t3code" },
+        {
+          ...hooks,
+          ownedCheckout: () => Effect.succeed("/home/me/workspace/t3code"),
+        },
+      );
+      expect(home).toMatchObject({
+        cwd: "/home/me/workspace/t3code",
+        alreadyCloned: true,
+      });
     }).pipe(Effect.provide(harness.layer));
   });
 

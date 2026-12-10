@@ -186,6 +186,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const unavailable =
     project === null ||
     target === null ||
+    linksLoading ||
     (canListFiles && allIgnoredFiles.data === null && allIgnoredFiles.error === null);
   const toggleFile = (file: ProjectIgnoredFile, checked: boolean) => {
     const next = new Map(selectedFiles);
@@ -228,7 +229,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   };
 
   const submit = async () => {
-    if (!project || !target || submitting || linksLoading) return;
+    if (!project || !target || submitting || unavailable) return;
     if (destinationPath.trim().length === 0) {
       setError(gt("Choose a folder on the other machine."));
       return;
@@ -528,7 +529,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <Button type="button" variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={unavailable || submitting || linksLoading}>
+            <Button type="submit" disabled={unavailable || submitting}>
               {submitting
                 ? gt("Starting…")
                 : !sourceUrl

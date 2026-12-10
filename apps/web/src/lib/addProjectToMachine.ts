@@ -241,7 +241,9 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
   if (reads.length > 0)
     void (async () => {
-      const clone = await waitForClone(input.target.environmentId, projectId);
+      const clone = started.value.alreadyCloned
+        ? true
+        : await waitForClone(input.target.environmentId, projectId);
       if (!clone) {
         setFileCopy(copyKey, null);
         return;

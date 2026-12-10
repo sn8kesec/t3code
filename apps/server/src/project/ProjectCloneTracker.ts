@@ -80,10 +80,6 @@ const DONE_RETENTION = "30 seconds";
 // keeps showing the last transfer speed as if data were still arriving.
 const STALL_AFTER = "20 seconds";
 
-function trimTrailingSeparators(value: string): string {
-  return value.length > 1 ? value.replace(/[\\/]+$/, "") : value;
-}
-
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
   const end = splitsSurrogatePair(text, maxLength - 1) ? maxLength - 2 : maxLength - 1;
@@ -297,28 +293,32 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({
           SourceControlRepositoryError: Effect.fn("ProjectCloneTracker.ownCheckout")(
             function* (error) {
-              const owned = hooks.ownedCheckout
-                ? yield* hooks.ownedCheckout(input.projectId)
-                : null;
+              // A tracked clone that is running, failed or cancelled does not own a finished checkout.
+              const tracked = (yield* Ref.get(clones)).get(input.projectId);
               if (
-                owned === null ||
-                trimTrailingSeparators(owned) !==
-                  trimTrailingSeparators(input.destinationPath.trim())
-              )
+                (tracked !== undefined && tracked.snapshot.phase !== "done") ||
+                !error.detail.includes("is not empty") ||
+                !hooks.ownedCheckout
+              ) {
                 return yield* error;
-              return null;
+              }
+              const owned = yield* hooks.ownedCheckout(input.projectId);
+              const destination = yield* repositories.normalizeDestination(input.destinationPath);
+              if (owned === null || owned !== destination) return yield* error;
+              return owned;
             },
           ),
         }),
       );
-      if (prepared === null) {
-        const cwd = input.destinationPath.trim();
+      if (typeof prepared === "string") {
         return {
           projectId: input.projectId,
-          cwd,
+          cwd: prepared,
           remoteUrl:
-            SourceControlRepositoryService.redactRemoteUrl(input.remoteUrl?.trim() ?? "") || cwd,
+            SourceControlRepositoryService.redactRemoteUrl(input.remoteUrl?.trim() ?? "") ||
+            prepared,
           repository: null,
+          alreadyCloned: true,
         };
       }
       const startedAt = yield* nowIso;

@@ -207,6 +207,7 @@ describe("AddProjectToMachineDialog", () => {
     project.setup(PROJECT);
     snapshots.mockReturnValue([]);
     clone.mockClear();
+    using _reset = { [Symbol.dispose]: () => linksLoading.set(false) };
     linksLoading.set(true);
     await using screen = await render(<AddProjectToMachineDialogHost />);
 
@@ -214,6 +215,7 @@ describe("AddProjectToMachineDialog", () => {
     await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
     await userEvent.keyboard("{Enter}");
     expect(clone).not.toHaveBeenCalled();
+    await expect.element(screen.getByRole("button", { name: /^Clone/ })).toBeDisabled();
 
     await act(() => linksLoading.set(false));
     await userEvent.keyboard("{Enter}");
