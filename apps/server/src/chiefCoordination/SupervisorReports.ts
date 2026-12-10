@@ -14,14 +14,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { forkParked } from "../serverActivation.ts";
-import { ChiefDelivery, SupervisorReport } from "./reportRecords.ts";
+import { ChiefDelivery, insertChiefReport, SupervisorReport } from "./reportRecords.ts";
 
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
 
@@ -109,21 +107,36 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
     yield* inbox.deliverReport({ report, senderId: senderThreadId, text });
   });
 
-  /** Queues a report for Chief. A report already queued or sent stays as it is. */
-  const queueForChief = Effect.fn("SupervisorReports.queueForChief")(function* (
-    delivery: ChiefDelivery,
-    state: "pending" | "covered" = "pending",
-  ) {
+  const queueForChief = (delivery: ChiefDelivery, state?: "pending" | "covered") =>
+    insertChiefReport(sql, delivery, state);
+
+  /** Shows Supervisor an open question card as a decision report. */
+  const queueQuestion = Effect.fn("SupervisorReports.queueQuestion")(function* (question: {
+    readonly requestId: string;
+    readonly projectId: ProjectId;
+    readonly leadThreadId: ThreadId;
+    readonly text: string;
+  }) {
     const now = yield* Clock.currentTimeMillis;
-    yield* sql`
-      INSERT OR IGNORE INTO chief_coordination_outbox (
-        origin_environment_id, request_id, destination_environment_id, destination_key,
-        kind, payload_json, created_at_ms, available_at_ms, delivered_at_ms
-      ) VALUES (
-        ${environmentId}, ${delivery.reportId}, ${environmentId}, 'chief', 'report-chief',
-        ${yield* encodeDelivery(delivery)}, ${now}, ${now}, ${state === "covered" ? now : null}
-      )
-    `;
+    const reportId = `question:${question.requestId}`;
+    yield* insertRow({
+      reportId,
+      kind: "report-supervisor",
+      payload: yield* encodeSupervisorReport({
+        originEnvironmentId: environmentId,
+        reportId,
+        projectId: question.projectId,
+        leadThreadId: question.leadThreadId,
+        kind: "decision",
+        flag: "costa-decision",
+        text: question.text,
+        submittedAtMs: now,
+        mode: "live",
+      }),
+      now,
+      delivered: false,
+    });
+    yield* sql.afterCommit(PubSub.publish(flagged, undefined).pipe(Effect.asVoid));
   });
 
   /** What an earlier submission with this ID said, and the receipt it was given. */
@@ -309,23 +322,20 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
     yield* Effect.forEach(rows, deliverOne, { discard: true });
   });
 
-  const hasWork = Effect.map(pendingDeliveries(Number.MAX_SAFE_INTEGER), (rows) => rows.length > 0);
+  const hasPendingDeliveries = Effect.map(
+    pendingDeliveries(Number.MAX_SAFE_INTEGER),
+    (rows) => rows.length > 0,
+  );
 
-  // With coordination off, only what was already accepted for delivery still goes out.
-  const setup = Effect.gen(function* () {
-    if (!host.enabled && !(yield* hasWork)) return;
-    const tick = deliverPending().pipe(
-      Effect.andThen(host.enabled ? Effect.succeed(true) : hasWork),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not deliver project reports", { cause }).pipe(Effect.as(true)),
-      ),
-    );
-    yield* forkParked(
-      tick.pipe(Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (more) => !more })),
-    );
-  });
-
-  return { submit, postToChief, queueForChief, flaggedReports, deliverPending, setup };
+  return {
+    submit,
+    postToChief,
+    queueForChief,
+    queueQuestion,
+    flaggedReports,
+    deliverPending,
+    hasPendingDeliveries,
+  };
 });
 
 export class SupervisorReports extends Context.Service<
@@ -345,8 +355,4 @@ export const layerHost = Layer.unwrap(
       enabled: chiefCoordination,
     });
   }),
-);
-
-export const layerMaintenance = Layer.effectDiscard(
-  SupervisorReports.use((reports) => reports.setup),
 );

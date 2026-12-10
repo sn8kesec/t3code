@@ -17,12 +17,14 @@ import {
   projectId,
   seed,
 } from "./supervisorFixture.ts";
+import * as Coordination from "./ChiefCoordination.ts";
 import * as Operations from "./SupervisorOperations.ts";
 import * as Reports from "./SupervisorReports.ts";
 import * as Route from "./SupervisorRoute.ts";
 
 const host = { environmentId, enabled: true };
 const layerTest = Operations.layer(host).pipe(
+  Layer.provideMerge(Coordination.layer({ ...host, ownerSubject: "owner" })),
   Layer.provideMerge(Reports.layer(host)),
   Layer.provideMerge(Route.layer({ ...host, liveEnabled: true })),
   Layer.provideMerge(ChiefInbox.layer),

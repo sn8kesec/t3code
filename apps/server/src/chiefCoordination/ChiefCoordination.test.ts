@@ -26,6 +26,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 import * as Coordination from "./ChiefCoordination.ts";
 import * as Relay from "./ChiefQuestionRelay.ts";
+import * as Reports from "./SupervisorReports.ts";
+import * as Route from "./SupervisorRoute.ts";
 
 const environmentId = EnvironmentId.make("local-environment");
 const projectId = ProjectId.make("enrolled-project");
@@ -48,6 +50,13 @@ const question = {
 
 const layerFor = (enabled: boolean) =>
   Coordination.layer({ environmentId, enabled, ownerSubject: owner.subject }).pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        Reports.layer({ environmentId, enabled }),
+        Route.layer({ environmentId, enabled, liveEnabled: true }),
+      ),
+    ),
+    Layer.provideMerge(ChiefInbox.layer),
     Layer.provideMerge(SqlitePersistence.layerMemory),
   );
 
@@ -562,5 +571,38 @@ it.effect("relays an authenticated choice to the originating runtime request exa
         Relay.layer.pipe(Layer.provideMerge(ChiefInbox.layer), Layer.provide(layerServices)),
       ),
     );
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("holds a card on a healthy live route until it is released, then closes its report", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    yield* sql`
+      INSERT INTO auth_sessions (session_id, subject, scopes, method, client_device_type, issued_at, expires_at)
+      VALUES ('supervisor', 'supervisor-service', '[]', 'bearer-access-token', 'bot',
+        '2026-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')
+    `;
+    yield* sql`
+      UPDATE chief_coordination_enrollments SET route_mode = 'live',
+        route_environment_id = ${environmentId}, route_lead_thread_id = ${leadId},
+        supervisor_peer_session_id = 'supervisor'
+    `;
+    yield* service.submitQuestion(origin, question);
+    const cards = Stream.runHead(service.cards(owner, chiefId)).pipe(
+      Effect.map((head) => (head._tag === "Some" ? head.value : [])),
+    );
+    const report = sql<{ id: string; closed: number }>`
+      SELECT request_id AS id, closed_at_ms IS NOT NULL AS closed
+      FROM chief_coordination_outbox WHERE kind = 'report-supervisor'
+    `;
+    expect(yield* cards).toEqual([]);
+    expect(yield* report).toEqual([{ id: `question:${key.requestId}`, closed: 0 }]);
+
+    yield* service.release(key.requestId);
+    expect(yield* cards).toMatchObject([{ requestId: key.requestId, state: "open" }]);
+    yield* service.answerQuestion(owner, key, question.recommendation);
+    yield* service.acknowledgeAnswer(origin, key);
+    expect(yield* report).toEqual([{ id: `question:${key.requestId}`, closed: 1 }]);
   }).pipe(Effect.provide(layerFor(true))),
 );

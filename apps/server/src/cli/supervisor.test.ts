@@ -33,7 +33,7 @@ const isolated = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 supervisor",
   (it) => {
-    it.effect("issues a principal and moves a project onto and off the shadow route", () =>
+    it.effect("issues a principal and moves a project through shadow, live and off", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -89,8 +89,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             "--principal",
             principal.sessionId,
           );
-        // Nothing in this build can turn on live delivery.
+        // Live delivery needs both flags.
         expect((yield* Effect.exit(set("live")))._tag).toBe("Failure");
+        const flagged = (flags: string) =>
+          set("live").pipe(
+            Effect.provideService(HostProcess.Environment, { T3CODE_FEATURE_FLAGS: flags }),
+          );
+        expect((yield* Effect.exit(flagged("chief_coordination")))._tag).toBe("Failure");
+        yield* flagged("chief_coordination,supervisor_live_route");
+        expect(yield* decodeJson(yield* lastOutput)).toMatchObject([{ mode: "live" }]);
         yield* set("shadow");
         expect(yield* decodeJson(yield* lastOutput)).toMatchObject([
           { projectId: "project", mode: "shadow", health: "healthy" },

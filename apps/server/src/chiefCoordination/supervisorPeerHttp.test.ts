@@ -18,6 +18,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { layerEnvironmentAuth } from "../peer/PeerLinks.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
+import * as Coordination from "./ChiefCoordination.ts";
 import * as Interventions from "./SupervisorInterventions.ts";
 import * as Operations from "./SupervisorOperations.ts";
 import * as Reports from "./SupervisorReports.ts";
@@ -74,6 +75,7 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
         Interventions.layer(host).pipe(Layer.provide(admission)),
         Operations.layer(host),
       ).pipe(
+        Layer.provideMerge(Coordination.layer({ ...host, ownerSubject: "owner" })),
         Layer.provideMerge(Reports.layer(host)),
         Layer.provideMerge(Route.layer({ ...host, liveEnabled: true })),
         Layer.provideMerge(ChiefInbox.layer),

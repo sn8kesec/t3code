@@ -263,3 +263,18 @@ it.effect("answers a repeated stage with the reservation's current state", () =>
     }).pipe(Effect.provide(openDatabase(dbPath)));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("lets only one of clearing the route and accepting the reminder win", () =>
+  Effect.gen(function* () {
+    const { dbPath, reservation } = yield* makeFixture;
+    yield* Effect.gen(function* () {
+      const service = yield* Interventions.SupervisorInterventions;
+      const routes = yield* Route.SupervisorRoute;
+      const sql = yield* SqlClient.SqlClient;
+      yield* service.stage(reservation);
+      yield* routes.clear(projectId);
+      expect(yield* service.accept(reservation)).toEqual({ state: "cancelled" });
+      expect(yield* sql`SELECT 1 FROM fixture_admissions`).toEqual([]);
+    }).pipe(Effect.provide(openDatabase(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

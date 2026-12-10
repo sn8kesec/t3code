@@ -20,13 +20,15 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { type ChiefDelivery, SupervisorProposal, SupervisorReport } from "./reportRecords.ts";
+import * as ChiefCoordination from "./ChiefCoordination.ts";
+import { deliveryOfReport, SupervisorProposal, SupervisorReport } from "./reportRecords.ts";
 import * as SupervisorReports from "./SupervisorReports.ts";
 import * as SupervisorRoute from "./SupervisorRoute.ts";
 
 const SWEEP_LIMIT = 50;
 const EVIDENCE_LIMIT = 50;
 const PROPOSAL_WINDOW_MS = 5 * 60 * 1000;
+const QUESTION_PREFIX = "question:";
 
 export class SupervisorOperationError extends Schema.TaggedError<SupervisorOperationError>()(
   "SupervisorOperationError",
@@ -62,6 +64,7 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
   const sql = yield* SqlClient.SqlClient;
   const reports = yield* SupervisorReports.SupervisorReports;
   const routes = yield* SupervisorRoute.SupervisorRoute;
+  const coordination = yield* ChiefCoordination.ChiefCoordination;
   const { environmentId } = host;
 
   const requireEnabled = host.enabled
@@ -252,21 +255,8 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
     }
   });
 
-  const fromReport = (
-    report: typeof SupervisorReport.Type,
-    reason: SupervisorEscalationReason,
-  ): ChiefDelivery => ({
-    originEnvironmentId: environmentId,
-    reportId: report.reportId,
-    projectId: report.projectId,
-    leadThreadId: report.leadThreadId,
-    senderThreadId: report.leadThreadId,
-    flag: report.flag,
-    forwardedBy: "supervisor",
-    reason,
-    text: report.text,
-    ...(report.pullRequest === undefined ? {} : { pullRequest: report.pullRequest }),
-  });
+  const fromReport = (report: typeof SupervisorReport.Type, reason: SupervisorEscalationReason) =>
+    deliveryOfReport(report, "supervisor", reason);
 
   /** One alert for two reports, whichever order they are named in. */
   const escalateConflict = Effect.fn("SupervisorOperations.escalateConflict")(function* (
@@ -328,6 +318,11 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
     }
     const existing = yield* chiefState(reportId);
     if (existing !== null) return { reportId, state: existing };
+    // A question already has its card, which is the one place Chief answers it.
+    if (reportId.startsWith(QUESTION_PREFIX)) {
+      yield* coordination.release(reportId.slice(QUESTION_PREFIX.length));
+      return { reportId, state: "delivered" as const };
+    }
     if (item.cancelled) {
       return yield* new SupervisorOperationError({ reason: "cancelled", state: "cancelled" });
     }

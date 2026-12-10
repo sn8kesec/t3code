@@ -107,7 +107,7 @@ const routeStatusCommand = Command.make("status", {
 const routeSetCommand = Command.make("set", {
   ...authLocationFlags,
   projectId: projectArgument,
-  mode: Argument.Literals("mode", ["shadow"]),
+  mode: Argument.Literals("mode", ["shadow", "live"]),
   lead: Flag.String("lead").pipe(
     Flag.withSchema(ThreadId),
     Flag.withDescription("The project's bound Lead thread."),

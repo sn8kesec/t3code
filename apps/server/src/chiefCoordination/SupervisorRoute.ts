@@ -16,7 +16,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { SUPERVISOR_SESSION_SUBJECT } from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { SupervisorProposal, SupervisorReport } from "./reportRecords.ts";
+import {
+  deliveryOfReport,
+  insertChiefReport,
+  SupervisorProposal,
+  SupervisorReport,
+} from "./reportRecords.ts";
 
 interface HostConfiguration {
   readonly environmentId: EnvironmentId;
@@ -25,7 +30,7 @@ interface HostConfiguration {
 }
 
 const messages = {
-  disabled: "Chief coordination is off on this host.",
+  disabled: "Chief coordination, or its live route, is off on this host.",
   forbidden: "Only a project Lead or the designated Chief can read project routes.",
   "project-unavailable": "That project does not exist.",
   "lead-unavailable":
@@ -175,13 +180,62 @@ const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguratio
     return [yield* status(ProjectId.make(lead.projectId))];
   });
 
+  /**
+   * Hands a live route's open work back to Chief. Nothing is deleted: the server's worker delivers
+   * what is queued here, and releases the held question cards.
+   */
+  const rollBack = Effect.fn("SupervisorRoute.rollBack")(function* (projectId: ProjectId) {
+    const now = yield* Clock.currentTimeMillis;
+    yield* sql`
+      UPDATE chief_coordination_outbox SET cancelled_at_ms = ${now}
+      WHERE origin_environment_id = ${host.environmentId} AND kind = 'supervisor-nudge'
+        AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
+        AND json_extract(payload_json, '$.projectId') = ${projectId}
+    `;
+    yield* sql`
+      UPDATE chief_coordination_interventions SET state = 'cancelled'
+      WHERE environment_id = ${host.environmentId} AND state = 'pending'
+        AND json_extract(reservation_json, '$.projectId') = ${projectId}
+    `;
+    // Flagged reports go back whether or not they were accepted; routine ones only if never taken.
+    // A question's card comes back instead of an inbox entry.
+    const open = yield* sql<{ payload: string }>`
+      SELECT payload_json AS payload FROM chief_coordination_outbox
+      WHERE origin_environment_id = ${host.environmentId} AND kind = 'report-supervisor'
+        AND json_extract(payload_json, '$.projectId') = ${projectId}
+        AND json_extract(payload_json, '$.mode') = 'live'
+        AND closed_at_ms IS NULL AND cancelled_at_ms IS NULL
+        AND request_id NOT LIKE 'question:%'
+        AND (json_extract(payload_json, '$.flag') <> 'none' OR delivered_at_ms IS NULL)
+      ORDER BY created_at_ms, rowid
+    `;
+    for (const row of open) {
+      const report = yield* decodeSupervisorReport(row.payload);
+      yield* insertChiefReport(sql, deliveryOfReport(report, "host", "route-cleared"));
+    }
+    yield* sql`
+      UPDATE chief_coordination_questions SET held_until_ms = 0
+      WHERE origin_environment_id = ${host.environmentId} AND project_id = ${projectId}
+        AND held_until_ms IS NOT NULL
+    `;
+    yield* sql`
+      UPDATE chief_coordination_outbox SET cancelled_at_ms = ${now}
+      WHERE origin_environment_id = ${host.environmentId} AND kind = 'report-supervisor'
+        AND json_extract(payload_json, '$.projectId') = ${projectId}
+        AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
+    `;
+  });
+
   // Only the host operator's CLI calls this. No client RPC or agent tool changes a route.
   const set = Effect.fn("SupervisorRoute.set")(function* (input: {
     readonly projectId: ProjectId;
-    readonly mode: "shadow";
+    readonly mode: "shadow" | "live";
     readonly leadThreadId: ThreadId;
     readonly principalSessionId: AuthSessionId;
   }) {
+    if (input.mode === "live" && !(host.enabled && host.liveEnabled)) {
+      return yield* new SupervisorRouteError({ reason: "disabled" });
+    }
     const row = yield* readRoute(input.projectId);
     if (row.projectExists === 0) {
       return yield* new SupervisorRouteError({ reason: "project-unavailable" });
@@ -204,6 +258,16 @@ const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguratio
     `;
     if (principal === undefined) {
       return yield* new SupervisorRouteError({ reason: "principal-unavailable" });
+    }
+    if (row.mode === "live" && input.mode === "shadow") yield* rollBack(input.projectId);
+    // Shadow copies already reached Chief, so going live must not replay them to Supervisor.
+    if (row.mode === "shadow" && input.mode === "live") {
+      yield* sql`
+        UPDATE chief_coordination_outbox SET cancelled_at_ms = ${now}
+        WHERE origin_environment_id = ${host.environmentId} AND kind = 'report-supervisor'
+          AND json_extract(payload_json, '$.projectId') = ${input.projectId}
+          AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
+      `;
     }
     // `enabled` and `questions_enabled` belong to question routing and keep their values.
     yield* sql`
@@ -231,6 +295,7 @@ const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguratio
 
   // The principal stays bound so that it can still read how its reservations ended.
   const clear = Effect.fn("SupervisorRoute.clear")(function* (projectId: ProjectId) {
+    if ((yield* readRoute(projectId)).mode === "live") yield* rollBack(projectId);
     const now = yield* Clock.currentTimeMillis;
     yield* sql`
       UPDATE chief_coordination_enrollments SET
