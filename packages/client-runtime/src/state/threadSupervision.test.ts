@@ -10,6 +10,12 @@ const thread = (id: string, supervisor?: string, pinned = false) => ({
   id: ThreadId.make(id),
   supervisorThreadId: supervisor === undefined ? undefined : ThreadId.make(supervisor),
   pinnedAt: pinned ? "2026-01-01T00:00:00.000Z" : null,
+  archivedAt: null as string | null,
+  lineage: {
+    rootThreadId: ThreadId.make(id),
+    parentThreadId: null,
+    relationshipToParent: null,
+  },
 });
 
 const ids = (threads: ReadonlyArray<{ readonly id: ThreadId }>) => threads.map((t) => t.id);
@@ -71,6 +77,13 @@ describe("nestSupervisedThreads", () => {
     });
   });
 
+  it("never moves the root thread, and still nests under it", () => {
+    const root = thread("chief", "boss", true);
+    expect(
+      nest({ root, pinned: [thread("boss", undefined, true), root, thread("child", "chief")] }),
+    ).toMatchObject({ pinned: ["boss", "chief"], nested: { "environment-1:chief": ["child"] } });
+  });
+
   it("keeps a link inside its environment", () => {
     const elsewhere = { ...thread("child", "chief"), environmentId: EnvironmentId.make("other") };
     expect(nest({ pinned: [thread("chief", undefined, true)], active: [elsewhere] })).toMatchObject(
@@ -93,6 +106,15 @@ describe("supervisorCandidates", () => {
   it("keeps the current supervisor after it is unpinned", () => {
     const child = thread("child", "loose");
     expect(ids(supervisorCandidates(child, [...threads, child]))).toEqual(["chief", "loose"]);
+  });
+
+  it("ignores archived threads, as the server does", () => {
+    const at = "2026-01-02T00:00:00.000Z";
+    const archivedPin = { ...thread("archived", undefined, true), archivedAt: at };
+    const archivedChild = { ...thread("old-child", "loose"), archivedAt: at };
+    expect(
+      ids(supervisorCandidates(threads[2]!, [...threads, archivedPin, archivedChild])),
+    ).toEqual(["chief"]);
   });
 
   it("offers nothing to a thread that supervises another", () => {

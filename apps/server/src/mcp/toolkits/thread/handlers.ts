@@ -424,7 +424,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
   ),
   t3_thread_organize: McpToolAccess.writesThreads(
-    (input) => [input.threadId, input.supervisorThreadId],
+    (input) => [
+      input.threadId,
+      input.action === "set_supervisor" ? input.supervisorThreadId : undefined,
+    ],
     (input) =>
       Effect.gen(function* () {
         const { threads, projection, caller } = yield* readThread(input.threadId);

@@ -381,15 +381,16 @@ function sortThreadsForListV2<
   return sortActiveThreadsByOrderKey(threads);
 }
 
-export function getThreadListV2OrderedSection(input: {
+interface ThreadListV2LiveInput {
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly section: "pinned" | "active";
-  readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
-}): EnvironmentThreadShell[] {
+}
+
+/** The unparked threads by section, with supervised ones set aside under their supervisor. */
+export function getThreadListV2LiveSections(input: ThreadListV2LiveInput) {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const live = input.threads.filter((thread) => {
     if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
@@ -408,12 +409,21 @@ export function getThreadListV2OrderedSection(input: {
     }
     return true;
   });
-  // A row listed under its supervisor has no place of its own to move.
-  const threads = nestSupervisedThreads({
+  return nestSupervisedThreads({
     pinned: live.filter((thread) => thread.pinnedAt != null),
     active: live.filter((thread) => thread.pinnedAt == null),
     working: [],
-  })[input.section];
+  });
+}
+
+export function getThreadListV2OrderedSection(
+  input: ThreadListV2LiveInput & {
+    readonly section: "pinned" | "active";
+    readonly pendingOrder?: PendingThreadOrder | null;
+  },
+): EnvironmentThreadShell[] {
+  // A row listed under its supervisor has no place of its own to move.
+  const threads = getThreadListV2LiveSections(input)[input.section];
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)

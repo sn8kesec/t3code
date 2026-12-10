@@ -542,6 +542,7 @@ function useSidebarThreads(input: {
   });
 
   const { snoozedThreads, settledThreads } = partition;
+  const chief = findPinnedChief(partition.pinnedThreads);
   const {
     pinned: pinnedThreads,
     active: activeThreads,
@@ -551,8 +552,8 @@ function useSidebarThreads(input: {
     pinned: partition.pinnedThreads,
     active: partition.activeThreads,
     working: partition.workingThreads,
+    root: chief,
   });
-  const chief = findPinnedChief(pinnedThreads);
   const movablePins =
     chief === undefined ? pinnedThreads : pinnedThreads.filter((thread) => thread !== chief);
 

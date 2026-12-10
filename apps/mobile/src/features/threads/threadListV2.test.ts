@@ -35,6 +35,7 @@ import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
 import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
+  getThreadListV2LiveSections,
   getThreadListV2OrderedSection,
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2SnoozeMenuSelection,
@@ -2014,6 +2015,9 @@ describe("supervised threads", () => {
   it("leaves a nested thread out of the order the user can move", () => {
     const active = getThreadListV2OrderedSection({ threads, section: "active", now: NOW });
     expect(active.map((thread) => thread.id)).toEqual([loose.id]);
+    // The Arrange sheet uses this to tell a nested thread from a parked one.
+    const { nestedBySupervisorKey } = getThreadListV2LiveSections({ threads, now: NOW });
+    expect([...nestedBySupervisorKey.values()].flat()).toEqual([supervised]);
   });
 
   it("offers supervisors only where the server supports the link", () => {

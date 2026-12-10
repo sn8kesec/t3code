@@ -35,6 +35,7 @@ import {
   type ThreadMoveDestination,
 } from "./threadOrder";
 import {
+  getThreadListV2LiveSections,
   getThreadListV2OrderedSection,
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
@@ -214,7 +215,9 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
     };
     const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
-    const visible = new Set([...pinned, ...active].map(keyOf));
+    // Supervised threads are not arranged here, and are not parked either.
+    const nested = [...getThreadListV2LiveSections(shared).nestedBySupervisorKey.values()].flat();
+    const visible = new Set([...pinned, ...active, ...nested].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
     );
