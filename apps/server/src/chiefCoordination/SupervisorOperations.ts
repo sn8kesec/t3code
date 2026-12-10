@@ -71,13 +71,17 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
     ? Effect.void
     : Effect.fail(new SupervisorOperationError({ reason: "disabled" }));
 
+  // A cleared route keeps the principal's ID, so that it can still read how its items ended.
   const requireBinding = Effect.fn("SupervisorOperations.requireBinding")(function* (
     principal: AuthSessionId,
     projectId: ProjectId,
+    ended = false,
   ) {
     const [bound] = yield* sql`
       SELECT 1 FROM chief_coordination_enrollments
       WHERE project_id = ${projectId} AND supervisor_peer_session_id = ${principal}
+        AND (${ended ? 1 : 0} = 1
+          OR (route_mode IS NOT NULL AND route_environment_id = ${environmentId}))
     `;
     if (bound === undefined) return yield* new SupervisorOperationError({ reason: "forbidden" });
   });
@@ -101,7 +105,8 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
     `;
     if (row === undefined) return yield* new SupervisorOperationError({ reason: "not-found" });
     const report = yield* decodeReport(row.payload);
-    yield* requireBinding(principal, report.projectId);
+    // A closed or cancelled report can only be read: every write below checks again.
+    yield* requireBinding(principal, report.projectId, row.closed === 1 || row.cancelled === 1);
     return {
       report,
       rowId: row.rowId,
@@ -130,6 +135,7 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
         AND report.delivered_at_ms IS NULL AND report.cancelled_at_ms IS NULL
         AND report.closed_at_ms IS NULL
         AND route.supervisor_peer_session_id = ${principal} AND route.route_mode IS NOT NULL
+        AND route.route_environment_id = ${environmentId}
       ORDER BY report.created_at_ms, report.rowid
       LIMIT ${SWEEP_LIMIT}
     `;
@@ -269,7 +275,15 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
     const low = yield* readReport(principal, lowId);
     const high = yield* readReport(principal, highId);
     if (yield* proposed(`proposal:${key}`)) return { reportId: key, state: "proposed" as const };
-    if (low.report.mode === "shadow" || high.report.mode === "shadow") {
+    const shadow = low.report.mode === "shadow" || high.report.mode === "shadow";
+    const existing = shadow ? null : yield* chiefState(key);
+    if (existing !== null) return { reportId: key, state: existing };
+    if (low.closed || high.closed) {
+      return yield* new SupervisorOperationError({ reason: "closed", state: "closed" });
+    }
+    if (shadow) {
+      yield* requireBinding(principal, low.report.projectId);
+      yield* requireBinding(principal, high.report.projectId);
       yield* propose(`proposal:${key}`, {
         projectId: low.report.projectId,
         operation: "escalate",
@@ -279,8 +293,6 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
       });
       return { reportId: key, state: "proposed" as const };
     }
-    const existing = yield* chiefState(key);
-    if (existing !== null) return { reportId: key, state: existing };
     yield* requireLive(low.report.projectId);
     yield* requireLive(high.report.projectId);
     const half = Math.floor(ChiefInboxTextLimit / 2) - 200;
@@ -306,8 +318,12 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
   ) {
     const item = yield* readReport(principal, reportId);
     const key = `proposal:${reportId}`;
+    const closed = new SupervisorOperationError({ reason: "closed", state: "closed" });
     // A shadow report already reached Chief the ordinary way.
     if (item.report.mode === "shadow") {
+      if (yield* proposed(key)) return { reportId, state: "proposed" as const };
+      if (item.closed) return yield* closed;
+      yield* requireBinding(principal, item.report.projectId);
       yield* propose(key, {
         projectId: item.report.projectId,
         operation: "escalate",
@@ -318,6 +334,7 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
     }
     const existing = yield* chiefState(reportId);
     if (existing !== null) return { reportId, state: existing };
+    if (item.closed) return yield* closed;
     // A question already has its card, which is the one place Chief answers it.
     if (reportId.startsWith(QUESTION_PREFIX)) {
       yield* coordination.release(reportId.slice(QUESTION_PREFIX.length));
@@ -347,8 +364,8 @@ const make = Effect.fn("SupervisorOperations.make")(function* (host: {
       return yield* new SupervisorOperationError({ reason: "forbidden" });
     }
     const reservation = yield* decodeReservation(row.reservation);
-    yield* requireBinding(principal, reservation.projectId);
     const existing = yield* chiefState(key);
+    yield* requireBinding(principal, reservation.projectId, existing !== null);
     if (existing !== null) return { reportId: key, state: existing };
     if (row.state === "pending") {
       return yield* new SupervisorOperationError({ reason: "nudge-pending" });

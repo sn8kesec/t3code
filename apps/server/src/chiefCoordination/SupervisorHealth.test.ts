@@ -18,22 +18,27 @@ import * as Route from "./SupervisorRoute.ts";
 import {
   chiefId,
   environmentId,
+  goLive,
   leadThreadId,
   principalSessionId as principal,
   projectId,
   seed,
 } from "./supervisorFixture.ts";
 
-const layerServices = (hostId: EnvironmentId) => {
-  const host = { environmentId: hostId, enabled: true };
+const layerServices = (hostId: EnvironmentId, enabled = true) => {
+  const host = { environmentId: hostId, enabled };
   return Layer.merge(Health.layer(host), Operations.layer(host)).pipe(
     Layer.provideMerge(Coordination.layer({ ...host, ownerSubject: "owner" })),
-    Layer.provideMerge(Reports.layer(host)),
+    // Lets the fixture hold a report from before coordination was turned off.
+    Layer.provideMerge(Reports.layer({ ...host, enabled: true })),
     Layer.provideMerge(Route.layer({ ...host, liveEnabled: true })),
     Layer.provideMerge(ChiefInbox.layer),
   );
 };
 const layerTest = layerServices(environmentId).pipe(Layer.provideMerge(Sqlite.layerMemory));
+const layerDisabled = layerServices(environmentId, false).pipe(
+  Layer.provideMerge(Sqlite.layerMemory),
+);
 
 const report = (clientRequestId: string, flag: ProjectReportInput["flag"] = "none") => ({
   clientRequestId,
@@ -191,7 +196,10 @@ it.effect("returns open work to Chief once when a live route is cleared, and kee
     expect(yield* coordination.heldCards).toHaveLength(1);
     const mirrored = sql`SELECT 1 FROM chief_coordination_outbox WHERE kind = 'report-supervisor'`;
 
+    expect(yield* coordination.hasOutstandingCards).toBe(false);
     yield* routes.clear(projectId);
+    expect(yield* coordination.heldCards).toEqual([]);
+    expect(yield* coordination.hasOutstandingCards).toBe(true);
     yield* health.tick();
     yield* health.tick();
     yield* routes.clear(projectId);
@@ -212,6 +220,12 @@ it.effect("releases a held card when Supervisor escalates it or stays silent", (
         { environmentId, threadId: leadThreadId },
         { ...decision, requestId },
       );
+    const remote = coordination.submitQuestion(
+      { environmentId: EnvironmentId.make("elsewhere"), threadId: leadThreadId },
+      decision,
+    );
+    expect((yield* Effect.flip(remote)).message).toBeDefined();
+    expect(yield* coordination.heldCards).toEqual([]);
     yield* ask("escalated");
     const escalate = operations.escalate(principal, {
       reportId: "question:escalated",
@@ -308,4 +322,40 @@ it.effect("replays the pilot's backlog after an outage and a restart, with no se
       ]);
     }).pipe(Effect.provide(open));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not send an outage what Supervisor had already taken in", () =>
+  Effect.gen(function* () {
+    const { reports, operations } = yield* setup;
+    yield* reports.submit(leadThreadId, report("taken", "urgent-blocker"));
+    yield* operations.accept(principal, id("taken"));
+    yield* pass(11);
+    expect(yield* state).toBe("supervisor-degraded");
+    expect(yield* alerts).toEqual([expect.stringMatching(/^outage-principal:/)]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("delivers a route cleared by the CLI while coordination is off", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const { health, reports, operations, routes } = yield* services;
+    yield* routes.set({
+      projectId,
+      mode: "shadow",
+      leadThreadId,
+      principalSessionId: principal,
+    });
+    yield* goLive(sql);
+    yield* reports.submit(leadThreadId, report("waiting"));
+    yield* health.setup;
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* alerts).not.toContain(id("waiting"));
+
+    yield* routes.clear(projectId);
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* alerts).toContain(id("waiting"));
+    expect(yield* Effect.flip(operations.sweep(principal, 0))).toMatchObject({
+      reason: "disabled",
+    });
+  }).pipe(Effect.provide(layerDisabled)),
 );

@@ -86,9 +86,9 @@ export interface IssuedBearerSession {
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
 const MCP_CLIENT_SUBJECT = "mcp-client";
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
-// A peer link's or Supervisor's session moves back out to its full lifetime when a call finds it this far
-// short, so a used link never expires and a busy one writes at most once per step.
-const PEER_LINK_RENEWAL_STEP = Duration.days(1);
+// A peer link's or Supervisor's session moves back out to its full lifetime when a call finds it this
+// far short, so one in use never expires and a busy one writes at most once per step.
+const ROW_HELD_RENEWAL_STEP = Duration.days(1);
 
 // A device pairing with its DPoP key renews the session itself, so the token can be short and
 // the device stays signed in while used. One idle for the whole window pairs again.
@@ -1691,7 +1691,7 @@ export const make = Effect.gen(function* () {
       return yield* authenticateRequest(request);
     });
 
-  /** The expiry of a verified row-held session, moved out when this use finds it a step short. */
+  /** The expiry of a verified peer link or Supervisor session, moved out when this use finds it a step short. */
   const renewRowHeldSession = Effect.fnUntraced(function* (
     sessionId: AuthSessionId,
     expiresAt: DateTime.DateTime,
@@ -1700,11 +1700,11 @@ export const make = Effect.gen(function* () {
     const renewed = DateTime.add(now, {
       milliseconds: Duration.toMillis(MCP_CLIENT_SESSION_TTL),
     });
-    if (DateTime.distance(expiresAt, renewed).pipe(Duration.isLessThan(PEER_LINK_RENEWAL_STEP))) {
+    if (DateTime.distance(expiresAt, renewed).pipe(Duration.isLessThan(ROW_HELD_RENEWAL_STEP))) {
       return DateTime.toUtc(expiresAt);
     }
     const current = yield* sessions
-      .extend(sessionId, renewed, PEER_LINK_RENEWAL_STEP)
+      .extend(sessionId, renewed, ROW_HELD_RENEWAL_STEP)
       .pipe(mapSessionVerificationErrors);
     // A revoke can land between the verification and the update.
     if (Option.isNone(current)) {

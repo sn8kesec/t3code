@@ -322,11 +322,6 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
     yield* Effect.forEach(rows, deliverOne, { discard: true });
   });
 
-  const hasPendingDeliveries = Effect.map(
-    pendingDeliveries(Number.MAX_SAFE_INTEGER),
-    (rows) => rows.length > 0,
-  );
-
   return {
     submit,
     postToChief,
@@ -334,7 +329,6 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
     queueQuestion,
     flaggedReports,
     deliverPending,
-    hasPendingDeliveries,
   };
 });
 

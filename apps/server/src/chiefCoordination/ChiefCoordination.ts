@@ -312,7 +312,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     ) {
       yield* sql`
         UPDATE chief_coordination_questions SET held_until_ms = ${now + CARD_HOLD_MS}
-        WHERE origin_environment_id = ${origin.environmentId} AND request_id = ${requestId}
+        WHERE origin_environment_id = ${host.environmentId} AND request_id = ${requestId}
       `;
       yield* reports.queueQuestion({
         requestId,
@@ -506,7 +506,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
   const hasOutstandingCards = sql`
     SELECT 1 FROM chief_coordination_questions
     WHERE origin_environment_id = ${host.environmentId}
-      AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
+      AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL AND held_until_ms IS NULL
     LIMIT 1
   `.pipe(
     NodeSqliteClient.readOnly,

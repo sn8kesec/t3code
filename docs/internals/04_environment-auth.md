@@ -53,8 +53,8 @@ model.
 - **A Supervisor (`supervisor-service`) is not a client, an MCP client or a peer link.** Its
   session has no scopes and only the [Supervisor routes](../../apps/server/src/chiefCoordination/supervisorPeerHttp.ts)
   accept it, so it reaches no tool, thread or WebSocket. Only the host's CLI issues one, and
-  `issueSession` refuses its subject. Each operation is limited to projects whose route names that
-  session, and takes IDs and closed literals, never prose. A reminder it asks for is a fixed
+  `issueSession` refuses its subject. Each operation is limited to projects whose current route names
+  that session (a cleared route leaves only reading how its own items ended), and takes IDs and closed literals, never prose. A reminder it asks for is a fixed
   message the host writes.
 - **A report reaches Chief through one record.** Every path (direct delivery, escalation, outage,
   rollback) inserts the same outbox row, keyed by origin environment and report ID, and outbox rows

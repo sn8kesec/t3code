@@ -142,7 +142,7 @@ const make = Effect.fn("SupervisorHealth.make")(function* (host: {
       text,
     });
 
-  /** Sends a degraded route's flagged reports to Chief and raises one notice per outage. */
+  /** Sends a degraded route's untaken flagged reports to Chief and raises one notice per outage. */
   const fallBack = Effect.fnUntraced(function* (route: LiveRoute, now: number) {
     const outage = (yield* health(route.principal)).degradedSince;
     if (route.broken === null) {
@@ -174,7 +174,7 @@ const make = Effect.fn("SupervisorHealth.make")(function* (host: {
       SELECT request_id AS reportId, payload_json AS payload
       FROM chief_coordination_outbox AS report
       WHERE origin_environment_id = ${environmentId} AND kind = 'report-supervisor'
-        AND closed_at_ms IS NULL AND cancelled_at_ms IS NULL
+        AND delivered_at_ms IS NULL AND closed_at_ms IS NULL AND cancelled_at_ms IS NULL
         AND json_extract(payload_json, '$.projectId') = ${route.projectId}
         AND json_extract(payload_json, '$.mode') = 'live'
         AND json_extract(payload_json, '$.flag') <> 'none'
@@ -219,49 +219,36 @@ const make = Effect.fn("SupervisorHealth.make")(function* (host: {
     }));
     yield* sql.withTransaction(
       Effect.gen(function* () {
-        const watched = (yield* liveRoutes).filter((route) => route.broken === null);
+        const live = yield* liveRoutes;
+        const watched = live.filter((route) => route.broken === null);
         for (const [principal, served] of Map.groupBy(watched, (route) => route.principal)) {
           yield* judge(principal, served, now, resumedAt);
         }
-        for (const route of yield* liveRoutes) yield* fallBack(route, now);
+        for (const route of live) yield* fallBack(route, now);
       }),
     );
     yield* reports.deliverPending();
     yield* releaseCards;
   });
 
-  // With coordination off, keep going only until what was already routed has reached Chief.
-  const hasWork = Effect.gen(function* () {
-    if (yield* reports.hasPendingDeliveries) return true;
-    if ((yield* coordination.heldCards).length > 0) return true;
-    const unalerted = yield* sql`
-      SELECT 1 FROM chief_coordination_outbox AS report
-      JOIN chief_coordination_enrollments AS route
-        ON route.project_id = json_extract(report.payload_json, '$.projectId')
-      WHERE report.kind = 'report-supervisor' AND route.route_mode = 'live'
-        AND report.closed_at_ms IS NULL AND report.cancelled_at_ms IS NULL
-        AND json_extract(report.payload_json, '$.flag') <> 'none'
-        AND report.request_id NOT LIKE 'question:%'
-        AND NOT EXISTS (
-          SELECT 1 FROM chief_coordination_outbox AS chief
-          WHERE chief.origin_environment_id = report.origin_environment_id
-            AND chief.request_id = report.request_id AND chief.kind = 'report-chief'
-        )
-      LIMIT 1
-    `.pipe(NodeSqliteClient.readOnly);
-    return unalerted.length > 0;
-  });
+  // A host that ever had a route keeps ticking with coordination off: the CLI can clear that route
+  // from another process at any time, and only this loop delivers what the clear queues.
+  const everRouted = sql`
+    SELECT 1 FROM chief_coordination_enrollments WHERE supervisor_peer_session_id IS NOT NULL LIMIT 1
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows.length > 0),
+  );
 
   const setup = Effect.gen(function* () {
-    if (!host.enabled && !(yield* hasWork)) return;
-    const run = tick().pipe(
-      Effect.andThen(host.enabled ? Effect.succeed(true) : hasWork),
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not check Supervisor reporting", { cause }).pipe(Effect.as(true)),
-      ),
-    );
+    if (!host.enabled && !(yield* everRouted)) return;
     yield* forkParked(
-      run.pipe(Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (more) => !more })),
+      tick().pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not check Supervisor reporting", { cause }),
+        ),
+        Effect.repeat(Schedule.spaced("5 seconds")),
+      ),
     );
   });
 

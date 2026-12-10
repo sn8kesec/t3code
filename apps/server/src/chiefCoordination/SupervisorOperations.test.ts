@@ -231,3 +231,61 @@ it.effect("shows current lead and worker state without any conversation", () =>
     ]);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("gives a cleared route's principal nothing beyond how its reports ended", () =>
+  Effect.gen(function* () {
+    const { operations, reports, routes } = yield* setup("live");
+    yield* reports.submit(leadThreadId, report("held"));
+    yield* reports.submit(leadThreadId, report("done"));
+    yield* reports.submit(leadThreadId, report("untaken"));
+    yield* operations.accept(principal, id("held"));
+    yield* operations.accept(principal, id("done"));
+    yield* operations.close(principal, id("done"));
+    yield* routes.clear(projectId);
+
+    const forbidden = <A, E>(operation: Effect.Effect<A, E>) =>
+      Effect.map(Effect.flip(operation), (error) =>
+        expect(error).toMatchObject({ reason: "forbidden" }),
+      );
+    yield* forbidden(operations.evidence(principal, projectId));
+    yield* forbidden(operations.route(principal, projectId));
+    yield* forbidden(operations.proposeNudge(principal, projectId, "status"));
+    yield* forbidden(operations.accept(principal, id("held")));
+    yield* forbidden(operations.close(principal, id("held")));
+    yield* forbidden(
+      operations.escalate(principal, { reportId: id("held"), reason: "urgent-blocker" }),
+    );
+    expect(yield* operations.close(principal, id("done"))).toEqual({
+      reportId: id("done"),
+      state: "closed",
+    });
+    expect(yield* Effect.flip(operations.accept(principal, id("untaken")))).toMatchObject({
+      reason: "cancelled",
+    });
+    expect(
+      yield* operations.escalate(principal, { reportId: id("untaken"), reason: "urgent-blocker" }),
+    ).toMatchObject({ reportId: id("untaken") });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses to escalate a closed report, in either route mode", () =>
+  Effect.gen(function* () {
+    const { operations, reports, entries } = yield* setup("live");
+    yield* reports.submit(leadThreadId, report("one"));
+    yield* reports.submit(leadThreadId, report("two"));
+    yield* operations.accept(principal, id("one"));
+    yield* operations.close(principal, id("one"));
+    for (const related of [undefined, id("two")]) {
+      expect(
+        yield* Effect.flip(
+          operations.escalate(principal, {
+            reportId: id("one"),
+            reason: "urgent-blocker",
+            ...(related === undefined ? {} : { relatedReportId: related }),
+          }),
+        ),
+      ).toMatchObject({ reason: "closed", state: "closed" });
+    }
+    expect(yield* entries).toEqual([]);
+  }).pipe(Effect.provide(layerTest)),
+);

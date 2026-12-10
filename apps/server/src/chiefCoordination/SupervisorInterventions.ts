@@ -63,7 +63,6 @@ const NudgeJson = Schema.fromJsonString(
   }),
 );
 const encodeNudge = Schema.encodeEffect(NudgeJson);
-const decodeNudge = Schema.decodeUnknownEffect(NudgeJson);
 
 const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
   readonly environmentId: EnvironmentId;
@@ -281,19 +280,7 @@ const make = Effect.fn("SupervisorInterventions.make")(function* (host: {
     if (!host.enabled) return yield* new SupervisorInterventionError({ reason: "disabled" });
     yield* requireDestination(reservation);
     yield* requireIdleLead(reservation);
-    const [row] = yield* sql<{ payload: string }>`
-      SELECT payload_json AS payload FROM chief_coordination_outbox
-      WHERE origin_environment_id = ${host.environmentId}
-        AND request_id = ${reservation.interventionId} AND kind = ${NUDGE_KIND}
-    `;
-    const { aboutReportId } = yield* decodeNudge(row?.payload);
-    return {
-      encoded,
-      text:
-        aboutReportId === undefined
-          ? NUDGE_TEXT
-          : `${NUDGE_TEXT} It concerns your report "${aboutReportId}".`,
-    };
+    return { encoded, text: NUDGE_TEXT };
   }, sql.withTransaction);
 
   /** Runs inside the command's transaction, so every check holds when the message commits. */

@@ -241,6 +241,41 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
       400,
     );
     expect((yield* supervise({ operation: "route", projectId }, ordinary.token)).status).toBe(401);
+    // A route refusal is the client's answer, not an outage to retry.
+    for (const [reason, status] of [
+      ["project-unavailable", 404],
+      ["lead-unavailable", 409],
+    ] as const) {
+      const failing = HttpRouter.toWebHandler(
+        PeerHttp.layer.pipe(
+          Layer.provide(
+            Layer.mock(Operations.SupervisorOperations)({
+              route: () => Effect.fail(new Route.SupervisorRouteError({ reason })),
+            }),
+          ),
+          Layer.provide(Layer.succeedContext(authContext)),
+          Layer.provide(
+            Layer.succeedContext(Context.omit(Operations.SupervisorOperations)(context)),
+          ),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(failing.dispose));
+      const response = yield* Effect.promise(() =>
+        failing.handler(
+          new Request(`http://localhost${SUPERVISOR_ROUTE}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${caller.token}`,
+            },
+            body: JSON.stringify({ operation: "route", projectId }),
+          }),
+        ),
+      );
+      expect(response.status).toBe(status);
+      expect(yield* Effect.promise(() => response.json())).toEqual({ reason });
+    }
     yield* auth.revokeSession(another.sessionId);
     expect((yield* call("cancel-expired", another.token)).status).toBe(401);
     expect(yield* sql`SELECT id FROM fixture_admissions`).toEqual([{ id: "accepted" }]);

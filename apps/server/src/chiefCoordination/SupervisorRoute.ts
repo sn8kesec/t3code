@@ -181,8 +181,8 @@ const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguratio
   });
 
   /**
-   * Hands a live route's open work back to Chief. Nothing is deleted: the server's worker delivers
-   * what is queued here, and releases the held question cards.
+   * Hands a live route's open work back to Chief and shows its held question cards. Nothing is
+   * deleted: the server's worker delivers what is queued here.
    */
   const rollBack = Effect.fn("SupervisorRoute.rollBack")(function* (projectId: ProjectId) {
     const now = yield* Clock.currentTimeMillis;
@@ -214,7 +214,7 @@ const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguratio
       yield* insertChiefReport(sql, deliveryOfReport(report, "host", "route-cleared"));
     }
     yield* sql`
-      UPDATE chief_coordination_questions SET held_until_ms = 0
+      UPDATE chief_coordination_questions SET held_until_ms = NULL
       WHERE origin_environment_id = ${host.environmentId} AND project_id = ${projectId}
         AND held_until_ms IS NOT NULL
     `;

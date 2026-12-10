@@ -139,6 +139,8 @@ export const layer = Layer.unwrap(
         perform(input, principal).pipe(
           Effect.map(json),
           Effect.catchTags({
+            SupervisorRouteError: ({ reason }) =>
+              Effect.succeed(refuse(reason === "project-unavailable" ? 404 : 409, reason)),
             SupervisorOperationError: ({ reason, state }) =>
               Effect.succeed(
                 HttpServerResponse.jsonUnsafe(
