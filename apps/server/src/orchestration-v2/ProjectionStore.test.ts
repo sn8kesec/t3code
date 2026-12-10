@@ -2765,6 +2765,29 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
     assert.deepEqual(listed?.updatedAt, createdAt);
     return projection;
   });
+  for (const [step, supervisorThreadId] of [
+    ["linked", ThreadId.make("thread:pinned-supervisor")],
+    ["cleared", null],
+  ] as const) {
+    yield* store.apply({
+      id: EventId.make(`event:background-updates:supervisor-${step}`),
+      type: "thread.tags-updated",
+      threadId,
+      occurredAt: DateTime.makeUnsafe("2026-11-01T00:00:00.000Z"),
+      payload: { ...thread, supervisorThreadId },
+    });
+    const shell = yield* store.getThreadShell(threadId);
+    const listed = (yield* store.getShellSnapshot()).threads.find((entry) => entry.id === threadId);
+    for (const read of [shell, listed]) {
+      assert.equal(read?.supervisorThreadId, supervisorThreadId ?? undefined, step);
+      assert.equal(
+        read !== null && read !== undefined && "supervisorThreadId" in read,
+        supervisorThreadId !== null,
+        step,
+      );
+    }
+    yield* readActivity;
+  }
   const link = {
     host: "github.com",
     repository: "owner/repository",

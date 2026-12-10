@@ -841,6 +841,66 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
   ),
 );
 
+it.effect("sets and clears a supervisor, holding both threads to the caller's limits", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const organize = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_thread_organize", arguments: { threadId: "supervised", ...args } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope("auto")),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    expect(declaredFailure(yield* organize({ action: "set_supervisor" }))).toMatchObject({
+      code: "invalid_request",
+    });
+    const aboveCeiling = yield* organize({
+      action: "set_supervisor",
+      supervisorThreadId: "full-access-chief",
+    });
+    expect(declaredFailure(aboveCeiling)).toMatchObject({
+      code: "runtime_mode_escalation_denied",
+    });
+    expect(dispatched).toEqual([]);
+
+    yield* organize({ action: "set_supervisor", supervisorThreadId: "chief" });
+    yield* organize({ action: "clear_supervisor" });
+    expect(dispatched).toMatchObject([
+      { type: "thread.supervisor.set", threadId: "supervised", supervisorThreadId: "chief" },
+      { type: "thread.supervisor.set", threadId: "supervised", supervisorThreadId: null },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed(
+                McpToolAccessTestkit.liveThreadShell(id, {
+                  runtimeMode: id === "full-access-chief" ? "full-access" : "auto",
+                }),
+              ),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(
+                  McpToolAccessTestkit.liveThreadShell(id, { runtimeMode: "auto" }),
+                ),
+              ),
+            dispatch: (command) => {
+              dispatched.push(command);
+              return Effect.succeed({ sequence: dispatched.length, storedEvents: [] });
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("an MCP pin lands above every existing pin, as a client pin does", () => {
   const dispatched: Array<OrchestrationV2ServerCommand> = [];
   let targetPinnedAt: DateTime.Utc | null = null;
