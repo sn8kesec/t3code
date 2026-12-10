@@ -12,6 +12,7 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SupervisorRoute from "../chiefCoordination/SupervisorRoute.ts";
+import { SupervisorReport } from "../chiefCoordination/reportRecords.ts";
 import * as ServerConfig from "../config.ts";
 import { authLocationFlags, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -22,6 +23,16 @@ const encodePrincipal = Schema.encodeEffect(
       sessionId: AuthSessionId,
       token: Schema.String,
       expiresAt: Schema.String,
+    }),
+  ),
+);
+
+const encodeComparison = Schema.encodeEffect(
+  fromJsonStringPretty(
+    Schema.Struct({
+      reports: Schema.Array(
+        Schema.Struct({ ...SupervisorReport.fields, accepted: Schema.Boolean }),
+      ),
     }),
   ),
 );
@@ -140,6 +151,22 @@ const routeClearCommand = Command.make("clear", {
   ),
 );
 
+const routeCompareCommand = Command.make("compare", {
+  ...authLocationFlags,
+  projectId: projectArgument,
+}).pipe(
+  Command.withDescription("Print what Supervisor was shown for a project, as JSON."),
+  Command.withHandler((flags) =>
+    runWithRoutes(
+      flags,
+      Effect.gen(function* () {
+        const routes = yield* SupervisorRoute.SupervisorRoute;
+        yield* Console.log(yield* encodeComparison(yield* routes.compare(flags.projectId)));
+      }),
+    ),
+  ),
+);
+
 export const supervisorCommand = Command.make("supervisor").pipe(
   Command.withDescription("Manage Supervisor project reporting on this host."),
   // For the host operator setting up coordination; off for everyone else.
@@ -151,7 +178,12 @@ export const supervisorCommand = Command.make("supervisor").pipe(
     ),
     Command.make("route").pipe(
       Command.withDescription("Manage project routes."),
-      Command.withSubcommands([routeStatusCommand, routeSetCommand, routeClearCommand]),
+      Command.withSubcommands([
+        routeStatusCommand,
+        routeSetCommand,
+        routeClearCommand,
+        routeCompareCommand,
+      ]),
     ),
   ]),
 );

@@ -1,3 +1,4 @@
+import { SupervisorReports } from "../chiefCoordination/SupervisorReports.ts";
 import { SupervisorRoute } from "../chiefCoordination/SupervisorRoute.ts";
 import { ChiefInbox } from "../chiefInbox/ChiefInbox.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -134,6 +135,7 @@ const codexAdditionalContext = () =>
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provide(Layer.mock(ChiefInbox)({})),
+  Layer.provide(Layer.mock(SupervisorReports)({})),
   Layer.provide(Layer.mock(SupervisorRoute)({})),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(toolHandlerServices),

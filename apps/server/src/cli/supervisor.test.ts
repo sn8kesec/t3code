@@ -97,6 +97,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         ]);
         yield* run("route", "status");
         expect(yield* decodeJson(yield* lastOutput)).toMatchObject([{ mode: "shadow" }]);
+        yield* run("route", "compare", "project");
+        expect(yield* decodeJson(yield* lastOutput)).toEqual({ reports: [] });
         yield* run("route", "clear", "project");
         expect(yield* decodeJson(yield* lastOutput)).toMatchObject([{ mode: "absent" }]);
       }).pipe(isolated),

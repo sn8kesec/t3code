@@ -101,6 +101,7 @@ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as ChiefCoordination from "./chiefCoordination/ChiefCoordination.ts";
 import * as ChiefQuestionRelay from "./chiefCoordination/ChiefQuestionRelay.ts";
 import * as SupervisorInterventions from "./chiefCoordination/SupervisorInterventions.ts";
+import * as SupervisorReports from "./chiefCoordination/SupervisorReports.ts";
 import * as SupervisorPeerHttp from "./chiefCoordination/supervisorPeerHttp.ts";
 import * as SupervisorRoute from "./chiefCoordination/SupervisorRoute.ts";
 import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
@@ -949,6 +950,7 @@ const layerMakeRoutes = Layer.mergeAll(
   // Follows delegated tasks running in linked environments, including after a restart.
   ChiefInbox.layerMaintenance,
   ChiefQuestionRelay.layerMaintenance.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  SupervisorReports.layerMaintenance,
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
@@ -960,7 +962,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
-  Layer.provide(ChiefInbox.layer),
+  Layer.provide(SupervisorReports.layerHost.pipe(Layer.provideMerge(ChiefInbox.layer))),
   Layer.provide(Layer.merge(ChiefCoordination.layerHost, SupervisorRoute.layerHost)),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),

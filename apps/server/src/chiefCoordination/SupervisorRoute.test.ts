@@ -2,19 +2,22 @@ import { expect, it } from "@effect/vitest";
 import { AuthSessionId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import {
+  chiefId,
+  environmentId,
+  epoch,
+  goLive,
+  leadThreadId,
+  otherLeadId,
+  otherProjectId,
+  principalSessionId,
+  projectId,
+  seed,
+} from "./supervisorFixture.ts";
 import * as Route from "./SupervisorRoute.ts";
 
-const environmentId = EnvironmentId.make("host");
-const projectId = ProjectId.make("project");
-const otherProjectId = ProjectId.make("other-project");
-const leadThreadId = ThreadId.make("lead");
-const otherLeadId = ThreadId.make("other-lead");
-const chiefId = ThreadId.make("chief");
-const principalSessionId = AuthSessionId.make("supervisor");
-const epoch = "2026-01-01T00:00:00.000Z";
 const input = { projectId, mode: "shadow", leadThreadId, principalSessionId } as const;
 
 const layerFor = (host?: { readonly environmentId?: EnvironmentId; readonly live?: boolean }) =>
@@ -25,45 +28,6 @@ const layerFor = (host?: { readonly environmentId?: EnvironmentId; readonly live
   });
 
 const layerDatabase = layerFor().pipe(Layer.provideMerge(Sqlite.layerMemory));
-
-const seed = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  for (const [project, lead] of [
-    [projectId, leadThreadId],
-    [otherProjectId, otherLeadId],
-  ] as const) {
-    yield* sql`
-      INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
-      VALUES (${project}, 'Project', ${`/fixture/${project}`}, '[]', ${epoch}, ${epoch})
-    `;
-    yield* sql`
-      INSERT INTO project_leads (project_id, lead_thread_id, state)
-      VALUES (${project}, ${lead}, 'bound')
-    `;
-  }
-  for (const [thread, project] of [
-    [leadThreadId, projectId],
-    [otherLeadId, otherProjectId],
-    [chiefId, otherProjectId],
-  ] as const) {
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_threads (
-        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-        created_at, updated_at, payload_json
-      ) VALUES (${thread}, ${project}, 'Lead', 'codex', 'auto', 'default', ${epoch}, ${epoch}, '{}')
-    `;
-  }
-  yield* sql`INSERT INTO chief_inbox_designation (singleton, thread_id) VALUES (1, ${chiefId})`;
-  yield* sql`
-    INSERT INTO auth_sessions (session_id, subject, scopes, method, client_device_type, issued_at, expires_at)
-    VALUES (${principalSessionId}, 'supervisor-service', '[]', 'bearer-access-token', 'bot',
-      ${epoch}, '2099-01-01T00:00:00.000Z')
-  `;
-  return sql;
-});
-
-const goLive = (sql: SqlClient.SqlClient) =>
-  sql`UPDATE chief_coordination_enrollments SET route_mode = 'live' WHERE project_id = ${projectId}`;
 
 it.effect("sets and clears a route without touching question enrollment", () =>
   Effect.gen(function* () {

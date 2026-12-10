@@ -36,6 +36,7 @@ import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import * as SupervisorReports from "../chiefCoordination/SupervisorReports.ts";
 import * as SupervisorRoute from "../chiefCoordination/SupervisorRoute.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ChiefInbox, layer } from "./ChiefInbox.ts";
@@ -150,7 +151,15 @@ const mcpLayer = (activeRunId: RunId | null) =>
           ),
       }),
     ),
-    Layer.provideMerge(layerRoute),
+    Layer.provideMerge(
+      Layer.merge(
+        layerRoute,
+        SupervisorReports.layer({
+          environmentId: EnvironmentId.make("environment"),
+          enabled: true,
+        }),
+      ),
+    ),
     Layer.provideMerge(layerInbox),
   );
 
@@ -426,5 +435,28 @@ it.effect("offers the route tool only on a host with Chief coordination", () =>
       {},
     );
     expect(chief.isError).not.toBe(true);
+  }).pipe(Effect.provide(mcpLayer(chiefRun))),
+);
+
+it.effect("takes a project report from the Lead thread but not from its subagent", () =>
+  Effect.gen(function* () {
+    const { inbox, sql } = yield* setUp;
+    yield* inbox.designate(chiefId);
+    yield* sql`
+      INSERT INTO project_leads (project_id, lead_thread_id, state)
+      VALUES ('project', ${leadId}, 'bound')
+    `;
+    const lead = { ...scope(leadId), chiefCoordination: true };
+    const report = { clientRequestId: "one", kind: "progress", flag: "none", text: "On track." };
+
+    const refused = yield* call(
+      "t3_project_report",
+      { ...lead, thread: { ...lead.thread!, subagent: true } },
+      report,
+    );
+    expect(refused.isError).toBe(true);
+    expect(yield* sql`SELECT 1 FROM chief_inbox_entries`).toEqual([]);
+    const posted = yield* call("t3_project_report", lead, report);
+    expect(contents(posted)).toContain('"state":"posted"');
   }).pipe(Effect.provide(mcpLayer(chiefRun))),
 );
