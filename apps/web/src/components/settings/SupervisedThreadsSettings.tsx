@@ -15,7 +15,7 @@ import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
-import { SettingsRow } from "./settingsLayout";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 /** Every stored link, including one whose supervisor no longer shows it, so it can be removed. */
 export function SupervisedThreadsSettings() {
@@ -31,32 +31,34 @@ export function SupervisedThreadsSettings() {
   );
 
   return (
-    <SettingsRow
-      {...setting("supervised-threads")}
-      description={
-        linked.length === 0
-          ? gt('No threads are supervised. Use "Supervised by" in a thread\'s menu.')
-          : gt("These threads are listed under another thread in the sidebar.")
-      }
-    >
-      {linked.length === 0 ? null : (
-        <ul className="mt-2 flex flex-col gap-1">
-          {linked.map((thread) => (
-            <SupervisedThreadRow
-              key={`${thread.environmentId}:${thread.id}`}
-              thread={thread}
-              supervisorTitle={
-                threads.find(
-                  (other) =>
-                    other.environmentId === thread.environmentId &&
-                    other.id === thread.supervisorThreadId,
-                )?.title
-              }
-            />
-          ))}
-        </ul>
-      )}
-    </SettingsRow>
+    <SettingsSection title={gt("Supervised threads")} hideTitle>
+      <SettingsRow
+        {...setting("supervised-threads")}
+        description={
+          linked.length === 0
+            ? gt('No threads are supervised. Use "Supervised by" in a thread\'s menu.')
+            : gt("These threads are listed under another thread in the sidebar.")
+        }
+      >
+        {linked.length === 0 ? null : (
+          <ul className="mt-3 flex flex-col gap-2 pb-3">
+            {linked.map((thread) => (
+              <SupervisedThreadRow
+                key={`${thread.environmentId}:${thread.id}`}
+                thread={thread}
+                supervisorTitle={
+                  threads.find(
+                    (other) =>
+                      other.environmentId === thread.environmentId &&
+                      other.id === thread.supervisorThreadId,
+                  )?.title
+                }
+              />
+            ))}
+          </ul>
+        )}
+      </SettingsRow>
+    </SettingsSection>
   );
 }
 
