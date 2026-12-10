@@ -65,6 +65,8 @@ export const ProjectCloneStartResult = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   remoteUrl: TrimmedNonEmptyString,
   repository: Schema.NullOr(SourceControlRepositoryInfo),
+  /** Set when the destination already holds this project's finished checkout, so no clone ran. */
+  alreadyCloned: Schema.optional(Schema.Boolean),
 });
 export type ProjectCloneStartResult = typeof ProjectCloneStartResult.Type;
 

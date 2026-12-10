@@ -43,7 +43,7 @@ import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
-import { useLinkedEnvironments } from "../state/peerLinks";
+import { useLinkedEnvironments, useLinkedEnvironmentsLoading } from "../state/peerLinks";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -112,6 +112,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
   const home = project === null ? null : projectLeadTarget(project);
   const links = useLinkedEnvironments(home?.environmentId ?? null, target?.environmentId);
+  const linksLoading = useLinkedEnvironmentsLoading(home?.environmentId ?? null);
   const attempt = useRef<{
     environmentId: EnvironmentId;
     path: string;
@@ -185,6 +186,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const unavailable =
     project === null ||
     target === null ||
+    linksLoading ||
     (canListFiles && allIgnoredFiles.data === null && allIgnoredFiles.error === null);
   const toggleFile = (file: ProjectIgnoredFile, checked: boolean) => {
     const next = new Map(selectedFiles);
@@ -227,7 +229,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   };
 
   const submit = async () => {
-    if (!project || !target || submitting) return;
+    if (!project || !target || submitting || unavailable) return;
     if (destinationPath.trim().length === 0) {
       setError(gt("Choose a folder on the other machine."));
       return;

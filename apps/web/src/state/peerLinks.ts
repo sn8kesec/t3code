@@ -71,6 +71,19 @@ export function useLinkedEnvironments(
   });
 }
 
+/** True until `environmentId`'s link list has loaded or failed; an empty map before then means unknown. */
+export function useLinkedEnvironmentsLoading(environmentId: EnvironmentId | null): boolean {
+  const offered = useAtomValue(
+    environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
+  );
+  const links = useEnvironmentQuery(
+    offered && environmentId !== null
+      ? peerLinkEnvironment.names({ environmentId, input: {} })
+      : null,
+  );
+  return offered && links.data === null && links.error === null;
+}
+
 export function usePeerLinkHosts() {
   const { environments } = useEnvironments();
   const supported = environments.filter(

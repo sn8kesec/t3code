@@ -57,6 +57,10 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly discardClone: (
       destinationPath: string,
     ) => Effect.Effect<void, SourceControlRepositoryError>;
+    /** The absolute path a clone into `destinationPath` would use. */
+    readonly normalizeDestination: (
+      destinationPath: string,
+    ) => Effect.Effect<string, SourceControlRepositoryError>;
     readonly publishRepository: (
       input: SourceControlPublishRepositoryInput,
     ) => Effect.Effect<SourceControlPublishRepositoryResult, SourceControlRepositoryError>;
@@ -117,7 +121,7 @@ function toRepositoryInfo(
 }
 
 // Redact credentials from client clone snapshots; git still receives the credentials.
-function redactRemoteUrl(remoteUrl: string): string {
+export function redactRemoteUrl(remoteUrl: string): string {
   try {
     const url = new URL(remoteUrl);
     // Clone URLs have no legitimate query; when one is present it is a token.
@@ -638,6 +642,11 @@ export const make = Effect.gen(function* () {
           "cloneRepository",
           input.provider ?? SourceControlProviderKind.make("unknown"),
         ),
+      );
+    }),
+    normalizeDestination: Effect.fnUntraced(function* (destinationPath) {
+      return yield* normalizeDestinationPath(destinationPath).pipe(
+        mapRepositoryError("cloneRepository", SourceControlProviderKind.make("unknown")),
       );
     }),
     discardClone: Effect.fnUntraced(function* (destinationPath) {

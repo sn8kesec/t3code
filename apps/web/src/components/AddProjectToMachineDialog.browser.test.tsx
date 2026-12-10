@@ -19,6 +19,30 @@ vi.mock(import("../state/projectClones"), async (original) => ({
     environmentId === "environment-2" ? snapshots() : [],
 }));
 
+const linksLoading = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  let value = false;
+  return {
+    get: () => value,
+    set: (next: boolean) => {
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
+vi.mock(import("../state/peerLinks"), async (original) => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    ...(await original()),
+    useLinkedEnvironmentsLoading: (() =>
+      useSyncExternalStore(linksLoading.subscribe, linksLoading.get)) as never,
+  };
+});
+
 const project = vi.hoisted(() => {
   let value: unknown = null;
   const listeners = new Set<() => void>();
@@ -177,6 +201,25 @@ describe("AddProjectToMachineDialog", () => {
     reply.resolve(projectId);
     await expect.element(progress).toBeVisible();
     await expect.element(screen.getByText(/Add a checkout of Next repo/)).toBeVisible();
+  });
+
+  it("holds submit until peer links load so the attempt cannot freeze without a home", async () => {
+    project.setup(PROJECT);
+    snapshots.mockReturnValue([]);
+    clone.mockClear();
+    using _reset = { [Symbol.dispose]: () => linksLoading.set(false) };
+    linksLoading.set(true);
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+    await screen.getByRole("textbox", { name: /^Folder on/ }).fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    expect(clone).not.toHaveBeenCalled();
+    await expect.element(screen.getByRole("button", { name: /^Clone/ })).toBeDisabled();
+
+    await act(() => linksLoading.set(false));
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(1));
   });
 
   it("closes when its project goes away", async () => {

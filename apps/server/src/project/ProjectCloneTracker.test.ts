@@ -30,6 +30,7 @@ const startInput = {
 
 function makeHarness(options?: {
   readonly clone?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["cloneRepository"];
+  readonly prepare?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["prepareClone"];
 }) {
   const created: Array<{ projectId: ProjectId; workspaceRoot: string }> = [];
   const cloned: Array<ProjectId> = [];
@@ -44,13 +45,15 @@ function makeHarness(options?: {
   const layer = ProjectCloneTracker.layer.pipe(
     Layer.provide(
       Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
-        prepareClone: (input) =>
-          Effect.succeed({
-            destinationPath: input.destinationPath,
-            remoteUrl: input.remoteUrl ?? "",
-            cloneUrl: input.remoteUrl ?? "",
-            repository: null,
-          }),
+        prepareClone:
+          options?.prepare ??
+          ((input) =>
+            Effect.succeed({
+              destinationPath: input.destinationPath,
+              remoteUrl: input.remoteUrl ?? "",
+              cloneUrl: input.remoteUrl ?? "",
+              repository: null,
+            })),
         cloneRepository:
           options?.clone ??
           ((input) =>
@@ -59,6 +62,10 @@ function makeHarness(options?: {
               remoteUrl: input.remoteUrl ?? "",
               repository: null,
             })),
+        normalizeDestination: (destination) =>
+          Effect.succeed(
+            destination.startsWith("~/") ? `/home/me/${destination.slice(2)}` : destination,
+          ),
         discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
       }),
     ),
@@ -281,6 +288,51 @@ describe("ProjectCloneTracker", () => {
       yield* tracker.discard(projectId);
       expect(yield* tracker.get(projectId)).toBeNull();
       expect(harness.discarded).toEqual(["/workspace/t3code"]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("recognizes its own finished checkout after the tracker forgot the clone", () => {
+    const notEmpty = new SourceControlRepositoryError({
+      operation: "cloneRepository",
+      provider: SourceControlProviderKind.make("unknown"),
+      detail: "Destination path already exists and is not empty.",
+    });
+    const harness = makeHarness({ prepare: () => Effect.fail(notEmpty) });
+    const owned: Array<ProjectId> = [];
+    const hooks: ProjectCloneTracker.ProjectCloneHooks = {
+      ...harness.hooks,
+      ownedCheckout: (id) =>
+        Effect.sync(() => {
+          owned.push(id);
+          return id === projectId ? "/workspace/t3code" : null;
+        }),
+    };
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      const result = yield* tracker.start(startInput, hooks);
+      expect(result).toMatchObject({ projectId, cwd: "/workspace/t3code" });
+      expect(harness.created).toEqual([]);
+      expect(yield* tracker.get(projectId)).toBeNull();
+      const other = yield* Effect.flip(
+        tracker.start({ ...startInput, projectId: ProjectId.make("project-2") }, hooks),
+      );
+      expect(String(other)).toContain("not empty");
+      const elsewhere = yield* Effect.flip(
+        tracker.start({ ...startInput, destinationPath: "/workspace/other" }, hooks),
+      );
+      expect(String(elsewhere)).toContain("not empty");
+      expect(owned).toEqual([projectId, ProjectId.make("project-2"), projectId]);
+      const home = yield* tracker.start(
+        { ...startInput, destinationPath: "~/workspace/t3code" },
+        {
+          ...hooks,
+          ownedCheckout: () => Effect.succeed("/home/me/workspace/t3code"),
+        },
+      );
+      expect(home).toMatchObject({
+        cwd: "/home/me/workspace/t3code",
+        alreadyCloned: true,
+      });
     }).pipe(Effect.provide(harness.layer));
   });
 
