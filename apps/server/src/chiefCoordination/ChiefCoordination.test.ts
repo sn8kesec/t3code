@@ -123,6 +123,9 @@ it.effect("enrolls only Chief questions with the host owner and an active projec
     ).toEqual([{ enabled: 0, questions_enabled: 1 }]);
     expect(yield* service.submitQuestion(origin, question)).toMatchObject({ state: "open" });
     yield* service.setQuestionEnrollment(owner, { ...target, enrolled: false });
+    expect(yield* sql`SELECT questions_enabled FROM chief_coordination_enrollments`).toEqual([
+      { questions_enabled: 0 },
+    ]);
     expect(
       yield* Effect.flip(service.submitQuestion(origin, { ...question, requestId: "next" })),
     ).toMatchObject({ reason: "routing-unavailable" });

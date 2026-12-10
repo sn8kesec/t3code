@@ -405,11 +405,19 @@ it.layer(layerTest)("ProjectService", (it) => {
       `,
         [{ thread_id: lead.threadId }],
       );
+      yield* sql`
+        INSERT INTO chief_coordination_enrollments (project_id, enabled, questions_enabled)
+        VALUES (${projectId}, 0, 1)
+      `;
       yield* service.delete({
         projectId,
         commandId: CommandId.make("project:lead:delete"),
         force: true,
       });
+      assert.deepEqual(
+        yield* sql`SELECT 1 FROM chief_coordination_enrollments WHERE project_id = ${projectId}`,
+        [],
+      );
     }),
   );
 

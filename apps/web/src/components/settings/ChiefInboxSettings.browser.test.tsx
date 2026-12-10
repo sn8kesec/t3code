@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   supportsEnrollment: false,
   chiefId: null as ThreadId | null,
   refreshEnrollment: vi.fn(),
+  enrolled: false,
+  command: vi.fn(async () => ({ _tag: "Success" })),
 }));
 const enrollmentAtom = Atom.make(null);
 const canManage = Atom.make(true);
@@ -48,6 +50,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       chiefQuestionEnrollment: (() => enrollmentAtom) as never,
+      setChief: { ...actual.serverEnvironment.setChief, permissionAtom: () => canManage },
       setChiefQuestionEnrollment: {
         ...actual.serverEnvironment.setChiefQuestionEnrollment,
         permissionAtom: () => canManage,
@@ -55,13 +58,18 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
 });
+vi.mock(import("../../state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: (() => state.command) as never,
+}));
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: function useQuery(query: unknown) {
     const [canEnroll, setCanEnroll] = useState(false);
+    if (query === null) return { data: null };
     if (query === enrollmentAtom) {
       return {
-        data: { enrolled: false, canEnroll },
+        data: { enrolled: state.enrolled, canEnroll },
         refresh: () => {
           state.refreshEnrollment();
           setCanEnroll(state.chiefId !== null);
@@ -93,9 +101,10 @@ it("refreshes the selected project's eligibility when the Chief designation chan
   state.chiefId = null;
   state.refreshEnrollment.mockClear();
   await using screen = await render(<ChiefInboxSettings />);
+  const toggle = page.getByRole("switch", { name: "Route project questions to Chief" });
+  await expect.element(toggle).toHaveAttribute("aria-checked", "mixed");
   await userEvent.click(page.getByRole("combobox", { name: "Project for Chief questions" }));
   await userEvent.click(page.getByRole("option", { name: "Project fixture" }));
-  const toggle = page.getByRole("switch", { name: "Route project questions to Chief" });
   await expect.element(toggle).toBeDisabled();
   state.chiefId = ThreadId.make("chief");
   await screen.rerender(<ChiefInboxSettings />);
@@ -104,4 +113,23 @@ it("refreshes the selected project's eligibility when the Chief designation chan
   await screen.rerender(<ChiefInboxSettings />);
   await expect.element(toggle).toBeDisabled();
   expect(state.refreshEnrollment).toHaveBeenCalledTimes(2);
+});
+
+it("sends the selected project's enrollment off when its switch is turned off", async () => {
+  state.environmentIds = [primary];
+  state.supportsEnrollment = true;
+  state.chiefId = ThreadId.make("chief");
+  state.enrolled = true;
+  state.command.mockClear();
+  await using _screen = await render(<ChiefInboxSettings />);
+  await userEvent.click(page.getByRole("combobox", { name: "Project for Chief questions" }));
+  await userEvent.click(page.getByRole("option", { name: "Project fixture" }));
+  const toggle = page.getByRole("switch", { name: "Route project questions to Chief" });
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  // The test page loads no stylesheet, so the switch has no size to point at.
+  (toggle.element() as HTMLElement).click();
+  expect(state.command).toHaveBeenCalledWith({
+    environmentId: primary,
+    input: { environmentId: primary, projectId: ProjectId.make("fixture"), enrolled: false },
+  });
 });
