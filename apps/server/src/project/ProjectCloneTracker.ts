@@ -62,6 +62,12 @@ export interface ProjectCloneHooks {
     readonly workspaceRoot: string;
     readonly createdAt: string;
   }) => Effect.Effect<void, OrchestrationDispatchCommandError | ProjectConflictError>;
+  /**
+   * The workspace root of the project already registered under `projectId`. The tracker
+   * forgets finished clones, so this is the durable proof that a non-empty destination
+   * holds this attempt's own checkout.
+   */
+  readonly ownedCheckout?: (projectId: ProjectId) => Effect.Effect<string | null>;
   readonly onCloned: (input: {
     readonly projectId: ProjectId;
     readonly workspaceRoot: string;
@@ -73,6 +79,10 @@ const DONE_RETENTION = "30 seconds";
 // take 15+ minutes to give up on a dead connection. Without this the banner
 // keeps showing the last transfer speed as if data were still arriving.
 const STALL_AFTER = "20 seconds";
+
+function trimTrailingSeparators(value: string): string {
+  return value.length > 1 ? value.replace(/[\\/]+$/, "") : value;
+}
 
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
@@ -283,7 +293,33 @@ export const make = Effect.gen(function* () {
 
   const start: ProjectCloneTracker["Service"]["start"] = Effect.fn("ProjectCloneTracker.start")(
     function* (input, hooks) {
-      const prepared = yield* repositories.prepareClone(input);
+      const prepared = yield* repositories.prepareClone(input).pipe(
+        Effect.catchTags({
+          SourceControlRepositoryError: (error) =>
+            Effect.gen(function* () {
+              const owned = hooks.ownedCheckout
+                ? yield* hooks.ownedCheckout(input.projectId)
+                : null;
+              if (
+                owned === null ||
+                trimTrailingSeparators(owned) !==
+                  trimTrailingSeparators(input.destinationPath.trim())
+              )
+                return yield* error;
+              return null;
+            }),
+        }),
+      );
+      if (prepared === null) {
+        const cwd = input.destinationPath.trim();
+        return {
+          projectId: input.projectId,
+          cwd,
+          remoteUrl:
+            SourceControlRepositoryService.redactRemoteUrl(input.remoteUrl?.trim() ?? "") || cwd,
+          repository: null,
+        };
+      }
       const startedAt = yield* nowIso;
       const snapshot: ProjectCloneSnapshot = {
         projectId: input.projectId,

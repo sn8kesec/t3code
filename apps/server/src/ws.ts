@@ -3182,6 +3182,11 @@ export const layerWsRpc = (
                 ),
               );
             },
+            ownedCheckout: (projectId) =>
+              projectService.getById(projectId).pipe(
+                Effect.map((found) => (Option.isSome(found) ? found.value.workspaceRoot : null)),
+                Effect.catch(() => Effect.succeed(null)),
+              ),
             onCloned: (project) =>
               repositoryIdentityResolver.resolve(project.workspaceRoot, { refresh: true }).pipe(
                 Effect.andThen(

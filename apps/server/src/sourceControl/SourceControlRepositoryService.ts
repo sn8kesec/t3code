@@ -117,7 +117,7 @@ function toRepositoryInfo(
 }
 
 // Redact credentials from client clone snapshots; git still receives the credentials.
-function redactRemoteUrl(remoteUrl: string): string {
+export function redactRemoteUrl(remoteUrl: string): string {
   try {
     const url = new URL(remoteUrl);
     // Clone URLs have no legitimate query; when one is present it is a token.
