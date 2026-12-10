@@ -27,6 +27,7 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
     Layer.succeed(
       PeerMcpClient.PeerMcpClient,
       PeerMcpClient.PeerMcpClient.of({
+        readProjectAssociation: () => Effect.die("Unexpected project association lookup"),
         call: (input) =>
           Effect.suspend(() => {
             calls.push({

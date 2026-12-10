@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveProjectGroupLabel,
+  projectLeadTarget,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -52,21 +53,30 @@ import { useOpenThreadLink } from "../threads/useOpenThreadLink";
 
 function OpenProjectLead({ member }: { readonly member: EnvironmentProject }) {
   const gt = useGT();
-  const config = useEnvironmentServerConfig(member.environmentId);
-  const canRead = useEnvironmentScope(member.environmentId, AuthOrchestrationReadScope);
-  const canEdit = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
-  const openThread = useOpenThreadLink(member.environmentId);
+  const targetProject = projectLeadTarget(member);
+  const config = useEnvironmentServerConfig(targetProject.environmentId);
+  const canRead = useEnvironmentScope(targetProject.environmentId, AuthOrchestrationReadScope);
+  const canEdit = useEnvironmentScope(targetProject.environmentId, AuthOrchestrationOperateScope);
+  const openThread = useOpenThreadLink(targetProject.environmentId);
   const getLead = useAtomCommand(projectEnvironment.getLead, { reportFailure: false });
   const ensureLead = useAtomCommand(projectEnvironment.ensureLead, { reportFailure: false });
   const [pending, setPending] = useState(false);
+  if (
+    member.association?.state === "attached" &&
+    (member.associationVerified === false ||
+      !canRead ||
+      config?.environment.capabilities.projectLeads !== true)
+  ) {
+    return <Text className="text-sm text-foreground-muted">{gt("The Lead is unavailable.")}</Text>;
+  }
   if (!canRead || config?.environment.capabilities.projectLeads !== true) return null;
 
   const open = () => {
     setPending(true);
     const run = async () => {
       const result = await (canEdit ? ensureLead : getLead)({
-        environmentId: member.environmentId,
-        input: { projectId: member.id },
+        environmentId: targetProject.environmentId,
+        input: { projectId: targetProject.projectId },
       });
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -74,8 +84,12 @@ function OpenProjectLead({ member }: { readonly member: EnvironmentProject }) {
       }
       if (result._tag !== "Success") return;
       const lead = result.value;
-      if (lead.threadId !== null && lead.availability !== "reconcile") {
-        openThread({ environmentId: member.environmentId, threadId: lead.threadId });
+      if (
+        lead.threadId !== null &&
+        lead.availability !== "reconcile" &&
+        (member.association?.state !== "attached" || lead.availability === "available")
+      ) {
+        openThread({ environmentId: targetProject.environmentId, threadId: lead.threadId });
         return;
       }
       Dialog.alert(

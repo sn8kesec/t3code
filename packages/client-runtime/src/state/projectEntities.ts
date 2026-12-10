@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   OrchestrationProjectShell,
   OrchestrationV2ShellSnapshot,
+  ProjectAssociationRequest,
   ProjectId,
   ScopedProjectRef,
   ServerConfig,
@@ -62,6 +63,7 @@ export function createEnvironmentProjectAtoms(input: {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
+    let previousVerified: boolean | undefined;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -73,17 +75,41 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      if (source === previousSource && scratch === previousIsScratch) {
+      const link = source?.association;
+      let verified: boolean | undefined;
+      if (link?.state === "attached") {
+        const home = get(input.snapshotAtom(link.home.environmentId));
+        const homeProject = home?.projects.find((project) => project.id === link.home.projectId);
+        const matches = (receipt: ProjectAssociationRequest | undefined) =>
+          receipt?.requestId === link.requestId &&
+          receipt.home.environmentId === link.home.environmentId &&
+          receipt.home.projectId === link.home.projectId &&
+          receipt.member.environmentId === link.member.environmentId &&
+          receipt.member.projectId === link.member.projectId;
+        verified =
+          home === null && matches(previousSource?.association)
+            ? previousVerified
+            : link.member.environmentId === ref.environmentId &&
+              link.member.projectId === ref.projectId &&
+              homeProject?.confirmedMembers?.some(matches) === true;
+      }
+      if (
+        source === previousSource &&
+        scratch === previousIsScratch &&
+        verified === previousVerified
+      ) {
         return previousValue;
       }
       previousSource = source;
       previousIsScratch = scratch;
+      previousVerified = verified;
       previousValue =
         source === null
           ? null
           : {
               ...scopeProject(ref.environmentId, source),
               ...(scratch ? { isScratch: true as const } : {}),
+              ...(link?.state === "attached" ? { associationVerified: verified === true } : {}),
             };
       return previousValue;
     }).pipe(Atom.withLabel(`environment-project:${key}`));

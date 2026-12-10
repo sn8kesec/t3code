@@ -225,6 +225,20 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    getAssociation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:get-association",
+      tag: WS_METHODS.projectsGetAssociation,
+    }),
+    changeAssociation: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:change-association",
+      tag: WS_METHODS.projectsChangeAssociation,
+      scheduler: projectScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    repairThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:repair-thread",
+      tag: WS_METHODS.projectsRepairThread,
+    }),
     getLead: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:get-lead",
       tag: WS_METHODS.projectsGetLead,

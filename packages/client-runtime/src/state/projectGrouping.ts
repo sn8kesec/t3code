@@ -159,10 +159,24 @@ function deriveRepositoryScopedKey(
     : `${canonicalKey}::${relativeProjectPath}`;
 }
 
+export function projectLeadTarget(
+  project: Pick<EnvironmentProject, "environmentId" | "id" | "association" | "associationVerified">,
+): ScopedProjectRef {
+  return project.association?.state === "attached" && project.associationVerified !== false
+    ? project.association.home
+    : scopeProjectRef(project.environmentId, project.id);
+}
+
 function deriveLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "isScratch"
+    | "association"
+    | "associationVerified"
   >,
   options?: {
     readonly groupingMode?: SidebarProjectGroupingMode;
@@ -170,6 +184,13 @@ function deriveLogicalProjectKey(
   },
 ): string {
   if (options?.groupScratchProjects && project.isScratch) return SCRATCH_PROJECT_SCOPE_KEY;
+  const association = project.association;
+  if (
+    association?.state === "confirmed" ||
+    (association?.state === "attached" && project.associationVerified !== false)
+  ) {
+    return `\0project:${scopedProjectKey(association.home)}`;
+  }
   const groupingMode = options?.groupingMode ?? "repository";
   if (groupingMode === "separate") {
     return derivePhysicalProjectKey(project);
@@ -185,7 +206,13 @@ function deriveLogicalProjectKey(
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "isScratch"
+    | "association"
+    | "associationVerified"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
@@ -218,7 +245,13 @@ export function resolveScratchProjectScopeKey(
   projects: ReadonlyArray<
     Pick<
       EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+      | "environmentId"
+      | "id"
+      | "workspaceRoot"
+      | "repositoryIdentity"
+      | "isScratch"
+      | "association"
+      | "associationVerified"
     >
   >,
   settings: ProjectGroupingSettings = {
@@ -444,12 +477,15 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   const preferredEnvironmentId = input.preferredEnvironmentId ?? null;
   return Array.from(groupedMembers, ([key, members]) => {
     const projects = members.map((member) => member.project);
+    const home = projects.find((project) => project.association?.state === "confirmed");
     const representative =
+      home ??
       (preferredEnvironmentId
         ? selectGroupDefaultProject(
             projects.filter((project) => project.environmentId === preferredEnvironmentId),
           )
-        : undefined) ?? selectGroupDefaultProject(projects)!;
+        : undefined) ??
+      selectGroupDefaultProject(projects)!;
     return {
       key,
       label:

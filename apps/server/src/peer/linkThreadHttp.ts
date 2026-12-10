@@ -1,4 +1,6 @@
 import {
+  PEER_LINK_PROJECT_ASSOCIATION_ROUTE,
+  ProjectAssociationRequest,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -22,6 +24,8 @@ import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 
 /** How soon an open stream ends after its link is revoked here or the beta is turned off. */
@@ -42,7 +46,7 @@ const refusal = (status: number, error: string) =>
  * Admits a peer link's session, as `/mcp` does: no browser origin, the link's own bearer, and the
  * Linked environments beta on here. Every access level may read, as each reads through `/mcp`.
  */
-const admitLink = Effect.gen(function* () {
+const admitPeer = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -57,6 +61,13 @@ const admitLink = Effect.gen(function* () {
   if (client._tag === "None") return refusal(401, "unauthorized");
   if (!client.value.peerLink) return refusal(403, "not_a_link_session");
   if (!(yield* linksEnabled)) return refusal(403, "linked_environments_off");
+  return { request, linkExpiresAt: client.value.linkExpiresAt, linksEnabled, verify };
+});
+
+const admitLink = Effect.gen(function* () {
+  const admitted = yield* admitPeer;
+  if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+  const { request, linkExpiresAt, linksEnabled, verify } = admitted;
   const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
   const threadId = params.get("thread");
   if (!threadId) return refusal(400, "invalid_request");
@@ -69,7 +80,7 @@ const admitLink = Effect.gen(function* () {
   return {
     threadId: shell.value.id,
     params,
-    linkExpiresAt: client.value.linkExpiresAt,
+    linkExpiresAt,
     /** Completes once the link's session or the beta no longer admits it. */
     revoked: Effect.all([verify, linksEnabled]).pipe(
       Effect.repeat({
@@ -158,5 +169,31 @@ const itemRoute = HttpRouter.add(
   }),
 );
 
-/** What an environment serves of its threads to the environments linked to it. */
+const decodeAssociationRequestId = Schema.decodeUnknownOption(
+  ProjectAssociationRequest.fields.requestId,
+);
+
+export const layerProjectAssociationReceipt = HttpRouter.add(
+  "GET",
+  PEER_LINK_PROJECT_ASSOCIATION_ROUTE,
+  Effect.gen(function* () {
+    const admitted = yield* admitPeer;
+    if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const params = new URLSearchParams(admitted.request.url.split("?", 2)[1] ?? "");
+    const requestId = decodeAssociationRequestId(params.get("request"));
+    if (requestId._tag === "None") return refusal(400, "invalid_request");
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    const environmentId = yield* environment.getEnvironmentId;
+    const projects = yield* ProjectService.ProjectService;
+    const result = yield* projects.getAssociation(requestId.value).pipe(Effect.option);
+    if (result._tag === "None") return refusal(503, "association_read_failed");
+    const association = result.value?.member.environmentId === environmentId ? result.value : null;
+    return withLinkExpiry(
+      HttpServerResponse.jsonUnsafe({ association }, { headers: NO_STORE }),
+      admitted.linkExpiresAt,
+    );
+  }),
+);
+
+/** Read-only records an environment serves to the environments linked to it. */
 export const layer = Layer.mergeAll(streamRoute, historyRoute, itemRoute);
