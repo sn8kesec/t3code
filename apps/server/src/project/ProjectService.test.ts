@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   EventId,
   ModelSelection,
   type Project,
@@ -333,6 +334,108 @@ const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* 
         if (predicate(project)) return project;
         yield* Queue.take(completions);
       }
+    }),
+  );
+});
+
+it.layer(layerTest)("ProjectService associations", (it) => {
+  it.effect("creates a member with a suppressed Lead and fences a cancelled registration", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const home = {
+        environmentId: EnvironmentId.make("local-home"),
+        projectId: ProjectId.make("original"),
+      };
+      const member = {
+        environmentId: EnvironmentId.make("linked-host"),
+        projectId: ProjectId.make("checkout"),
+      };
+      const request = { requestId: CommandId.make("project:associated-create"), home, member };
+      const membership = {
+        ...request,
+        action: "createMember" as const,
+        project: { title: "Ludus", workspaceRoot: "/work/linked-checkout" },
+      };
+      const create = service.changeAssociation(member.environmentId, membership);
+      const [first, retry] = yield* Effect.all([create, create], { concurrency: "unbounded" });
+      assert.equal(first.state, "attached");
+      assert.deepStrictEqual(first, retry);
+      const lead = yield* service.ensureLead({
+        projectId: member.projectId,
+        resolveModel: () => Effect.die("A member must never provision a Lead."),
+      });
+      assert.equal(lead.state, "suppressed");
+      assert.isNull(lead.threadId);
+      const rejected = yield* service
+        .decideLead({
+          projectId: member.projectId,
+          revision: lead.revision,
+          decision: { type: "no_existing_lead", candidateVersion: "unused" },
+        })
+        .pipe(Effect.flip);
+      assert.include(rejected.message, "managed by its home environment");
+      const cancelled = {
+        ...request,
+        requestId: CommandId.make("project:cancelled-create"),
+        member: { ...member, projectId: ProjectId.make("never-created") },
+      };
+      const seal = yield* service.changeAssociation(member.environmentId, {
+        ...cancelled,
+        action: "cancelMember",
+      });
+      const late = yield* service.changeAssociation(member.environmentId, {
+        ...membership,
+        ...cancelled,
+      });
+      assert.equal(seal.state, "cancelled");
+      assert.deepStrictEqual(late, seal);
+      assert.isTrue(Option.isNone(yield* service.getById(cancelled.member.projectId)));
+    }),
+  );
+
+  it.effect("attaches an existing checkout without deleting the former Lead", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const sql = yield* SqlClient.SqlClient;
+      const home = {
+        environmentId: EnvironmentId.make("original-host"),
+        projectId: ProjectId.make("source"),
+      };
+      const member = {
+        environmentId: EnvironmentId.make("duplicate-host"),
+        projectId: ProjectId.make("duplicate-project"),
+      };
+      const request = { requestId: CommandId.make("project:existing-association"), home, member };
+      yield* service.create({
+        commandId: CommandId.make("project:legacy-duplicate"),
+        projectId: member.projectId,
+        title: "Ludus",
+        workspaceRoot: "/work/legacy-duplicate",
+      });
+      const original = yield* service.ensureLead({
+        projectId: member.projectId,
+        resolveModel: () => Effect.succeed({ selection: codexSelection }),
+      });
+      assert.equal(original.state, "bound");
+      const attached = yield* service.changeAssociation(member.environmentId, {
+        ...request,
+        action: "attach",
+        leadRevision: original.revision,
+      });
+      assert.equal(attached.formerLeadThreadId, original.threadId);
+      const lead = yield* service.getLead(member.projectId);
+      assert.equal(lead.state, "suppressed");
+      assert.isNull(lead.threadId);
+      const [thread] =
+        yield* sql`SELECT thread_id, deleted_at FROM orchestration_v2_projection_threads
+        WHERE project_id = ${member.projectId}`;
+      assert.deepStrictEqual(thread, { thread_id: original.threadId, deleted_at: null });
+      const detached = yield* service.changeAssociation(member.environmentId, {
+        ...request,
+        action: "detachMember",
+      });
+      assert.equal(detached.state, "detached");
+      assert.equal((yield* service.getLead(member.projectId)).state, "needs_adoption");
     }),
   );
 });

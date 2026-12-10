@@ -501,6 +501,11 @@ import { VcsError } from "./vcs.ts";
 import {
   Project,
   ProjectLead,
+  ProjectAssociationRequest,
+  ProjectAssociationStatus,
+  ProjectAssociationMutation,
+  ProjectAssociationError,
+  ProjectRepairThreadInput,
   ProjectLeadCandidates,
   ProjectLeadCandidatesInput,
   ProjectLeadDecideInput,
@@ -519,6 +524,9 @@ export const WS_METHODS = {
   projectsWriteFile: "projects.writeFile",
   projectsMutate: "projects.mutate",
   projectsGetLead: "projects.getLead",
+  projectsGetAssociation: "projects.getAssociation",
+  projectsChangeAssociation: "projects.changeAssociation",
+  projectsRepairThread: "projects.repairThread",
   projectsListLeadCandidates: "projects.listLeadCandidates",
   projectsEnsureLead: "projects.ensureLead",
   projectsDecideLead: "projects.decideLead",
@@ -1750,6 +1758,24 @@ const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   error: Schema.Union([ProjectMutationError, EnvironmentAuthorizationError]),
 });
 
+const WsProjectsGetAssociationRpc = Rpc.make(WS_METHODS.projectsGetAssociation, {
+  payload: Schema.Struct({ requestId: ProjectAssociationRequest.fields.requestId }),
+  success: Schema.NullOr(ProjectAssociationStatus),
+  error: Schema.Union([ProjectAssociationError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsRepairThreadRpc = Rpc.make(WS_METHODS.projectsRepairThread, {
+  payload: ProjectRepairThreadInput,
+  success: Schema.Void,
+  error: Schema.Union([ProjectLeadError, EnvironmentAuthorizationError]),
+});
+
+const WsProjectsChangeAssociationRpc = Rpc.make(WS_METHODS.projectsChangeAssociation, {
+  payload: ProjectAssociationMutation,
+  success: ProjectAssociationStatus,
+  error: Schema.Union([ProjectAssociationError, EnvironmentAuthorizationError]),
+});
+
 const WsProjectsGetLeadRpc = Rpc.make(WS_METHODS.projectsGetLead, {
   payload: ProjectLeadInput,
   success: ProjectLead,
@@ -2756,6 +2782,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsProjectsGetLeadRpc,
+  WsProjectsGetAssociationRpc,
+  WsProjectsChangeAssociationRpc,
+  WsProjectsRepairThreadRpc,
   WsProjectsListLeadCandidatesRpc,
   WsProjectsEnsureLeadRpc,
   WsProjectsDecideLeadRpc,

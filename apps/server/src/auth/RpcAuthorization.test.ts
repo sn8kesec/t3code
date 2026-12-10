@@ -7,6 +7,7 @@ import {
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  clientRpcRequiredScopes,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -43,6 +44,16 @@ import * as RpcAuthorization from "./RpcAuthorization.ts";
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
+  });
+
+  it("requires both access management and project operation for associations", () => {
+    expect(clientRpcRequiredScopes(WS_METHODS.projectsChangeAssociation, undefined)).toEqual([
+      AuthAccessWriteScope,
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(requiredScopeForRpcMethod(WS_METHODS.projectsGetAssociation)).toBe(
+      AuthOrchestrationReadScope,
+    );
   });
 
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {

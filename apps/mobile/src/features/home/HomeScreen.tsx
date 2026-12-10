@@ -1,3 +1,4 @@
+import { environmentDisplayLabel } from "@t3tools/client-runtime/environment";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -462,6 +463,19 @@ export function HomeScreen(props: HomeScreenProps) {
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
   }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
 
+  const labelledEnvironments = Object.values(props.savedConnectionsById).map((connection) => ({
+    environmentId: connection.environmentId,
+    label: connection.environmentLabel,
+    displayUrl: connection.displayUrl,
+  }));
+  const environmentLabels = new Map(
+    labelledEnvironments.length > 1
+      ? labelledEnvironments.map((environment) => [
+          environment.environmentId,
+          environmentDisplayLabel(environment, labelledEnvironments),
+        ])
+      : [],
+  );
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -548,11 +562,7 @@ export function HomeScreen(props: HomeScreenProps) {
         project={projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId)) ?? null}
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
-        environmentLabel={
-          Object.keys(props.savedConnectionsById).length > 1
-            ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
-            : null
-        }
+        environmentLabel={environmentLabels.get(thread.environmentId) ?? null}
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
         searchMatch={
           // Only rows listed for their messages show one and open at it.
