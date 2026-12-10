@@ -312,11 +312,11 @@ describe("ProjectCloneTracker", () => {
       const other = yield* Effect.flip(
         tracker.start({ ...startInput, projectId: ProjectId.make("project-2") }, hooks),
       );
-      expect(other.detail).toContain("not empty");
+      expect(String(other)).toContain("not empty");
       const elsewhere = yield* Effect.flip(
         tracker.start({ ...startInput, destinationPath: "/workspace/other" }, hooks),
       );
-      expect(elsewhere.detail).toContain("not empty");
+      expect(String(elsewhere)).toContain("not empty");
     }).pipe(Effect.provide(harness.layer));
   });
 

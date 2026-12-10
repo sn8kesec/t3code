@@ -295,8 +295,8 @@ export const make = Effect.gen(function* () {
     function* (input, hooks) {
       const prepared = yield* repositories.prepareClone(input).pipe(
         Effect.catchTags({
-          SourceControlRepositoryError: (error) =>
-            Effect.gen(function* () {
+          SourceControlRepositoryError: Effect.fn("ProjectCloneTracker.ownCheckout")(
+            function* (error) {
               const owned = hooks.ownedCheckout
                 ? yield* hooks.ownedCheckout(input.projectId)
                 : null;
@@ -307,7 +307,8 @@ export const make = Effect.gen(function* () {
               )
                 return yield* error;
               return null;
-            }),
+            },
+          ),
         }),
       );
       if (prepared === null) {
