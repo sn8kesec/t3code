@@ -9,8 +9,7 @@ export const ChiefInboxPostInput = Schema.Struct({
 export const ChiefInboxReadInput = Schema.Struct({
   after: Schema.optionalKey(
     NonNegativeInt.annotate({
-      description:
-        "Exclusive cursor. Use the previous batch's through cursor to read newer reports.",
+      description: "Exclusive cursor. Page only within the current read or replay.",
     }),
   ),
   through: Schema.optionalKey(
