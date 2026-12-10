@@ -29,6 +29,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  ThreadId,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -73,6 +74,7 @@ import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadInt
 import { threadCanArchive } from "../home/threadArchive";
 import { useCanShareWithGuest } from "./useCanShareWithGuest";
 import {
+  type SupervisorChoice,
   threadListV2ShowMoreAccessibilityLabel,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
@@ -757,6 +759,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+const NESTED_ROW_STYLE = { paddingLeft: 20 } as const;
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -793,6 +797,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
+  readonly nested?: boolean;
+  readonly supervisorChoices?: ReadonlyArray<SupervisorChoice> | null;
+  readonly onSetThreadSupervisor?: (
+    thread: EnvironmentThreadShell,
+    supervisorThreadId: ThreadId | null,
+  ) => void;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
@@ -843,6 +853,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onPinThread,
     onUnpinThread,
     onSetThreadAutoSettle,
+    onSetThreadSupervisor,
     onMoveThread,
   } = props;
   const snoozedRow = props.snoozed === true;
@@ -1082,6 +1093,30 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : [],
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
+  const supervisorMenuItems = useMemo<MenuAction[]>(() => {
+    const choices = props.supervisorChoices;
+    const current = thread.supervisorThreadId;
+    if (!choices || (choices.length === 0 && current === undefined)) return [];
+    return [
+      {
+        id: "supervisor",
+        title: gt("Supervised by"),
+        image: "list.bullet.indent",
+        subactions: [
+          ...choices.map((choice) => ({
+            id: `supervisor:${choice.id}`,
+            title: choice.title,
+            state: choice.id === current ? ("on" as const) : ("off" as const),
+          })),
+          {
+            id: "supervisor:none",
+            title: gt("No supervisor"),
+            state: current === undefined ? "on" : "off",
+          },
+        ],
+      } satisfies MenuAction,
+    ];
+  }, [gt, props.supervisorChoices, thread.supervisorThreadId]);
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
@@ -1149,6 +1184,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           pin: [],
           secondary: [
             ...titleMenuItems,
+            ...supervisorMenuItems,
             ...autoSettleMenuItems,
             localized(LEGACY_MENU_ACTIONS[0]!),
             localized(SNOOZED_MENU_ACTIONS[1]!),
@@ -1164,7 +1200,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems,
           pin: pinMenuItems,
-          secondary: [...titleMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
+          secondary: [
+            ...titleMenuItems,
+            ...supervisorMenuItems,
+            localized(LEGACY_MENU_ACTIONS[1]!),
+          ],
         },
         m,
       );
@@ -1180,6 +1220,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           pin: pinMenuItems,
           secondary: [
             ...titleMenuItems,
+            ...supervisorMenuItems,
             ...autoSettleMenuItems,
             localized(LEGACY_MENU_ACTIONS[0]!),
             localized(SLIM_MENU_ACTIONS[1]!),
@@ -1209,6 +1250,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         pin: pinMenuItems,
         secondary: [
           ...titleMenuItems,
+          ...supervisorMenuItems,
           ...autoSettleMenuItems,
           localized(LEGACY_MENU_ACTIONS[0]!),
           localized(CARD_MENU_ACTIONS[1]!),
@@ -1227,6 +1269,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozedRow,
     gt,
     m,
+    supervisorMenuItems,
     swipeActions.secondary,
     thread.branch,
     titleMenuItems,
@@ -1239,6 +1282,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
+      if (nativeEvent.event.startsWith("supervisor:")) {
+        const id = nativeEvent.event.slice("supervisor:".length);
+        onSetThreadSupervisor?.(thread, id === "none" ? null : ThreadId.make(id));
+      }
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -1310,6 +1357,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      onSetThreadSupervisor,
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
@@ -1782,11 +1830,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       </RowPressable>
     );
 
+  const indent = props.nested ? NESTED_ROW_STYLE : undefined;
   if (!canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return <View style={[rowAppearance.swipeContainerStyle, indent]}>{rowContent(() => {})}</View>;
 
   return (
-    <View collapsable={false}>
+    <View collapsable={false} style={indent}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}

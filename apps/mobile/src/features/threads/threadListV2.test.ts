@@ -1986,3 +1986,49 @@ describe("queued messages keep a settled thread active", () => {
     expect(layout.settledCount).toBe(1);
   });
 });
+
+describe("supervised threads", () => {
+  const chief = makeThread({ id: ThreadId.make("chief"), title: "Chief", pinnedAt: NOW });
+  const other = makeThread({ id: ThreadId.make("other"), title: "Other", pinnedAt: NOW });
+  const supervised = makeThread({
+    id: ThreadId.make("supervised"),
+    title: "Supervisor",
+    supervisorThreadId: chief.id,
+  });
+  const loose = makeThread({ id: ThreadId.make("loose"), title: "Loose" });
+  const threads = [chief, other, supervised, loose];
+  const layout = buildThreadListV2Items({
+    threads,
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  });
+
+  it("lists a thread right under its supervisor, marked as nested", () => {
+    const rows = layout.items.map((item) => [item.thread.id, item.nested === true]);
+    const chiefIndex = rows.findIndex(([id]) => id === chief.id);
+    expect(rows[chiefIndex + 1]).toEqual([supervised.id, true]);
+    expect(rows.at(-1)).toEqual([loose.id, false]);
+  });
+
+  it("leaves a nested thread out of the order the user can move", () => {
+    const active = getThreadListV2OrderedSection({ threads, section: "active", now: NOW });
+    expect(active.map((thread) => thread.id)).toEqual([loose.id]);
+  });
+
+  it("offers supervisors only where the server supports the link", () => {
+    const choices = (supervisorEnvironmentIds: ReadonlySet<EnvironmentId>) =>
+      buildThreadListV2ListItems({
+        items: layout.items,
+        pendingTasks: [],
+        threads,
+        supervisorEnvironmentIds,
+      }).flatMap((entry) =>
+        entry.type === "v2-thread" && entry.item.thread.id === loose.id
+          ? [entry.supervisorChoices?.map((choice) => choice.title) ?? null]
+          : [],
+      );
+    expect(choices(new Set([environmentId]))[0]?.toSorted()).toEqual(["Chief", "Other"]);
+    expect(choices(new Set())).toEqual([null]);
+  });
+});
