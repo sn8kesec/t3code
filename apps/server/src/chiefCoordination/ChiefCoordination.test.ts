@@ -330,6 +330,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
     let prompt = "Which verified report should I use?";
     const dispatched: unknown[] = [];
     const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getRuntimeRequest: () => Effect.undefined,
       getRuntimeResponseContext: (_threadId, requestId) =>
         Effect.sync(() => ({
           request: closed.has(requestId)
@@ -576,22 +577,30 @@ it.effect("records an answer given outside the Chief card, and dismisses only wi
     const requests = new Map<string, Partial<OrchestrationV2RuntimeRequest>>();
     const nodeId = NodeId.make("question-node");
     const now = DateTime.makeUnsafe(0);
+    const failures = new Map<string, ProjectionStore.ProjectionStoreV2Error>();
+    const request = (requestId: RuntimeRequestId) => ({
+      id: requestId,
+      nodeId,
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input" as const,
+      status: "resolved" as const,
+      responseCapability: { type: "message" as const },
+      createdAt: now,
+      resolvedAt: now,
+      ...requests.get(requestId),
+    });
     const layerServices = Layer.mergeAll(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getRuntimeRequest: (_threadId, requestId) => {
+          const failure = failures.get(requestId);
+          return failure === undefined
+            ? Effect.sync(() => request(requestId))
+            : Effect.fail(failure);
+        },
         getRuntimeResponseContext: (_threadId, requestId) =>
           Effect.sync(() => ({
-            request: {
-              id: requestId,
-              nodeId,
-              providerTurnId: null,
-              nativeRequestRef: null,
-              kind: "user_input" as const,
-              status: "resolved" as const,
-              responseCapability: { type: "message" as const },
-              createdAt: now,
-              resolvedAt: now,
-              ...requests.get(requestId),
-            },
+            request: request(requestId),
             node: undefined,
             session: undefined,
             item: {
@@ -655,11 +664,30 @@ it.effect("records an answer given outside the Chief card, and dismisses only wi
         resolved: { answers: { report: "value-1" } },
         decision: { choice: "Use the earlier", decidedBy: user },
       },
+      {
+        requestId: "linked-answer",
+        resolved: {
+          answers: { report: ["value-0"] },
+          answeredByAgent: {
+            linkedSender: { environmentId, threadId: leadId, title: "Lead" },
+          },
+        },
+        decision: {
+          choice: "Use the latest",
+          decidedBy: { kind: "agent", subject: `${environmentId}:${leadId}` },
+        },
+      },
+      {
+        requestId: "missing-thread",
+        resolved: {},
+        failure: new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: workerId }),
+        decision: null,
+      },
       { requestId: "cancelled", resolved: { decision: "cancel" as const }, decision: null },
     ];
     yield* Effect.gen(function* () {
       const relay = yield* Relay.ChiefQuestionRelay;
-      for (const { requestId, card, resolved, decision } of cases) {
+      for (const { requestId, card, resolved, failure, decision } of cases) {
         // The card answer needs a pending request; the thread answers before the relay delivers it.
         yield* sql`
           INSERT INTO orchestration_v2_projection_runtime_requests
@@ -675,6 +703,7 @@ it.effect("records an answer given outside the Chief card, and dismisses only wi
           yield* service.answerQuestion(owner, { ...key, requestId }, card);
         }
         requests.set(requestId, resolved);
+        if (failure !== undefined) failures.set(requestId, failure);
         yield* sql`
           UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
           WHERE runtime_request_id = ${requestId}
@@ -704,6 +733,30 @@ it.effect("records an answer given outside the Chief card, and dismisses only wi
           `,
         ).toEqual(decision === null ? [] : [{ sent: 1 }]);
       }
+      for (const requestId of ["a-busy", "b-answered"]) {
+        yield* service.submitQuestion(origin, {
+          ...question,
+          requestId,
+          runtimeQuestion: { id: "report", values: ["value-0", "value-1"] },
+        });
+        requests.set(requestId, { answers: { report: "value-0" } });
+      }
+      failures.set(
+        "a-busy",
+        new ProjectionStore.ProjectionStoreReadError({ threadId: workerId, cause: "busy" }),
+      );
+      yield* relay.sweepClosedQuestions();
+      expect(
+        yield* sql`
+          SELECT request_id AS id, decision_json IS NOT NULL AS decided,
+            dismissed_at_ms IS NOT NULL AS dismissed
+          FROM chief_coordination_questions WHERE request_id IN ('a-busy', 'b-answered')
+          ORDER BY request_id
+        `,
+      ).toEqual([
+        { id: "a-busy", decided: 0, dismissed: 0 },
+        { id: "b-answered", decided: 1, dismissed: 0 },
+      ]);
     }).pipe(
       Effect.provide(
         Relay.layer.pipe(Layer.provide(ChiefInbox.layer), Layer.provide(layerServices)),

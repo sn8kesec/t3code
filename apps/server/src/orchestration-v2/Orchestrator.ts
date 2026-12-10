@@ -12004,9 +12004,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
-        ...(command.answeredByAgent === undefined
-          ? {}
-          : { answeredByAgent: command.answeredByAgent }),
+        // Always replaced, so an earlier resolution's attribution cannot carry over.
+        answeredByAgent: command.answeredByAgent,
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;

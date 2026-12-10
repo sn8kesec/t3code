@@ -395,6 +395,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     const linked = answeredByAgent?.linkedSender;
     const decision = {
       choice: record.question.choices[index] ?? value.slice(0, 2000),
+      // A client's session is not stored on the request, so no user identity is claimed.
       decidedBy:
         answeredByAgent === undefined
           ? { kind: "user", subject: "thread-response" }

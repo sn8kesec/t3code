@@ -330,21 +330,28 @@ const make = Effect.gen(function* () {
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of rows) {
       const threadId = ThreadId.make(row.threadId);
-      const response = yield* projections
-        .getRuntimeResponseContext(threadId, RuntimeRequestId.make(row.requestId))
-        .pipe(Effect.orElseSucceed(() => null));
-      // An unreadable request may hold an answer, so the next sweep reads it again.
-      if (response === null) continue;
-      const answered = resolvedAnswer(response.request, row.questionId);
-      if (answered === null) {
-        yield* coordination.dismiss(row.requestId, threadId);
-      } else {
-        yield* coordination.recordRuntimeAnswer(
-          row.requestId,
-          answered,
-          response.request?.answeredByAgent,
-        );
-      }
+      yield* Effect.gen(function* () {
+        const request = yield* projections
+          .getRuntimeRequest(threadId, RuntimeRequestId.make(row.requestId))
+          .pipe(
+            // These never read successfully later. Other failures keep the card for the next sweep.
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.undefined,
+              ProjectionStoreReadError: (error) =>
+                Schema.isSchemaError(error.cause) ? Effect.undefined : Effect.fail(error),
+            }),
+          );
+        const answered = resolvedAnswer(request, row.questionId);
+        if (answered === null) {
+          yield* coordination.dismiss(row.requestId, threadId);
+        } else {
+          yield* coordination.recordRuntimeAnswer(
+            row.requestId,
+            answered,
+            request?.answeredByAgent,
+          );
+        }
+      }).pipe(Effect.catch(() => Effect.logWarning("Could not close a Chief question")));
     }
   });
 
