@@ -1,5 +1,11 @@
 // What the outbox rows of a project report hold. The route CLI and the report service both read them.
-import { ChiefInboxStoredReport, ProjectReport, ThreadId } from "@t3tools/contracts";
+import {
+  ChiefInboxStoredReport,
+  NonNegativeInt,
+  ProjectId,
+  ProjectReport,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 /** A `report-supervisor` row: the report, and the route mode it was submitted under. */
@@ -16,3 +22,15 @@ export const ChiefDelivery = Schema.Struct({
   text: ProjectReport.fields.text,
 });
 export type ChiefDelivery = typeof ChiefDelivery.Type;
+
+/** A `proposal` row: what Supervisor would have done on a shadow route. */
+export const SupervisorProposal = Schema.Struct({
+  projectId: ProjectId,
+  operation: Schema.Literals(["escalate", "nudge"]),
+  reason: Schema.String,
+  reportId: Schema.optionalKey(Schema.String),
+  relatedReportId: Schema.optionalKey(Schema.String),
+  interventionId: Schema.optionalKey(Schema.String),
+  proposedAtMs: NonNegativeInt,
+});
+export type SupervisorProposal = typeof SupervisorProposal.Type;

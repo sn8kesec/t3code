@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProjectId,
   SUPERVISOR_PEER_INTERVENTION_ROUTE,
+  SUPERVISOR_ROUTE,
   type SupervisorPeerInterventionRequest,
   ThreadId,
 } from "@t3tools/contracts";
@@ -16,7 +17,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { layerEnvironmentAuth } from "../peer/PeerLinks.testkit.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 import * as Interventions from "./SupervisorInterventions.ts";
+import * as Operations from "./SupervisorOperations.ts";
+import * as Reports from "./SupervisorReports.ts";
+import * as Route from "./SupervisorRoute.ts";
 import * as PeerHttp from "./supervisorPeerHttp.ts";
 
 const environmentId = EnvironmentId.make("destination");
@@ -44,14 +49,34 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         return Interventions.SupervisorNudgeAdmission.of({
-          admit: ({ interventionId }) =>
-            sql`INSERT INTO fixture_admissions (id) VALUES (${interventionId})`.pipe(Effect.asVoid),
+          admit: ({ reservation, guard }) =>
+            sql
+              .withTransaction(
+                guard.pipe(
+                  Effect.andThen(
+                    sql`INSERT INTO fixture_admissions (id) VALUES (${reservation.interventionId})`,
+                  ),
+                ),
+              )
+              .pipe(
+                Effect.catchIf(
+                  (error) => typeof error === "string",
+                  () => Effect.void,
+                ),
+                Effect.as("done" as const),
+              ),
         });
       }),
     );
+    const host = { environmentId, enabled: true };
     const context = yield* Layer.build(
-      Interventions.layer({ environmentId, enabled: true }).pipe(
-        Layer.provide(admission),
+      Layer.merge(
+        Interventions.layer(host).pipe(Layer.provide(admission)),
+        Operations.layer(host),
+      ).pipe(
+        Layer.provideMerge(Reports.layer(host)),
+        Layer.provideMerge(Route.layer({ ...host, liveEnabled: true })),
+        Layer.provideMerge(ChiefInbox.layer),
         Layer.provideMerge(Sqlite.layerMemory),
       ),
     );
@@ -70,9 +95,19 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
       INSERT INTO project_leads (project_id, lead_thread_id, state)
       VALUES (${projectId}, ${leadThreadId}, 'bound')
     `;
+    // The auth fixture has its own database, so the route's principal row is mirrored here.
+    for (const principal of [caller, another]) {
+      yield* sql`
+        INSERT INTO auth_sessions (session_id, subject, scopes, method, client_device_type, issued_at, expires_at)
+        VALUES (${principal.sessionId}, 'supervisor-service', '[]', 'bearer-access-token', 'bot',
+          ${epoch}, '2099-01-01T00:00:00.000Z')
+      `;
+    }
     yield* sql`
-      INSERT INTO chief_coordination_enrollments (project_id, enabled, supervisor_peer_session_id)
-      VALUES (${projectId}, 1, ${caller.sessionId})
+      INSERT INTO chief_coordination_enrollments (
+        project_id, enabled, route_mode, route_environment_id, route_lead_thread_id,
+        supervisor_peer_session_id
+      ) VALUES (${projectId}, 0, 'live', ${environmentId}, ${leadThreadId}, ${caller.sessionId})
     `;
     yield* sql`CREATE TABLE fixture_admissions (id TEXT PRIMARY KEY NOT NULL)`;
     const web = yield* Effect.acquireRelease(
@@ -157,6 +192,53 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
     `;
     expect((yield* call("accept", caller.token, liveReservation)).status).toBe(403);
     expect((yield* call("accept", another.token, liveReservation)).status).toBe(403);
+    const supervise = (body: unknown, token: string) =>
+      Effect.promise(async () => {
+        const response = await web.handler(
+          new Request(`http://localhost${SUPERVISOR_ROUTE}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+            body: JSON.stringify(body),
+          }),
+        );
+        return { status: response.status, body: (await response.json()) as unknown };
+      });
+    const reports = Context.get(context, Reports.SupervisorReports);
+    yield* reports.submit(leadThreadId, {
+      clientRequestId: "one",
+      kind: "progress",
+      flag: "none",
+      text: "On track.",
+    });
+    const reportId = `report:${projectId}:one`;
+    yield* sql`
+      UPDATE chief_coordination_enrollments SET supervisor_peer_session_id = ${caller.sessionId}
+    `;
+    expect(
+      (yield* supervise({ operation: "sweep", waitSeconds: 0 }, caller.token)).body,
+    ).toMatchObject({ reports: [{ reportId, mode: "live", chiefAlerted: false }] });
+    expect((yield* supervise({ operation: "close", reportId }, caller.token)).body).toEqual({
+      reason: "not-accepted",
+      state: "queued",
+    });
+    // Another principal sees nothing of this project, through any operation.
+    expect((yield* supervise({ operation: "sweep", waitSeconds: 0 }, another.token)).body).toEqual({
+      reports: [],
+    });
+    for (const request of [
+      { operation: "accept", reportId },
+      { operation: "close", reportId },
+      { operation: "escalate", reportId, reason: "urgent-blocker" },
+      { operation: "evidence", projectId },
+      { operation: "route", projectId },
+      { operation: "propose-nudge", projectId, reason: "status" },
+    ]) {
+      expect((yield* supervise(request, another.token)).status).toBe(403);
+    }
+    expect((yield* supervise({ operation: "read-thread", projectId }, caller.token)).status).toBe(
+      400,
+    );
+    expect((yield* supervise({ operation: "route", projectId }, ordinary.token)).status).toBe(401);
     yield* auth.revokeSession(another.sessionId);
     expect((yield* call("cancel-expired", another.token)).status).toBe(401);
     expect(yield* sql`SELECT id FROM fixture_admissions`).toEqual([{ id: "accepted" }]);

@@ -101,6 +101,8 @@ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as ChiefCoordination from "./chiefCoordination/ChiefCoordination.ts";
 import * as ChiefQuestionRelay from "./chiefCoordination/ChiefQuestionRelay.ts";
 import * as SupervisorInterventions from "./chiefCoordination/SupervisorInterventions.ts";
+import * as SupervisorNudge from "./chiefCoordination/supervisorNudge.ts";
+import * as SupervisorOperations from "./chiefCoordination/SupervisorOperations.ts";
 import * as SupervisorReports from "./chiefCoordination/SupervisorReports.ts";
 import * as SupervisorPeerHttp from "./chiefCoordination/supervisorPeerHttp.ts";
 import * as SupervisorRoute from "./chiefCoordination/SupervisorRoute.ts";
@@ -934,7 +936,12 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
-    SupervisorPeerHttp.layer.pipe(Layer.provide(SupervisorInterventions.layerHost)),
+    SupervisorPeerHttp.layer.pipe(
+      Layer.provide(
+        SupervisorInterventions.layerHost.pipe(Layer.provide(SupervisorNudge.layerAdmission)),
+      ),
+      Layer.provide(SupervisorOperations.layerHost),
+    ),
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,

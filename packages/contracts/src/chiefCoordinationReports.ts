@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 
 import { EnvironmentId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "./baseSchemas.ts";
-import { ChiefInboxTextLimit, ProjectReportFlag, ProjectReportPullRequest } from "./chiefInbox.ts";
+import {
+  ChiefInboxTextLimit,
+  ProjectReportFlag,
+  ProjectReportPullRequest,
+  SupervisorEscalationReason,
+} from "./chiefInbox.ts";
 
 export const ProjectRouteStatus = Schema.Struct({
   environmentId: EnvironmentId,
@@ -60,3 +65,32 @@ export const ProjectReportReceipt = Schema.Struct({
   state: Schema.Literals(["queued", "posted"]),
 });
 export type ProjectReportReceipt = typeof ProjectReportReceipt.Type;
+
+export const SUPERVISOR_ROUTE = "/api/chief-coordination/supervisor";
+
+export const SupervisorNudgeReason = Schema.Literals(["status", "clarify", "closeout-reminder"]);
+
+const reportId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512));
+
+/** Everything the Supervisor service may ask. Every field is an ID or a closed literal. */
+export const SupervisorRequest = Schema.Union([
+  Schema.Struct({
+    operation: Schema.Literal("sweep"),
+    waitSeconds: NonNegativeInt.check(Schema.isLessThanOrEqualTo(50)),
+  }),
+  Schema.Struct({ operation: Schema.Literals(["accept", "close"]), reportId }),
+  Schema.Struct({
+    operation: Schema.Literal("escalate"),
+    reportId: Schema.optionalKey(reportId),
+    interventionId: Schema.optionalKey(reportId),
+    reason: SupervisorEscalationReason,
+    relatedReportId: Schema.optionalKey(reportId),
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("propose-nudge"),
+    projectId: ProjectId,
+    reason: SupervisorNudgeReason,
+  }),
+  Schema.Struct({ operation: Schema.Literals(["evidence", "route"]), projectId: ProjectId }),
+]);
+export type SupervisorRequest = typeof SupervisorRequest.Type;

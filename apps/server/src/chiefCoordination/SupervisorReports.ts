@@ -13,6 +13,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -64,6 +65,9 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
   const sql = yield* SqlClient.SqlClient;
   const inbox = yield* ChiefInbox.ChiefInbox;
   const { environmentId } = host;
+  const flagged = yield* PubSub.sliding<void>(1);
+  /** Signals each committed report that should not wait for the next sweep. */
+  const flaggedReports = PubSub.subscribe(flagged);
 
   /** The project this thread currently leads, with its route. */
   const leadOf = Effect.fn("SupervisorReports.leadOf")(function* (threadId: ThreadId) {
@@ -103,6 +107,23 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
   const toInbox = Effect.fn("SupervisorReports.toInbox")(function* (delivery: ChiefDelivery) {
     const { senderThreadId, text, kind: _kind, ...report } = delivery;
     yield* inbox.deliverReport({ report, senderId: senderThreadId, text });
+  });
+
+  /** Queues a report for Chief. A report already queued or sent stays as it is. */
+  const queueForChief = Effect.fn("SupervisorReports.queueForChief")(function* (
+    delivery: ChiefDelivery,
+    state: "pending" | "covered" = "pending",
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    yield* sql`
+      INSERT OR IGNORE INTO chief_coordination_outbox (
+        origin_environment_id, request_id, destination_environment_id, destination_key,
+        kind, payload_json, created_at_ms, available_at_ms, delivered_at_ms
+      ) VALUES (
+        ${environmentId}, ${delivery.reportId}, ${environmentId}, 'chief', 'report-chief',
+        ${yield* encodeDelivery(delivery)}, ${now}, ${now}, ${state === "covered" ? now : null}
+      )
+    `;
   });
 
   /** What an earlier submission with this ID said, and the receipt it was given. */
@@ -168,6 +189,9 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
         now,
         delivered: false,
       });
+    }
+    if (content.flag !== "none") {
+      yield* sql.afterCommit(PubSub.publish(flagged, undefined).pipe(Effect.asVoid));
     }
     if (lead.mode === "live") {
       return { reportId, state: "queued" } satisfies ProjectReportReceipt;
@@ -301,7 +325,7 @@ const make = Effect.fn("SupervisorReports.make")(function* (host: {
     );
   });
 
-  return { submit, postToChief, deliverPending, setup };
+  return { submit, postToChief, queueForChief, flaggedReports, deliverPending, setup };
 });
 
 export class SupervisorReports extends Context.Service<

@@ -227,6 +227,8 @@ export interface EventSinkV2Shape {
       readonly replacementId: ThreadId;
     };
     readonly projectLeadWorker?: ProjectLeadWorkerCommand;
+    /** Fails to refuse the command; its writes commit or roll back with the command's. */
+    readonly commitGuard?: Effect.Effect<void, string>;
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
@@ -821,6 +823,8 @@ const layerBase: Layer.Layer<
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
+
+          if (input.commitGuard !== undefined) yield* input.commitGuard;
 
           const workerCommand = input.projectLeadWorker;
           if (workerCommand !== undefined) {

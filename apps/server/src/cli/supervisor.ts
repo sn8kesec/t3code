@@ -12,7 +12,7 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SupervisorRoute from "../chiefCoordination/SupervisorRoute.ts";
-import { SupervisorReport } from "../chiefCoordination/reportRecords.ts";
+import { SupervisorProposal, SupervisorReport } from "../chiefCoordination/reportRecords.ts";
 import * as ServerConfig from "../config.ts";
 import { authLocationFlags, type CliAuthLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -33,6 +33,7 @@ const encodeComparison = Schema.encodeEffect(
       reports: Schema.Array(
         Schema.Struct({ ...SupervisorReport.fields, accepted: Schema.Boolean }),
       ),
+      proposals: Schema.Array(SupervisorProposal),
     }),
   ),
 );

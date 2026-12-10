@@ -16,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { SUPERVISOR_SESSION_SUBJECT } from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import { SupervisorReport } from "./reportRecords.ts";
+import { SupervisorProposal, SupervisorReport } from "./reportRecords.ts";
 
 interface HostConfiguration {
   readonly environmentId: EnvironmentId;
@@ -52,6 +52,7 @@ export class SupervisorRouteError extends Schema.TaggedError<SupervisorRouteErro
 
 const decodeStatus = Schema.decodeUnknownEffect(ProjectRouteStatus);
 const decodeSupervisorReport = Schema.decodeUnknownEffect(Schema.fromJsonString(SupervisorReport));
+const decodeProposal = Schema.decodeUnknownEffect(Schema.fromJsonString(SupervisorProposal));
 
 const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguration) {
   const sql = yield* SqlClient.SqlClient;
@@ -255,7 +256,14 @@ const make = Effect.fn("SupervisorRoute.make")(function* (host: HostConfiguratio
         accepted: row.accepted === 1,
       })),
     );
-    return { reports };
+    const proposed = yield* sql<{ payload: string }>`
+      SELECT payload_json AS payload FROM chief_coordination_outbox
+      WHERE origin_environment_id = ${host.environmentId} AND kind = 'proposal'
+        AND json_extract(payload_json, '$.projectId') = ${projectId}
+      ORDER BY created_at_ms, rowid
+    `;
+    const proposals = yield* Effect.forEach(proposed, (row) => decodeProposal(row.payload));
+    return { reports, proposals };
   });
 
   return { status, list, viewFor, set, clear, compare };
