@@ -230,7 +230,13 @@ export function sidebarMarkerId(marker: SidebarListMarker): string {
 }
 
 export type SidebarListItem =
-  | { readonly kind: "thread"; readonly key: string; readonly section: SidebarSection }
+  | {
+      readonly kind: "thread";
+      readonly key: string;
+      readonly section: SidebarSection;
+      /** Set on a row drawn under its supervisor's row. */
+      readonly nestedUnder?: string;
+    }
   | { readonly kind: "marker"; readonly marker: SidebarListMarker };
 
 export function sidebarListItemId(item: SidebarListItem): string {
@@ -261,11 +267,13 @@ export function resolveSidebarDropTarget(
   activeKey: string,
   overId: string,
 ): SidebarDropTarget | null {
-  const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
-  const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
-  if (activeIndex === -1 || overIndex === -1 || items[activeIndex]?.kind !== "thread") return null;
-  const moved = items.filter((_, index) => index !== activeIndex);
-  moved.splice(overIndex, 0, items[activeIndex]!);
+  // Nested rows follow their supervisor and take no slot of their own.
+  const slots = items.filter((item) => item.kind === "marker" || item.nestedUnder === undefined);
+  const activeIndex = slots.findIndex((item) => sidebarListItemId(item) === activeKey);
+  const overIndex = slots.findIndex((item) => sidebarListItemId(item) === overId);
+  if (activeIndex === -1 || overIndex === -1 || slots[activeIndex]?.kind !== "thread") return null;
+  const moved = slots.filter((_, index) => index !== activeIndex);
+  moved.splice(overIndex, 0, slots[activeIndex]!);
   const section = sectionAtSidebarSlot(moved, overIndex);
   if (section === "working" || section === "snoozed") return null;
   const pinnedOrder: string[] = [];

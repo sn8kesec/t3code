@@ -9,10 +9,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { supervisorCandidates } from "@t3tools/client-runtime/state/thread-supervision";
 import {
   AuthOrchestrationOperateScope,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -37,7 +38,9 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsThreadSupervisor,
   readThreadShell,
+  readThreadShells,
   useProjects,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -91,6 +94,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadSupervisor,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -151,6 +155,12 @@ export function useThreadActionMenu(input: {
       hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
       supports,
       snoozePresets,
+      supervisor: readEnvironmentSupportsThreadSupervisor(threadRef.environmentId)
+        ? {
+            currentId: thread.supervisorThreadId ?? null,
+            candidates: supervisorCandidates(thread, readThreadShells()),
+          }
+        : undefined,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
     });
@@ -195,6 +205,13 @@ export function useThreadActionMenu(input: {
           failureToast(title, squashAtomCommandFailure(result));
         }
       };
+      if (action.startsWith("supervisor:")) {
+        const id = action.slice("supervisor:".length);
+        await reportFailure(m(msg("Failed to set supervisor")), () =>
+          setThreadSupervisor(threadRef, id === "none" ? null : ThreadId.make(id)),
+        );
+        return;
+      }
       switch (action) {
         case "find":
           onFind?.(threadRef);

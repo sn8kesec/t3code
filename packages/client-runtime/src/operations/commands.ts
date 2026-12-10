@@ -123,6 +123,10 @@ export interface PinThreadInput extends ThreadCommandInput {
 }
 export type UnpinThreadInput = ThreadCommandInput;
 
+export interface SetThreadSupervisorInput extends ThreadCommandInput {
+  readonly supervisorThreadId: ThreadId | null;
+}
+
 export interface ReorderPinnedThreadInput extends ThreadCommandInput {
   readonly orderKey: string;
 }
@@ -653,6 +657,17 @@ export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function
   input: UnpinThreadInput,
 ) {
   return yield* simpleThreadCommand("thread.unpin", input);
+});
+
+export const setThreadSupervisor = Effect.fn("EnvironmentCommands.setThreadSupervisor")(function* (
+  input: SetThreadSupervisorInput,
+) {
+  return yield* dispatch({
+    type: "thread.supervisor.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    supervisorThreadId: input.supervisorThreadId,
+  });
 });
 
 export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(function* (

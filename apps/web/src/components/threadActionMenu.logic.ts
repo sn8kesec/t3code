@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, ThreadId } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
@@ -23,6 +23,8 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "supervisor"
+  | `supervisor:${string}`
   | "share-guest"
   | "copy"
   | "copy-path"
@@ -123,6 +125,13 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+  /** Omitted when the server cannot store the link. */
+  readonly supervisor?:
+    | {
+        readonly currentId: ThreadId | null;
+        readonly candidates: ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>;
+      }
+    | undefined;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
@@ -163,6 +172,39 @@ export function isThreadTriageAction(action: string): boolean {
     action === "unsnooze" ||
     action.startsWith("snooze:")
   );
+}
+
+function supervisorMenuItems(
+  supervisor: ThreadActionMenuState["supervisor"],
+  resolve: MessageResolver,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  if (!supervisor || (supervisor.candidates.length === 0 && supervisor.currentId === null)) {
+    return [];
+  }
+  const label = resolve(msg("Supervised by"));
+  return [
+    {
+      id: "supervisor",
+      label,
+      icon: "folder-tree",
+      children: [
+        ...supervisor.candidates.map((candidate) => ({
+          id: `supervisor:${candidate.id}` as const,
+          label: candidate.title,
+          // The command palette lists these rows without their parent.
+          detail: label,
+          checked: candidate.id === supervisor.currentId,
+        })),
+        {
+          id: "supervisor:none",
+          label: resolve(msg("No supervisor")),
+          detail: label,
+          checked: supervisor.currentId === null,
+          separatorBefore: supervisor.candidates.length > 0,
+        },
+      ],
+    },
+  ];
 }
 
 export function buildThreadActionMenuItems(
@@ -243,6 +285,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...supervisorMenuItems(state.supervisor, resolve),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),

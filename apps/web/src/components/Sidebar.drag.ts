@@ -121,6 +121,7 @@ export function createSidebarSortingStrategy(input: {
       snoozed: [],
       settled: [],
     };
+    const nestedRows = new Map<string, ThreadItem[]>();
     let cardHeight = input.cardHeight;
     let slimHeight = input.slimHeight;
     let headerScale: number | undefined;
@@ -130,6 +131,12 @@ export function createSidebarSortingStrategy(input: {
           const height = rects[index]?.height;
           if (height) headerScale ??= height / 32;
         }
+        continue;
+      }
+      if (item.nestedUnder !== undefined) {
+        const nested = nestedRows.get(item.nestedUnder);
+        if (nested) nested.push(item);
+        else nestedRows.set(item.nestedUnder, [item]);
         continue;
       }
       if (item.section === "pinned" || item.section === "active" || item.section === "working")
@@ -190,11 +197,15 @@ export function createSidebarSortingStrategy(input: {
     }
     marker("settled-header");
     section("settled");
-    const heights = projected.map((item) => {
+    const rows = projected.flatMap((item): SidebarListItem[] =>
+      item.kind === "thread" ? [item, ...(nestedRows.get(item.key) ?? [])] : [item],
+    );
+    const heights = rows.map((item) => {
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];
       const fallback =
         item.kind === "thread" &&
+        item.nestedUnder === undefined &&
         (item.section === "pinned" || item.section === "active" || item.section === "working")
           ? cardHeight
           : slimHeight;
@@ -221,7 +232,7 @@ export function createSidebarSortingStrategy(input: {
         : 0;
     const result = items.map(() => hidden);
     let top = rects[0].top;
-    for (const [projectedIndex, item] of projected.entries()) {
+    for (const [projectedIndex, item] of rows.entries()) {
       if (isShelfHeader(item)) {
         top += shelfSpace;
         shelfSpace = 0;

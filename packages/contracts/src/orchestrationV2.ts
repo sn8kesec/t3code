@@ -2520,7 +2520,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   /** Sent only when set. */
-  supervisorThreadId: Schema.optional(ThreadId),
+  supervisorThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(

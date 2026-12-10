@@ -313,6 +313,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     chiefInboxOnly: true,
   },
   {
+    id: "supervised-threads",
+    title: msg("Supervised threads"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("supervisor sidebar nest under chief")],
+  },
+  {
     id: "project-defaults",
     title: msg("Project defaults and overrides"),
     to: "/settings/threads",

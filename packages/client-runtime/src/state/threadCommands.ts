@@ -51,6 +51,7 @@ import {
   setThreadRuntimeMode,
   pinThread,
   reorderPinnedThread,
+  setThreadSupervisor,
   reorderActiveThread,
   setThreadAutoSettle,
   settleThread,
@@ -309,6 +310,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unpin",
       execute: unpinThread,
+      scheduler,
+      concurrency,
+    }),
+    setSupervisor: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-supervisor",
+      execute: setThreadSupervisor,
       scheduler,
       concurrency,
     }),
@@ -660,6 +667,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       ...thread,
       pinnedAt: null,
       pinOrderKey: null,
+    })),
+    setSupervisor: optimistic.wrap(commands.setSupervisor, (thread, input) => ({
+      ...thread,
+      supervisorThreadId: input.supervisorThreadId ?? undefined,
     })),
     reorderPin: optimistic.wrap(commands.reorderPin, (thread, input) => ({
       ...thread,

@@ -64,6 +64,10 @@ import {
   threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
+import {
+  nestSupervisedThreads,
+  supervisorCandidates,
+} from "@t3tools/client-runtime/state/thread-supervision";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
@@ -81,7 +85,7 @@ import {
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   resolveListedAncestorThreadRef,
@@ -170,6 +174,7 @@ import {
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -536,8 +541,17 @@ function useSidebarThreads(input: {
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const { snoozedThreads, settledThreads } = partition;
+  const {
+    pinned: pinnedThreads,
+    active: activeThreads,
+    working: workingThreads,
+    nestedBySupervisorKey,
+  } = nestSupervisedThreads({
+    pinned: partition.pinnedThreads,
+    active: partition.activeThreads,
+    working: partition.workingThreads,
+  });
   const chief = findPinnedChief(pinnedThreads);
   const movablePins =
     chief === undefined ? pinnedThreads : pinnedThreads.filter((thread) => thread !== chief);
@@ -605,8 +619,9 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
-    ...(chief === undefined ? [] : [chief]),
-    ...movablePins,
+    ...pinnedThreads
+      .toSorted((left, right) => Number(right === chief) - Number(left === chief))
+      .flatMap((thread) => [thread, ...(nestedBySupervisorKey.get(threadShellKey(thread)) ?? [])]),
     ...(projectFolders === null
       ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
@@ -616,9 +631,9 @@ function useSidebarThreads(input: {
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
-    [pinnedThreads, "pinned"],
-    [activeThreads, "active"],
-    [workingThreads, "working"],
+    [partition.pinnedThreads, "pinned"],
+    [partition.activeThreads, "active"],
+    [partition.workingThreads, "working"],
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
   ] as const) {
@@ -628,12 +643,15 @@ function useSidebarThreads(input: {
     ...partition,
     chief,
     pinnedThreads: movablePins,
+    activeThreads,
+    workingThreads,
+    nestedBySupervisorKey,
     threads,
     workingShelfEnabled,
     searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
+      ...partition.pinnedThreads,
+      ...partition.activeThreads,
+      ...partition.workingThreads,
       ...snoozedThreads,
       ...settledThreads,
     ],
@@ -1021,6 +1039,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadSupervisor,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -1448,6 +1467,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreadKeys,
     snoozedThreadKeys,
     sectionByThreadKey,
+    nestedBySupervisorKey,
     pinnedKeys,
     activeKeys,
     pinnedKeysById,
@@ -2122,7 +2142,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return [];
     }
     const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
+    const pinnedRows = rowsOf(pinnedThreads, "pinned").flatMap((row): SidebarListItem[] => {
+      if (row.kind !== "thread") return [row];
+      const nested = (nestedBySupervisorKey.get(row.key) ?? []).map((thread): SidebarListItem => {
+        const key = threadShellKey(thread);
+        return {
+          kind: "thread",
+          key,
+          section: sectionByThreadKey.get(key)!,
+          nestedUnder: row.key,
+        };
+      });
+      return [row, ...nested];
+    });
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
     const activeRows = rowsOf(activeThreads, "active");
@@ -2144,7 +2176,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   })();
   // Preserve the list while streamed updates leave order unchanged to retain row memoization.
   const sidebarListItemsKey = sidebarListItemsFresh
-    .map((item) => (item.kind === "thread" ? item.section + ":" + item.key : item.marker))
+    .map((item) =>
+      item.kind === "thread"
+        ? `${item.section}:${item.key}:${item.nestedUnder ?? ""}`
+        : item.marker,
+    )
     .join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
   const [sidebarListItemsKeyState, setSidebarListItemsKeyState] = useState(sidebarListItemsKey);
@@ -2930,6 +2966,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
+              supervisor:
+                serverConfigs.get(thread.environmentId)?.environment.capabilities
+                  .threadSupervisor === true
+                  ? {
+                      currentId: thread.supervisorThreadId ?? null,
+                      candidates: supervisorCandidates(thread, readThreadShells()),
+                    }
+                  : undefined,
             }),
             position,
             source,
@@ -2952,6 +2996,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
+          return;
+        }
+        if (clicked.value?.startsWith("supervisor:")) {
+          const id = clicked.value.slice("supervisor:".length);
+          const result = await setThreadSupervisor(
+            threadRef,
+            id === "none" ? null : ThreadId.make(id),
+          );
+          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt("Failed to set supervisor"),
+                description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+              }),
+            );
+          }
           return;
         }
         switch (clicked.value) {
@@ -3741,19 +3803,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
                       anchored = false,
+                      supervisorKey?: string,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
-                      const rowVariant = folderRow
-                        ? folderRowsMultiline
-                          ? "folder-multiline"
-                          : "folder"
-                        : isCard
-                          ? "card"
-                          : "slim";
+                      const supervisor =
+                        supervisorKey === undefined ? undefined : threadByKey.get(supervisorKey);
+                      const rowVariant = supervisor
+                        ? "folder"
+                        : folderRow
+                          ? folderRowsMultiline
+                            ? "folder-multiline"
+                            : "folder"
+                          : isCard
+                            ? "card"
+                            : "slim";
                       return (
                         <SortableThreadRow
                           key={threadKey}
@@ -3767,7 +3834,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          nestedProjectLabel={
+                            supervisor && supervisor.projectId !== thread.projectId
+                              ? (projectDisplayNameByKey.get(
+                                  `${thread.environmentId}:${thread.projectId}`,
+                                ) ?? null)
+                              : null
+                          }
                           navigationParent={
+                            supervisorKey ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
                               ? `shelf:${section}`
@@ -3864,9 +3939,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const renderNestedRow = (threadKey: string, supervisorKey: string) =>
+                      renderThreadRow(
+                        threadByKey.get(threadKey)!,
+                        sectionByThreadKey.get(threadKey)!,
+                        undefined,
+                        true,
+                        supervisorKey,
+                      );
                     if (chief !== undefined) {
+                      const chiefKey = threadShellKey(chief);
                       items.push(
                         renderThreadRow(chief, "pinned", undefined, true),
+                        ...(nestedBySupervisorKey.get(chiefKey) ?? []).map((thread) =>
+                          renderNestedRow(threadShellKey(thread), chiefKey),
+                        ),
                         <SidebarBoardRow
                           key="chief-board"
                           environmentId={chief.environmentId}
@@ -3878,6 +3965,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     }
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
+                        if (item.nestedUnder !== undefined) {
+                          items.push(renderNestedRow(item.key, item.nestedUnder));
+                          continue;
+                        }
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
