@@ -232,7 +232,8 @@ const make = Effect.fn("SupervisorHealth.make")(function* (host: {
   });
 
   // A host that ever had a route keeps ticking with coordination off: the CLI can clear that route
-  // from another process at any time, and only this loop delivers what the clear queues.
+  // from another process at any time, and only this loop delivers what the clear queues. A route
+  // left live then reads as broken, so outage notices can still reach Chief.
   const everRouted = sql`
     SELECT 1 FROM chief_coordination_enrollments WHERE supervisor_peer_session_id IS NOT NULL LIMIT 1
   `.pipe(

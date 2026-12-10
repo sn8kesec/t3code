@@ -260,7 +260,7 @@ it.effect("rejects mismatched origins, non-owners, and answers outside the liste
           question,
         ),
       ),
-    ).toMatchObject({ reason: "forbidden" });
+    ).toMatchObject({ reason: "remote-origin" });
     yield* service.submitQuestion(origin, question);
     expect(
       yield* Effect.flip(

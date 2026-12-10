@@ -243,6 +243,7 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
     expect((yield* supervise({ operation: "route", projectId }, ordinary.token)).status).toBe(401);
     // A route refusal is the client's answer, not an outage to retry.
     for (const [reason, status] of [
+      ["forbidden", 403],
       ["project-unavailable", 404],
       ["lead-unavailable", 409],
     ] as const) {

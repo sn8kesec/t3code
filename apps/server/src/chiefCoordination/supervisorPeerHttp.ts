@@ -15,6 +15,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SupervisorInterventions from "./SupervisorInterventions.ts";
 import * as SupervisorOperations from "./SupervisorOperations.ts";
+import type { SupervisorRouteError } from "./SupervisorRoute.ts";
 
 const MAX_BODY_BYTES = 4096;
 const NO_STORE = { "cache-control": "no-store" };
@@ -74,6 +75,14 @@ const operationStatus: Record<SupervisorOperations.SupervisorOperationError["rea
   closed: 409,
   cancelled: 409,
   "nudge-pending": 409,
+};
+
+const routeStatus: Record<SupervisorRouteError["reason"], number> = {
+  disabled: 409,
+  forbidden: 403,
+  "project-unavailable": 404,
+  "lead-unavailable": 409,
+  "principal-unavailable": 409,
 };
 
 export const layer = Layer.unwrap(
@@ -140,7 +149,7 @@ export const layer = Layer.unwrap(
           Effect.map(json),
           Effect.catchTags({
             SupervisorRouteError: ({ reason }) =>
-              Effect.succeed(refuse(reason === "project-unavailable" ? 404 : 409, reason)),
+              Effect.succeed(refuse(routeStatus[reason], reason)),
             SupervisorOperationError: ({ reason, state }) =>
               Effect.succeed(
                 HttpServerResponse.jsonUnsafe(

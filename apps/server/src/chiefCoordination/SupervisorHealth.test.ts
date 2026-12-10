@@ -224,7 +224,7 @@ it.effect("releases a held card when Supervisor escalates it or stays silent", (
       { environmentId: EnvironmentId.make("elsewhere"), threadId: leadThreadId },
       decision,
     );
-    expect((yield* Effect.flip(remote)).message).toBeDefined();
+    expect(yield* Effect.flip(remote)).toMatchObject({ reason: "remote-origin" });
     expect(yield* coordination.heldCards).toEqual([]);
     yield* ask("escalated");
     const escalate = operations.escalate(principal, {

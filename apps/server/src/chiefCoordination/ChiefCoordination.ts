@@ -48,6 +48,7 @@ class CoordinationError extends Schema.TaggedError<
   reason: Schema.Literals([
     "disabled",
     "forbidden",
+    "remote-origin",
     "invalid-question",
     "invalid-choice",
     "routing-unavailable",
@@ -215,8 +216,9 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     origin: AuthenticatedOrigin,
     input: ChiefCoordinationQuestion,
   ) {
+    // Before anything is stored or held: the hold and its report are keyed by this host.
     if (origin.environmentId !== host.environmentId) {
-      return yield* new CoordinationError({ reason: "forbidden" });
+      return yield* new CoordinationError({ reason: "remote-origin" });
     }
     const { projectId, requestId, ...question } = yield* decodeQuestionInput(input);
     if (
