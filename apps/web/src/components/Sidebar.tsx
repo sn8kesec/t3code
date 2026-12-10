@@ -3835,8 +3835,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
-                          nestedFromOtherProject={
-                            supervisor !== undefined && supervisor.projectId !== thread.projectId
+                          nestedProjectLabel={
+                            supervisor && supervisor.projectId !== thread.projectId
+                              ? (projectDisplayNameByKey.get(
+                                  `${thread.environmentId}:${thread.projectId}`,
+                                ) ?? null)
+                              : null
                           }
                           navigationParent={
                             supervisorKey ??

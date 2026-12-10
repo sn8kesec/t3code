@@ -71,11 +71,9 @@ it("lists supervised threads under their supervisor and returns one when its lin
   expect(item("sidebar-row-folder", underChief.title).nextElementSibling).toBe(
     board.element().closest("li"),
   );
-  // Only a row from another project shows its project's icon.
-  const projectIcon = (title: string) =>
-    item("sidebar-row-folder", title).querySelector('[data-testid="sidebar-row-other-project"]');
-  expect(projectIcon(underLead.title)).not.toBeNull();
-  expect(projectIcon(underChief.title)).toBeNull();
+  // Only a row from another project names its project.
+  expect(item("sidebar-row-folder", underLead.title).textContent).toContain("neighbor");
+  expect(item("sidebar-row-folder", underChief.title).textContent).not.toContain("render");
 
   await pointerReorder(
     row("sidebar-row-card", last.title).element(),

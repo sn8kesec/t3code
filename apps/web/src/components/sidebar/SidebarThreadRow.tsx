@@ -634,7 +634,7 @@ type SidebarThreadRowProps = {
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
   // Set on a row listed under a supervisor from another project.
-  nestedFromOtherProject?: boolean | undefined;
+  nestedProjectLabel?: string | null | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -1446,14 +1446,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 ) : null}
               </span>
             )}
-            {/* Sits in the indent, so another project's row keeps the full title width. */}
-            {props.nestedFromOtherProject && props.project ? (
-              <span data-testid="sidebar-row-other-project" className="-ms-6.5 flex shrink-0">
-                <ProjectFavicon project={props.project} className="size-4" />
-              </span>
-            ) : null}
             {draftIndicator}
             {title}
+            {props.nestedProjectLabel ? (
+              <span className="max-w-24 shrink-0 truncate text-secondary-label text-xs">
+                {props.nestedProjectLabel}
+              </span>
+            ) : null}
             {pinIndicator}
             {hostPressureIcon}
             {multiline ? null : terminalStatusIcon}
