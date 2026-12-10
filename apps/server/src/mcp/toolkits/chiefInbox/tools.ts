@@ -3,10 +3,12 @@ import {
   ChiefInboxReadInput,
   ChiefInboxReadResult,
   OrchestratorMcpFailure,
+  ProjectRouteResult,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 
+import { SupervisorRoute } from "../../../chiefCoordination/SupervisorRoute.ts";
 import { ChiefInbox } from "../../../chiefInbox/ChiefInbox.ts";
 import { ThreadManagementService } from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -41,4 +43,16 @@ const read = Tool.make("t3_chief_inbox_read", {
   .annotate(Tool.Title, "Read Chief's inbox")
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const ChiefInboxToolkit = Toolkit.make(post, read);
+const route = Tool.make("t3_project_route", {
+  description:
+    "Read how project reports are routed. A project Lead sees its own project; Chief sees every project on a route. mode is absent, shadow or live, and chaseOwner says who follows up on stalled work.",
+  success: ProjectRouteResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, SupervisorRoute],
+})
+  .annotate(Tool.Title, "Read project routes")
+  .annotate(Tool.Readonly, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutChiefCoordination);
+
+export const ChiefInboxToolkit = Toolkit.make(post, read, route);

@@ -43,6 +43,9 @@ import {
   resolveSessionCookieName,
 } from "./utils.ts";
 
+/** A host's Supervisor service. Only its coordination routes accept it. */
+export const SUPERVISOR_SESSION_SUBJECT = "supervisor-service";
+
 export interface IssuedSession {
   readonly sessionId: AuthSessionId;
   readonly token: string;
@@ -882,9 +885,9 @@ const make = Effect.gen(function* () {
           expirationClaim: claims.exp,
         });
       }
-      // A peer link's session renews while it is used and its token is never
-      // reissued, so the session row holds its deadline, not the token.
-      const rowHoldsDeadline = claims.plk === 1;
+      // Peer link and Supervisor sessions renew while used and their tokens are
+      // never reissued, so the session row holds the deadline, not the token.
+      const rowHoldsDeadline = claims.plk === 1 || claims.sub === SUPERVISOR_SESSION_SUBJECT;
       if (!rowHoldsDeadline && claims.exp <= observedAt.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,

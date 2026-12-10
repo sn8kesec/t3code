@@ -10,7 +10,6 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as SupervisorInterventions from "./SupervisorInterventions.ts";
 
 const decodeRequest = Schema.decodeUnknownEffect(SupervisorPeerInterventionRequest);
@@ -23,7 +22,6 @@ const refuse = (status: number, reason: string) =>
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const settings = yield* ServerSettings.ServerSettingsService;
     const service = yield* SupervisorInterventions.SupervisorInterventions;
     return HttpRouter.add(
       "POST",
@@ -31,19 +29,8 @@ export const layer = Layer.unwrap(
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         if (request.headers.origin !== undefined) return refuse(403, "origin_not_allowed");
-        const session = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
+        const session = yield* auth.authenticateSupervisor(request).pipe(Effect.option);
         if (session._tag === "None") return refuse(401, "unauthorized");
-        if (
-          !session.value.peerLink ||
-          (session.value.access !== "auto" && session.value.access !== "full-access")
-        ) {
-          return refuse(403, "forbidden");
-        }
-        const allowed = yield* settings.getSettings.pipe(
-          Effect.map((current) => current.linkedEnvironmentsEnabled),
-          Effect.orElseSucceed(() => false),
-        );
-        if (!allowed) return refuse(403, "linked_environments_off");
         if (Number(request.headers["content-length"] ?? "0") > MAX_BODY_BYTES) {
           return refuse(413, "request_too_large");
         }

@@ -14,6 +14,7 @@ const VARIABLE = "T3CODE_FEATURE_FLAGS";
 
 const config = Config.all({
   chiefCoordination: Config.Boolean("chief_coordination").pipe(Config.withDefault(false)),
+  supervisorLiveRoute: Config.Boolean("supervisor_live_route").pipe(Config.withDefault(false)),
   secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(false)),
   tanstackSource: Config.Boolean("tanstack_source").pipe(Config.withDefault(false)),
   /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */

@@ -592,6 +592,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect("keeps a Supervisor session on its own endpoint and renews it while used", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const supervisor = yield* serverAuth.issueSupervisorSession({ label: "Board" });
+        const request = makeBearerRequest(supervisor.token);
+
+        expect(yield* serverAuth.authenticateSupervisor(request)).toEqual({
+          sessionId: supervisor.sessionId,
+        });
+        const refused = <A, E, R>(attempt: Effect.Effect<A, E, R>) =>
+          Effect.map(Effect.exit(attempt), (exit) => expect(exit._tag).toBe("Failure"));
+        yield* refused(serverAuth.authenticateHttpRequest(request));
+        yield* refused(serverAuth.authenticateMcpClient(request));
+        yield* refused(serverAuth.createBrowserSession(supervisor.token, requestMetadata));
+        yield* refused(
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            supervisor.token,
+            [],
+            requestMetadata,
+          ),
+        );
+        expect(yield* serverAuth.revokeMcpClientToken(supervisor.token)).toBe(false);
+
+        // Past the token's own 30 days, only use keeps it.
+        yield* TestClock.adjust("20 days");
+        yield* serverAuth.authenticateSupervisor(request);
+        yield* TestClock.adjust("20 days");
+        yield* serverAuth.authenticateSupervisor(request);
+        yield* TestClock.adjust("31 days");
+        expect((yield* Effect.flip(serverAuth.authenticateSupervisor(request)))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect("reserves the Supervisor and MCP subjects without blocking MCP sign-in", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        for (const subject of ["supervisor-service", "mcp-client"]) {
+          expect(yield* Effect.flip(serverAuth.issueSession({ subject }))).toMatchObject({
+            _tag: "ServerAuthReservedSubjectError",
+            subject,
+          });
+        }
+        const issued = yield* serverAuth.issueMcpClientSession({
+          label: "ChatGPT",
+          access: "auto",
+          peerLink: false,
+          client: requestMetadata,
+        });
+        const request = makeBearerRequest(issued.token);
+        expect((yield* serverAuth.authenticateMcpClient(request)).sessionId).toBe(issued.sessionId);
+        expect((yield* Effect.exit(serverAuth.authenticateSupervisor(request)))._tag).toBe(
+          "Failure",
+        );
+      }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
     it.effect("preserves pairing grants after rejecting scopes they do not grant", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

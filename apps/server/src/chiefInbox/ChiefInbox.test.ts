@@ -36,6 +36,7 @@ import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
+import * as SupervisorRoute from "../chiefCoordination/SupervisorRoute.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ChiefInbox, layer } from "./ChiefInbox.ts";
 
@@ -86,6 +87,11 @@ const setUp = Effect.gen(function* () {
 });
 
 const layerInbox = layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+const layerRoute = SupervisorRoute.layer({
+  environmentId: EnvironmentId.make("environment"),
+  enabled: true,
+  liveEnabled: false,
+});
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -144,6 +150,7 @@ const mcpLayer = (activeRunId: RunId | null) =>
           ),
       }),
     ),
+    Layer.provideMerge(layerRoute),
     Layer.provideMerge(layerInbox),
   );
 
@@ -392,4 +399,32 @@ it.effect("streams only designation and the unread count as reports arrive and a
       { threadId: chiefId, unreadCount: 0 },
     ]);
   }).pipe(Effect.provide(layerInbox)),
+);
+
+it.effect("offers the route tool only on a host with Chief coordination", () =>
+  Effect.gen(function* () {
+    const { inbox } = yield* setUp;
+    yield* inbox.designate(chiefId);
+    const server = yield* McpServer.McpServer;
+    const advertised = (invocation: McpInvocationScope) =>
+      server.callTool({ name: "t3_project_route", arguments: {} }).pipe(
+        Effect.provideService(McpInvocationContext, invocation),
+        Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        Effect.exit,
+        Effect.map((exit) => (exit._tag === "Success" ? exit.value.isError !== true : false)),
+      );
+    const enabled = { ...scope(leadId), chiefCoordination: true };
+
+    expect(yield* advertised(scope(leadId))).toBe(false);
+    expect(yield* advertised({ ...scope(), chiefCoordination: true })).toBe(false);
+    // A thread that is neither a bound Lead nor Chief is refused by the service.
+    const refused = yield* call("t3_project_route", enabled, {});
+    expect(contents(refused)).toContain("Only a project Lead or the designated Chief");
+    const chief = yield* call(
+      "t3_project_route",
+      { ...scope(chiefId), chiefCoordination: true },
+      {},
+    );
+    expect(chief.isError).not.toBe(true);
+  }).pipe(Effect.provide(mcpLayer(chiefRun))),
 );

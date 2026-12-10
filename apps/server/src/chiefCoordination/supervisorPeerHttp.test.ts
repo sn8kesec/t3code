@@ -28,30 +28,17 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
   Effect.gen(function* () {
     const authContext = yield* Layer.build(layerEnvironmentAuth("t3-supervisor-peer-auth-"));
     const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
-    const caller = yield* auth.issueMcpClientSession({
-      label: "Board peer",
-      peerLink: true,
-      access: "auto",
-      client: { deviceType: "bot" },
-    });
-    const another = yield* auth.issueMcpClientSession({
-      label: "Other peer",
-      peerLink: true,
-      access: "auto",
-      client: { deviceType: "bot" },
-    });
-    const readonly = yield* auth.issueMcpClientSession({
-      label: "Read-only peer",
-      peerLink: true,
-      access: "read-only",
-      client: { deviceType: "bot" },
-    });
-    const ordinary = yield* auth.issueMcpClientSession({
-      label: "Ordinary client",
-      peerLink: false,
-      access: "auto",
-      client: { deviceType: "bot" },
-    });
+    const caller = yield* auth.issueSupervisorSession({ label: "Board" });
+    const another = yield* auth.issueSupervisorSession({ label: "Other Board" });
+    const mcpClient = (peerLink: boolean) =>
+      auth.issueMcpClientSession({
+        label: "MCP",
+        peerLink,
+        access: "full-access",
+        client: { deviceType: "bot" },
+      });
+    const link = yield* mcpClient(true);
+    const ordinary = yield* mcpClient(false);
     const admission = Layer.effect(
       Interventions.SupervisorNudgeAdmission,
       Effect.gen(function* () {
@@ -129,9 +116,10 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
       );
 
     expect((yield* call("cancel-expired")).status).toBe(401);
-    for (const token of [another.token, readonly.token, ordinary.token]) {
-      expect((yield* call("cancel-expired", token)).status).toBe(403);
+    for (const token of [link.token, ordinary.token]) {
+      expect((yield* call("cancel-expired", token)).status).toBe(401);
     }
+    expect((yield* call("cancel-expired", another.token)).status).toBe(403);
     expect(
       (yield* call("cancel-expired", caller.token, reservation, "https://example.test")).status,
     ).toBe(403);
@@ -169,7 +157,7 @@ it.live("authenticates and binds Supervisor decisions to one peer session", () =
     `;
     expect((yield* call("accept", caller.token, liveReservation)).status).toBe(403);
     expect((yield* call("accept", another.token, liveReservation)).status).toBe(403);
-    yield* auth.revokeMcpClientToken(another.token);
+    yield* auth.revokeSession(another.sessionId);
     expect((yield* call("cancel-expired", another.token)).status).toBe(401);
     expect(yield* sql`SELECT id FROM fixture_admissions`).toEqual([{ id: "accepted" }]);
   }),

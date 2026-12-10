@@ -86,7 +86,7 @@ export interface IssuedBearerSession {
 // MCP client tokens are restricted to /mcp; HTTP API and WebSocket RPC would bypass their access cap.
 const MCP_CLIENT_SUBJECT = "mcp-client";
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
-// A peer link's session moves back out to its full lifetime when a call finds it this far
+// A peer link's or Supervisor's session moves back out to its full lifetime when a call finds it this far
 // short, so a used link never expires and a busy one writes at most once per step.
 const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 
@@ -95,6 +95,10 @@ const PEER_LINK_RENEWAL_STEP = Duration.days(1);
 const RENEWABLE_ACCESS_TOKEN_TTL = Duration.hours(1);
 const RENEWABLE_SESSION_WINDOW = Duration.days(30);
 const PAIRING_LINK_SUBJECT = "one-time-token";
+
+export interface SupervisorSession {
+  readonly sessionId: AuthSessionId;
+}
 
 export interface McpClientSession {
   readonly sessionId: AuthSessionId;
@@ -499,6 +503,15 @@ export class ServerAuthForbiddenOperationError extends Schema.TaggedError<Server
   }
 }
 
+export class ServerAuthReservedSubjectError extends Schema.TaggedError<ServerAuthReservedSubjectError>()(
+  "ServerAuthReservedSubjectError",
+  { subject: Schema.String },
+) {
+  override get message(): string {
+    return `The session subject ${this.subject} is reserved.`;
+  }
+}
+
 export class EnvironmentAuth extends Context.Service<
   EnvironmentAuth,
   {
@@ -603,7 +616,22 @@ export class EnvironmentAuth extends Context.Service<
       readonly subject?: string;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly label?: string;
-    }) => Effect.Effect<IssuedBearerSession, ServerAuthInternalError>;
+    }) => Effect.Effect<
+      IssuedBearerSession,
+      ServerAuthInternalError | ServerAuthReservedSubjectError
+    >;
+    /** For the host operator's CLI. No client or agent can ask for one. */
+    readonly issueSupervisorSession: (input: { readonly label: string }) => Effect.Effect<
+      {
+        readonly sessionId: AuthSessionId;
+        readonly token: string;
+        readonly expiresAt: DateTime.DateTime;
+      },
+      ServerAuthInternalError
+    >;
+    readonly authenticateSupervisor: (
+      request: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<SupervisorSession, ServerAuthCredentialError | ServerAuthInternalError>;
     readonly listSessions: () => Effect.Effect<
       ReadonlyArray<AuthClientSession>,
       ServerAuthInternalError
@@ -720,13 +748,17 @@ function toBootstrapExchangeError(
   });
 }
 
-const rejectMcpClientAudience = <S extends { readonly subject: string }>(session: S) =>
-  session.subject === MCP_CLIENT_SUBJECT
+// MCP client and Supervisor tokens each work on their own endpoint and nowhere else.
+const isRestrictedSubject = (subject: string) =>
+  subject === MCP_CLIENT_SUBJECT || subject === SessionStore.SUPERVISOR_SESSION_SUBJECT;
+
+const rejectRestrictedAudience = <S extends { readonly subject: string }>(session: S) =>
+  isRestrictedSubject(session.subject)
     ? Effect.fail(
         new ServerAuthInvalidCredentialError({
-          diagnostic: "MCP client sessions are only accepted by the MCP endpoint.",
+          diagnostic: "This session is only accepted by its own endpoint.",
         }),
-      ).pipe(Effect.tap(() => Effect.logWarning("Rejected an MCP client session outside /mcp.")))
+      ).pipe(Effect.tap(() => Effect.logWarning("Rejected a session outside its own endpoint.")))
     : Effect.succeed(session);
 
 const toSessionVerificationError = (cause: SessionStore.SessionCredentialError) =>
@@ -847,7 +879,7 @@ export const make = Effect.gen(function* () {
           : Effect.void,
       ),
       mapSessionVerificationErrors,
-      Effect.flatMap(rejectMcpClientAudience),
+      Effect.flatMap(rejectRestrictedAudience),
       Effect.map((session) => ({
         sessionId: session.sessionId,
         subject: session.subject,
@@ -983,6 +1015,7 @@ export const make = Effect.gen(function* () {
     if (devAuth?.matches(credential)) {
       return yield* sessions.verify(credential).pipe(
         mapSessionVerificationErrors,
+        Effect.flatMap(rejectRestrictedAudience),
         Effect.flatMap((session) =>
           DateTime.now.pipe(
             Effect.map(
@@ -1009,6 +1042,7 @@ export const make = Effect.gen(function* () {
       previousSessionToken === undefined
         ? undefined
         : yield* sessions.verify(previousSessionToken).pipe(
+            Effect.map((session) => (isRestrictedSubject(session.subject) ? undefined : session)),
             Effect.catchIf(SessionStore.isSessionCredentialInvalidError, () => Effect.void),
             Effect.mapError((cause) => new ServerAuthSessionCredentialValidationError({ cause })),
           );
@@ -1086,6 +1120,7 @@ export const make = Effect.gen(function* () {
     }
     return sessions.verify(credential).pipe(
       mapSessionVerificationErrors,
+      Effect.flatMap(rejectRestrictedAudience),
       Effect.filterOrFail(
         (session) =>
           input?.requiredScopes === undefined ||
@@ -1378,8 +1413,12 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const issueSession: EnvironmentAuth["Service"]["issueSession"] = (input) =>
-    sessions
+  const issueSession: EnvironmentAuth["Service"]["issueSession"] = (input) => {
+    const subject = input?.subject;
+    if (subject !== undefined && isRestrictedSubject(subject)) {
+      return Effect.fail(new ServerAuthReservedSubjectError({ subject }));
+    }
+    return sessions
       .issue({
         subject: input?.subject ?? DEFAULT_SESSION_SUBJECT,
         method: "bearer-access-token",
@@ -1405,6 +1444,22 @@ export const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => new ServerAuthSessionTokenIssueError({ cause })),
         Effect.withSpan("EnvironmentAuth.issueSession"),
+      );
+  };
+
+  const issueSupervisorSession: EnvironmentAuth["Service"]["issueSupervisorSession"] = (input) =>
+    sessions
+      .issue({
+        subject: SessionStore.SUPERVISOR_SESSION_SUBJECT,
+        method: "bearer-access-token",
+        scopes: [],
+        ttl: MCP_CLIENT_SESSION_TTL,
+        client: { label: input.label, deviceType: "bot" },
+      })
+      .pipe(
+        Effect.map(({ sessionId, token, expiresAt }) => ({ sessionId, token, expiresAt })),
+        Effect.mapError((cause) => new ServerAuthSessionTokenIssueError({ cause })),
+        Effect.withSpan("EnvironmentAuth.issueSupervisorSession"),
       );
 
   const listSessions: EnvironmentAuth["Service"]["listSessions"] = () =>
@@ -1458,6 +1513,7 @@ export const make = Effect.gen(function* () {
         return fallback.pipe(Effect.withSpan("EnvironmentAuth.issueStartupPairingCredential"));
       }
       return sessions.verify(devAuth.credential).pipe(
+        Effect.flatMap(rejectRestrictedAudience),
         Effect.map(
           (session) =>
             ({
@@ -1592,7 +1648,7 @@ export const make = Effect.gen(function* () {
         if (websocketTicket && websocketTicket.trim().length > 0) {
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
-            .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+            .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectRestrictedAudience));
           if (session.audience !== undefined && session.audience !== use) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
@@ -1635,8 +1691,8 @@ export const make = Effect.gen(function* () {
       return yield* authenticateRequest(request);
     });
 
-  /** The expiry of a verified peer link session, moved out when this use finds it a step short. */
-  const renewPeerLinkSession = Effect.fnUntraced(function* (
+  /** The expiry of a verified row-held session, moved out when this use finds it a step short. */
+  const renewRowHeldSession = Effect.fnUntraced(function* (
     sessionId: AuthSessionId,
     expiresAt: DateTime.DateTime,
   ) {
@@ -1653,10 +1709,31 @@ export const make = Effect.gen(function* () {
     // A revoke can land between the verification and the update.
     if (Option.isNone(current)) {
       return yield* new ServerAuthInvalidCredentialError({
-        diagnostic: "The peer link session ended before it could be renewed.",
+        diagnostic: "The session ended before it could be renewed.",
       });
     }
     return current.value;
+  });
+
+  const authenticateSupervisor: EnvironmentAuth["Service"]["authenticateSupervisor"] = Effect.fn(
+    "EnvironmentAuth.authenticateSupervisor",
+  )(function* (request) {
+    const token = parseBearerToken(request);
+    if (token === null) return yield* new ServerAuthMissingCredentialError({});
+    const session = yield* sessions.verify(token).pipe(mapSessionVerificationErrors);
+    if (
+      session.subject !== SessionStore.SUPERVISOR_SESSION_SUBJECT ||
+      session.method !== "bearer-access-token" ||
+      session.scopes.length > 0 ||
+      session.peerLink === true ||
+      session.expiresAt === undefined
+    ) {
+      return yield* new ServerAuthInvalidCredentialError({
+        diagnostic: "Only a Supervisor session is accepted here.",
+      });
+    }
+    yield* renewRowHeldSession(session.sessionId, session.expiresAt);
+    return { sessionId: session.sessionId };
   });
 
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
@@ -1682,7 +1759,7 @@ export const make = Effect.gen(function* () {
           if (session.peerLink !== true || session.expiresAt === undefined) return client;
           return {
             ...client,
-            linkExpiresAt: yield* renewPeerLinkSession(session.sessionId, session.expiresAt),
+            linkExpiresAt: yield* renewRowHeldSession(session.sessionId, session.expiresAt),
           } satisfies McpClientSession;
         }),
       ),
@@ -1784,6 +1861,8 @@ export const make = Effect.gen(function* () {
     listPairingLinks,
     revokePairingLink,
     issueSession,
+    issueSupervisorSession,
+    authenticateSupervisor,
     listSessions,
     revokeSession,
     listClientSessions,

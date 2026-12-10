@@ -1,6 +1,7 @@
 import { type ChiefInboxError, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { SupervisorRoute } from "../../../chiefCoordination/SupervisorRoute.ts";
 import { ChiefInbox } from "../../../chiefInbox/ChiefInbox.ts";
 import { threadLinkFor } from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -28,6 +29,22 @@ const handlers = {
     ChiefInbox.use((inbox) =>
       inbox.read(scope.thread.threadId, input, (senderId) => threadLinkFor(scope, senderId)),
     ).pipe(Effect.mapError(toMcpFailure)),
+  ),
+  t3_project_route: McpToolAccess.chiefInbox((_input, scope) =>
+    SupervisorRoute.use((service) => service.viewFor(scope.thread.threadId)).pipe(
+      Effect.map((routes) => ({ routes })),
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({
+            code:
+              error._tag === "SupervisorRouteError" ? "capability_denied" : "orchestration_error",
+            message:
+              error._tag === "SupervisorRouteError"
+                ? error.message
+                : "Project routes could not be read.",
+          }),
+      ),
+    ),
   ),
 } satisfies McpToolAccess.Handlers<typeof ChiefInboxToolkit.tools>;
 
