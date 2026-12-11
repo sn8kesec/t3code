@@ -35,7 +35,26 @@ export function SidebarUnloadedChiefRow({
   );
 }
 
-export function SidebarUnavailableChiefRow({ onOpen }: { readonly onOpen: () => void }) {
+export function SidebarUnavailableChiefRow({
+  canFix,
+  onOpen,
+}: {
+  // Only the desktop owner sees the Chief controls in Settings.
+  readonly canFix: boolean;
+  readonly onOpen: () => void;
+}) {
+  if (!canFix) {
+    return (
+      <li
+        className="flex h-9 list-none items-center gap-2.5 px-2.5 text-sm font-medium text-sidebar-muted-foreground"
+        data-sidebar-row="chief"
+        data-testid="sidebar-chief-unavailable"
+      >
+        <CircleAlertIcon aria-hidden className="size-4 shrink-0" />
+        <T>Chief unavailable</T>
+      </li>
+    );
+  }
   return (
     <li className="list-none">
       <Link

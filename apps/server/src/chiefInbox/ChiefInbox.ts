@@ -20,6 +20,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
 const UNREAD_LIMIT = 200;
+
+const sameDesignation = (a: ChiefDesignation, b: ChiefDesignation) =>
+  a.state === b.state &&
+  (a.state === "none" ||
+    (b.state !== "none" &&
+      a.threadId === b.threadId &&
+      (a.state === "active"
+        ? b.state === "active" && a.title === b.title
+        : b.state === "unavailable" && a.reason === b.reason)));
 const READ_PAGE_LIMIT = 10;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -286,7 +295,7 @@ const make = Effect.gen(function* () {
       (a, b) =>
         a.threadId === b.threadId &&
         a.unreadCount === b.unreadCount &&
-        JSON.stringify(a.designation) === JSON.stringify(b.designation),
+        sameDesignation(a.designation, b.designation),
     ),
   );
 

@@ -574,7 +574,13 @@ function useSidebarThreads(input: {
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
   const settledCount =
-    settledThreads.length + olderSettledShelf.unloadedCount(partition.visibleThreads);
+    settledThreads.length +
+    olderSettledShelf.unloadedCount(
+      // The designated Chief is still a loaded row the server counts, though the slot lists it.
+      designatedThread === undefined
+        ? partition.visibleThreads
+        : [...partition.visibleThreads, designatedThread],
+    );
   const visibleSettledThreads = (() => {
     const visible = listedSettledThreads.slice(0, settledVisibleCount);
     if (
@@ -646,6 +652,10 @@ function useSidebarThreads(input: {
     [settledThreads, "settled"],
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
+  }
+  // The Chief slot is drawn with the pins, so sweeps and drags treat a designated Chief as one.
+  if (designatedThread !== undefined) {
+    sectionByThreadKey.set(threadShellKey(designatedThread), "pinned");
   }
   return {
     ...partition,
@@ -3932,6 +3942,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         ) : (
                           <SidebarUnavailableChiefRow
                             key="chief-unavailable"
+                            canFix={primaryChief?.canDesignate === true}
                             onOpen={closeMobileSidebar}
                           />
                         ),

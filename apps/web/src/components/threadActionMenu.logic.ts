@@ -131,7 +131,7 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  /** Set only for the desktop owner, on an eligible thread of the primary environment. */
+  /** Which Chief designation action the thread offers, if any. */
   readonly chiefAction?: "make-chief" | "stop-chief" | null;
 }
 

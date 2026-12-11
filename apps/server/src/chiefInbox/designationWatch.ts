@@ -1,3 +1,4 @@
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -6,7 +7,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ChiefInbox } from "./ChiefInbox.ts";
 
-const designationEvents = new Set([
+const designationEvents = new Set<OrchestrationV2DomainEvent["type"]>([
   "thread.archived",
   "thread.unarchived",
   "thread.deleted",
