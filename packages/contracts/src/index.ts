@@ -48,6 +48,7 @@ export * from "./orchestratorMcp.ts";
 export * from "./chiefInbox.ts";
 export * from "./chiefCoordination.ts";
 export * from "./chiefCoordinationInterventions.ts";
+export * from "./chiefCoordinationReports.ts";
 export * from "./peerLink.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";

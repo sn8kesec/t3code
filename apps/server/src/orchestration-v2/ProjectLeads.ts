@@ -1,4 +1,5 @@
 import {
+  type CommandId,
   DEFAULT_LEAD_MODEL_PREFERENCE,
   PROVIDER_DISPLAY_NAMES,
   TurnItemId,
@@ -49,6 +50,13 @@ export const CurrentLeadWorkerCommand = Context.Reference<ProjectLeadWorkerComma
   "t3/orchestration-v2/ProjectLeads/CurrentLeadWorkerCommand",
   { defaultValue: () => undefined },
 );
+
+/** A Supervisor reminder's admission, run inside the transaction that commits its message. */
+export const CurrentSupervisorNudge = Context.Reference<
+  { readonly commandId: CommandId; readonly guard: Effect.Effect<void, string> } | undefined
+>("t3/orchestration-v2/ProjectLeads/CurrentSupervisorNudge", {
+  defaultValue: () => undefined,
+});
 
 export interface ProjectLeadModel {
   readonly selection: ModelSelection;

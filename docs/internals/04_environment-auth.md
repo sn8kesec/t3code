@@ -50,6 +50,17 @@ model.
   a peer link. Only the currently designated thread can read its inbox. The read adds attributed,
   untrusted text to Chief's context and accepts reports from lower-mode threads. Inbox writes never
   dispatch messages or start agent work.
+- **A Supervisor (`supervisor-service`) is not a client, an MCP client or a peer link.** Its
+  session has no scopes and only the [Supervisor routes](../../apps/server/src/chiefCoordination/supervisorPeerHttp.ts)
+  accept it, so it reaches no tool, thread or WebSocket. Only the host's CLI issues one, and
+  `issueSession` refuses its subject. Each operation is limited to projects whose current route
+  names that session (a cleared route leaves only reading how its own items ended), and takes IDs
+  and closed literals, never prose. A reminder it asks for is a fixed message the host writes.
+- **A report reaches Chief through one record.** Every path (direct delivery, escalation, outage,
+  rollback) inserts the same outbox row, keyed by origin environment and report ID, and outbox rows
+  are never deleted. A new path must use that key, never one that includes a route mode or
+  principal, or Chief gets the report twice. A held question is the exception: its card is released
+  and no inbox entry is written.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes

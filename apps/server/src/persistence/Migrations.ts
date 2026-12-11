@@ -138,6 +138,8 @@ import Migration0124 from "./Migrations/124_ChiefCoordination.ts";
 import Migration0125 from "./Migrations/125_SupervisorInterventions.ts";
 import Migration0126 from "./Migrations/126_ChiefQuestionLifecycle.ts";
 import Migration0127 from "./Migrations/127_ChiefQuestionEnrollment.ts";
+import Migration0128 from "./Migrations/128_SupervisorPeerBinding.ts";
+import Migration0129 from "./Migrations/129_SupervisorReporting.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -268,6 +270,8 @@ const migrationEntries = [
   [125, "SupervisorInterventions", Migration0125],
   [126, "ChiefQuestionLifecycle", Migration0126],
   [127, "ChiefQuestionEnrollment", Migration0127],
+  [128, "SupervisorPeerBinding", Migration0128],
+  [129, "SupervisorReporting", Migration0129],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

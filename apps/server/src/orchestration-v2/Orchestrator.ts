@@ -127,6 +127,7 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
   CurrentLeadWorkerCommand,
+  CurrentSupervisorNudge,
   makeProjectLeadFallbackEvent,
   makeProjectLeadThread,
   type ProjectLeadReplacement,
@@ -17152,6 +17153,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
+    const nudge = yield* CurrentSupervisorNudge;
     const projectLeadWorker =
       (command.type === "thread.create" && workerCommand?.type === "launch") ||
       (command.type === "thread.settle" && workerCommand?.type === "complete")
@@ -17224,6 +17226,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ],
         effects: plan.effects,
         ...(projectLeadWorker === undefined ? {} : { projectLeadWorker }),
+        // By ID, so a command this one dispatches in turn is not held to it.
+        ...(nudge?.commandId === command.commandId ? { commitGuard: nudge.guard } : {}),
         ...(provisioned === undefined ? {} : { replaceProjectLead: provisioned }),
         ...(plan.cancelUnsettledEffects === undefined
           ? {}

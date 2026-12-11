@@ -33,6 +33,7 @@ import {
 
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -319,6 +320,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows: false,
     })),
   );
+  const featureFlags = yield* Effect.serviceOption(FeatureFlags.FeatureFlags);
+  const chiefCoordination = Option.exists(featureFlags, (flags) => flags.chiefCoordination);
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
@@ -412,6 +415,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
+      chiefCoordination,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),

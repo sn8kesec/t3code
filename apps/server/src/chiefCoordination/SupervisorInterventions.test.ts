@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Interventions from "./SupervisorInterventions.ts";
+import * as Route from "./SupervisorRoute.ts";
 
 const environmentId = EnvironmentId.make("chief-host");
 const projectId = ProjectId.make("enrolled-project");
@@ -21,11 +22,24 @@ const layerAdmission = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     return Interventions.SupervisorNudgeAdmission.of({
-      admit: (reservation) =>
-        sql`INSERT INTO fixture_admissions (intervention_id, thread_id)
-            VALUES (${reservation.interventionId}, ${reservation.leadThreadId})`.pipe(
-          Effect.asVoid,
-        ),
+      admit: ({ reservation, text, guard }) =>
+        sql
+          .withTransaction(
+            guard.pipe(
+              Effect.andThen(
+                sql`INSERT INTO fixture_admissions (intervention_id, thread_id, text)
+                    VALUES (${reservation.interventionId}, ${reservation.leadThreadId}, ${text})`,
+              ),
+            ),
+          )
+          .pipe(
+            // A refused guard rolls back, as a refused command does.
+            Effect.catchIf(
+              (error) => typeof error === "string",
+              () => Effect.void,
+            ),
+            Effect.as("done" as const),
+          ),
     });
   }),
 );
@@ -33,6 +47,7 @@ const layerAdmission = Layer.effect(
 const openDatabase = (dbPath: string, enabled = true) =>
   Interventions.layer({ environmentId, enabled }).pipe(
     Layer.provide(layerAdmission),
+    Layer.provideMerge(Route.layer({ environmentId, enabled, liveEnabled: true })),
     Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)),
   );
 
@@ -57,8 +72,18 @@ const makeFixture = Effect.gen(function* () {
     `;
     yield* sql`INSERT INTO project_leads (project_id, lead_thread_id, state)
       VALUES (${projectId}, ${leadThreadId}, 'bound')`;
-    yield* sql`INSERT INTO chief_coordination_enrollments (project_id, enabled) VALUES (${projectId}, 1)`;
-    yield* sql`CREATE TABLE fixture_admissions (intervention_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL)`;
+    yield* sql`
+      INSERT INTO auth_sessions (session_id, subject, scopes, method, client_device_type, issued_at, expires_at)
+      VALUES ('supervisor', 'supervisor-service', '[]', 'bearer-access-token', 'bot', ${epoch},
+        '2099-01-01T00:00:00.000Z')
+    `;
+    yield* sql`
+      INSERT INTO chief_coordination_enrollments (
+        project_id, enabled, route_mode, route_environment_id, route_lead_thread_id,
+        supervisor_peer_session_id
+      ) VALUES (${projectId}, 0, 'live', ${environmentId}, ${leadThreadId}, 'supervisor')
+    `;
+    yield* sql`CREATE TABLE fixture_admissions (intervention_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, text TEXT NOT NULL)`;
   }).pipe(Effect.provide(openDatabase(dbPath)));
 
   const reservation = {
@@ -171,6 +196,111 @@ it.effect("keeps live admission disabled and rejects a different Lead", () =>
         reason: "destination-unavailable",
       });
       expect(yield* sql`SELECT 1 FROM fixture_admissions`).toEqual([]);
+    }).pipe(Effect.provide(openDatabase(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stages only on a live route", () =>
+  Effect.gen(function* () {
+    const { dbPath, reservation } = yield* makeFixture;
+    yield* Effect.gen(function* () {
+      const service = yield* Interventions.SupervisorInterventions;
+      const sql = yield* SqlClient.SqlClient;
+      for (const mode of ["shadow", null] as const) {
+        yield* sql`UPDATE chief_coordination_enrollments SET route_mode = ${mode}, enabled = 1`;
+        expect(yield* Effect.flip(service.stage(reservation))).toMatchObject({
+          reason: "destination-unavailable",
+        });
+      }
+      expect(yield* sql`SELECT 1 FROM chief_coordination_interventions`).toEqual([]);
+    }).pipe(Effect.provide(openDatabase(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not nudge a snoozed, working or waiting lead, and keeps the reservation", () =>
+  Effect.gen(function* () {
+    const { dbPath, reservation } = yield* makeFixture;
+    yield* Effect.gen(function* () {
+      const service = yield* Interventions.SupervisorInterventions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* service.stage(reservation);
+      const refused = Effect.map(Effect.flip(service.accept(reservation)), (error) =>
+        expect(error).toMatchObject({ reason: "not-eligible" }),
+      );
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = '{"snoozedUntil":"2099-01-01T00:00:00.000Z"}'
+      `;
+      yield* refused;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'`;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests (
+          runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+        ) VALUES ('ask', ${leadThreadId}, 'node', 'user_input', 'pending',
+          '2026-01-01T00:00:00.000Z', '{}')
+      `;
+      yield* refused;
+      expect(yield* sql`SELECT state FROM chief_coordination_interventions`).toEqual([
+        { state: "pending" },
+      ]);
+      expect(yield* sql`SELECT 1 FROM fixture_admissions`).toEqual([]);
+    }).pipe(Effect.provide(openDatabase(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("answers a repeated stage with the reservation's current state", () =>
+  Effect.gen(function* () {
+    const { dbPath, reservation } = yield* makeFixture;
+    yield* Effect.gen(function* () {
+      const service = yield* Interventions.SupervisorInterventions;
+      expect(yield* service.stage(reservation)).toEqual({ state: "pending" });
+      expect(yield* service.stage(reservation)).toEqual({ state: "pending" });
+      // Unknown and not yet expired: nothing to seal.
+      expect(
+        yield* Effect.flip(service.cancelExpired({ ...reservation, interventionId: "unknown" })),
+      ).toMatchObject({ reason: "not-expired" });
+    }).pipe(Effect.provide(openDatabase(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("lets only one of clearing the route and accepting the reminder win", () =>
+  Effect.gen(function* () {
+    const { dbPath, reservation } = yield* makeFixture;
+    yield* Effect.gen(function* () {
+      const service = yield* Interventions.SupervisorInterventions;
+      const routes = yield* Route.SupervisorRoute;
+      const sql = yield* SqlClient.SqlClient;
+      yield* service.stage(reservation);
+      yield* routes.clear(projectId);
+      expect(yield* service.accept(reservation)).toEqual({ state: "cancelled" });
+      expect(yield* sql`SELECT 1 FROM fixture_admissions`).toEqual([]);
+    }).pipe(Effect.provide(openDatabase(dbPath)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the report a reminder is about out of the message the Lead reads", () =>
+  Effect.gen(function* () {
+    const { dbPath, reservation } = yield* makeFixture;
+    yield* Effect.gen(function* () {
+      const service = yield* Interventions.SupervisorInterventions;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO chief_coordination_outbox (
+          origin_environment_id, request_id, destination_environment_id, destination_key,
+          kind, payload_json, created_at_ms, available_at_ms
+        ) VALUES (${environmentId}, 'lead-chosen-words', ${environmentId}, 'supervisor',
+          'report-supervisor', ${`{"projectId":"${projectId}"}`}, 0, 0)
+      `;
+      yield* service.stage(reservation, undefined, "lead-chosen-words");
+      yield* service.accept(reservation);
+      const sent = yield* sql<{ text: string }>`SELECT text FROM fixture_admissions`;
+      expect(sent).toHaveLength(1);
+      expect(sent[0]!.text).not.toContain("lead-chosen-words");
+      expect(
+        yield* sql`SELECT json_extract(payload_json, '$.aboutReportId') AS about
+          FROM chief_coordination_outbox WHERE kind = 'supervisor-nudge'`,
+      ).toEqual([{ about: "lead-chosen-words" }]);
     }).pipe(Effect.provide(openDatabase(dbPath)));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

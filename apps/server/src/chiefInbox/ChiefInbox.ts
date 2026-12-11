@@ -1,6 +1,7 @@
 import {
   ChiefInboxContentLabel,
   ChiefInboxError,
+  ChiefInboxStoredReport,
   ChiefInboxTextLimit,
   type ChiefInboxReadInput,
   type ChiefInboxReadResult,
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
@@ -21,6 +23,11 @@ import type { SqlError } from "effect/sql/SqlError";
 const UNREAD_LIMIT = 200;
 const READ_PAGE_LIMIT = 10;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const HOST_SENDER_TITLE = "T3 host";
+
+const StoredReportJson = Schema.fromJsonString(ChiefInboxStoredReport);
+const encodeStoredReport = Schema.encodeEffect(StoredReportJson);
+const decodeStoredReport = Schema.decodeUnknownEffect(StoredReportJson);
 
 interface ReportArrival {
   readonly senderId: ThreadId;
@@ -97,6 +104,55 @@ const make = Effect.gen(function* () {
     return threadId;
   });
 
+  const requireRoom = Effect.fn("ChiefInbox.requireRoom")(function* () {
+    const chiefId = yield* requireChief();
+    if ((yield* unreadCount(chiefId)) >= UNREAD_LIMIT) {
+      return yield* new ChiefInboxError({
+        reason: "inbox-full",
+        message:
+          "Chief's inbox already has 200 unread reports. Chief must read reports before you can post again.",
+      });
+    }
+    return chiefId;
+  });
+
+  // The sender may be archived by now: the report was authenticated when it was submitted.
+  const deliverReport = Effect.fn("ChiefInbox.deliverReport")(
+    function* (input: {
+      readonly report: typeof ChiefInboxStoredReport.Type;
+      readonly senderId: ThreadId | null;
+      readonly text: string;
+    }) {
+      const { report, senderId, text } = input;
+      const chiefId = yield* requireRoom();
+      const [sender] =
+        senderId === null
+          ? []
+          : yield* sql<{ title: string }>`
+              SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${senderId}
+            `;
+      const now = yield* Clock.currentTimeMillis;
+      yield* sql`
+        INSERT INTO chief_inbox_entries (
+          chief_thread_id, sender_thread_id, sender_title, posted_at, text,
+          origin_environment_id, report_id, report_json
+        ) VALUES (
+          ${chiefId}, ${senderId ?? ""},
+          ${senderId === null ? HOST_SENDER_TITLE : (sender?.title ?? "Project Lead")},
+          ${DateTime.formatIso(DateTime.makeUnsafe(now))}, ${text},
+          ${report.originEnvironmentId}, ${report.reportId}, ${yield* encodeStoredReport(report)}
+        )
+        ON CONFLICT (origin_environment_id, report_id) WHERE report_id IS NOT NULL DO NOTHING
+      `;
+      if (senderId !== null) {
+        yield* sql.afterCommit(PubSub.publish(arrivals, { senderId, chiefId }).pipe(Effect.asVoid));
+      }
+      yield* notifyCommit;
+    },
+    sql.withTransaction,
+    Effect.catchTags({ SqlError: storageError, SchemaError: storageError }),
+  );
+
   const designate = Effect.fn("ChiefInbox.designate")(
     function* (threadId: ThreadId | null) {
       if (threadId === null) {
@@ -135,22 +191,17 @@ const make = Effect.gen(function* () {
             "Only an unarchived local thread that was not started through a link can post a report.",
         });
       }
-      const chiefId = yield* requireChief();
-      if ((yield* unreadCount(chiefId)) >= UNREAD_LIMIT) {
-        return yield* new ChiefInboxError({
-          reason: "inbox-full",
-          message:
-            "Chief's inbox already has 200 unread reports. Chief must read reports before you can post again.",
-        });
-      }
+      const chiefId = yield* requireRoom();
       const now = yield* Clock.currentTimeMillis;
-      yield* sql`
+      const [entry] = yield* sql<{ id: number }>`
       INSERT INTO chief_inbox_entries
         (chief_thread_id, sender_thread_id, sender_title, posted_at, text)
       VALUES (${chiefId}, ${senderId}, ${sender.title}, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, ${text})
+      RETURNING id
     `;
       yield* sql.afterCommit(PubSub.publish(arrivals, { senderId, chiefId }).pipe(Effect.asVoid));
       yield* notifyCommit;
+      return entry!.id;
     },
     sql.withTransaction,
     Effect.catchTags({ SqlError: storageError }),
@@ -161,7 +212,10 @@ const make = Effect.gen(function* () {
       callerId: ThreadId,
       { after = 0, through }: typeof ChiefInboxReadInput.Type,
       senderLink: (senderId: ThreadId) => string,
-    ): Effect.fn.Return<typeof ChiefInboxReadResult.Type, ChiefInboxError | SqlError> {
+    ): Effect.fn.Return<
+      typeof ChiefInboxReadResult.Type,
+      ChiefInboxError | SqlError | Schema.SchemaError
+    > {
       const chiefId = yield* requireChief();
       if (callerId !== chiefId) {
         return yield* new ChiefInboxError({
@@ -194,8 +248,9 @@ const make = Effect.gen(function* () {
         posted_at: string;
         text: string;
         read_at_ms: number | null;
+        report_json: string | null;
       }>`
-      SELECT id, sender_thread_id, sender_title, posted_at, text, read_at_ms
+      SELECT id, sender_thread_id, sender_title, posted_at, text, read_at_ms, report_json
       FROM chief_inbox_entries
       WHERE chief_thread_id = ${chiefId} AND id > ${after}
         ${through === undefined ? sql`AND read_at_ms IS NULL` : sql`AND id <= ${through}`}
@@ -213,17 +268,31 @@ const make = Effect.gen(function* () {
       }
       return {
         through: batchEnd,
-        entries: entries.map((entry) => ({
-          senderLink: senderLink(ThreadId.make(entry.sender_thread_id)),
-          senderTitle: entry.sender_title,
-          postedAt: entry.posted_at,
-          contentLabel: ChiefInboxContentLabel,
-          text: entry.text,
-        })),
+        entries: yield* Effect.forEach(
+          entries,
+          Effect.fnUntraced(function* (entry) {
+            const stored =
+              entry.report_json === null ? null : yield* decodeStoredReport(entry.report_json);
+            const toLinked = ({ leadThreadId, ...report }: NonNullable<typeof stored>) => ({
+              ...report,
+              ...(leadThreadId === null ? {} : { leadLink: senderLink(leadThreadId) }),
+            });
+            return {
+              ...(entry.sender_thread_id === ""
+                ? {}
+                : { senderLink: senderLink(ThreadId.make(entry.sender_thread_id)) }),
+              senderTitle: entry.sender_title,
+              postedAt: entry.posted_at,
+              contentLabel: ChiefInboxContentLabel,
+              text: entry.text,
+              ...(stored === null ? {} : { report: toLinked(stored) }),
+            };
+          }),
+        ),
       };
     },
     sql.withTransaction,
-    Effect.catchTags({ SqlError: storageError }),
+    Effect.catchTags({ SqlError: storageError, SchemaError: storageError }),
   );
 
   const readStatus = sql<{ thread_id: string; unread_count: number }>`
@@ -259,7 +328,7 @@ const make = Effect.gen(function* () {
     sql.withTransaction,
     Effect.catch((cause) => Effect.logWarning("Could not expire Chief inbox reports", cause)),
   );
-  return { designate, post, read, status, cleanExpired, reportArrivals };
+  return { designate, post, deliverReport, read, status, cleanExpired, reportArrivals };
 });
 
 export class ChiefInbox extends Context.Service<ChiefInbox, Effect.Success<typeof make>>()(

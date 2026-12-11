@@ -22,10 +22,14 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SupervisorReports from "./SupervisorReports.ts";
+import * as SupervisorRoute from "./SupervisorRoute.ts";
 
 const OPEN_QUESTION_LIMIT = 200;
 const CARD_PAGE_LIMIT = 20;
 export const CHIEF_ANSWER_MAX_ATTEMPTS = 5;
+/** The longest a card waits for Supervisor, so a silent Supervisor cannot hide a decision. */
+const CARD_HOLD_MS = 10 * 60 * 1000;
 
 interface HostConfiguration {
   readonly environmentId: EnvironmentId;
@@ -45,6 +49,7 @@ class CoordinationError extends Schema.TaggedError<
   reason: Schema.Literals([
     "disabled",
     "forbidden",
+    "remote-origin",
     "invalid-question",
     "invalid-choice",
     "routing-unavailable",
@@ -78,6 +83,8 @@ interface QuestionRow {
 
 const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfiguration) {
   const sql = yield* SqlClient.SqlClient;
+  const routes = yield* SupervisorRoute.SupervisorRoute;
+  const reports = yield* SupervisorReports.SupervisorReports;
   const changes = yield* PubSub.sliding<void>(1);
   const notifyCommit = sql.afterCommit(PubSub.publish(changes, undefined).pipe(Effect.asVoid));
 
@@ -210,8 +217,9 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     origin: AuthenticatedOrigin,
     input: ChiefCoordinationQuestion,
   ) {
+    // Before anything is stored or held: the hold and its report are keyed by this host.
     if (origin.environmentId !== host.environmentId) {
-      return yield* new CoordinationError({ reason: "forbidden" });
+      return yield* new CoordinationError({ reason: "remote-origin" });
     }
     const { projectId, requestId, ...question } = yield* decodeQuestionInput(input);
     if (
@@ -299,6 +307,23 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         )
       `;
     yield* enqueue(record, "question-opened", record.chiefThreadId, now);
+    const supervision = yield* routes.status(projectId);
+    if (
+      supervision.mode === "live" &&
+      supervision.health === "healthy" &&
+      supervision.leadThreadId === record.leadThreadId
+    ) {
+      yield* sql`
+        UPDATE chief_coordination_questions SET held_until_ms = ${now + CARD_HOLD_MS}
+        WHERE origin_environment_id = ${host.environmentId} AND request_id = ${requestId}
+      `;
+      yield* reports.queueQuestion({
+        requestId,
+        projectId,
+        leadThreadId: record.leadThreadId,
+        text: record.question.question,
+      });
+    }
     yield* notifyCommit;
     return record;
   }, sql.withTransaction);
@@ -350,6 +375,19 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     return answered;
   }, sql.withTransaction);
 
+  // The decision is settled, so Supervisor has nothing left to take in or escalate.
+  const closeQuestionReport = Effect.fn("ChiefCoordination.closeQuestionReport")(function* (
+    requestId: string,
+    now: number,
+  ) {
+    yield* sql`
+      UPDATE chief_coordination_outbox SET closed_at_ms = ${now},
+        cancelled_at_ms = CASE WHEN delivered_at_ms IS NULL THEN ${now} ELSE cancelled_at_ms END
+      WHERE origin_environment_id = ${host.environmentId} AND request_id = ${`question:${requestId}`}
+        AND kind = 'report-supervisor' AND closed_at_ms IS NULL
+    `;
+  });
+
   const acknowledgeAnswer = Effect.fn("ChiefCoordination.acknowledgeAnswer")(function* (
     origin: AuthenticatedOrigin,
     key: ChiefCoordinationRequestKey,
@@ -378,6 +416,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         AND destination_key = ${origin.threadId} AND kind = 'question-answered'
     `;
     yield* enqueue(resolved, "question-resolved", record.chiefThreadId, now);
+    yield* closeQuestionReport(key.requestId, now);
     yield* notifyCommit;
     return resolved;
   }, sql.withTransaction);
@@ -441,7 +480,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     const rows = yield* sql<QuestionRow & { request_id: string }>`
       SELECT request_id, ${questionColumns} FROM chief_coordination_questions
       WHERE origin_environment_id = ${host.environmentId} AND chief_thread_id = ${threadId}
-        AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
+        AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL AND held_until_ms IS NULL
       ORDER BY created_at_ms ASC, request_id ASC
       LIMIT ${CARD_PAGE_LIMIT}
     `.pipe(NodeSqliteClient.readOnly);
@@ -494,13 +533,32 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       WHERE origin_environment_id = ${host.environmentId} AND request_id = ${requestId}
         AND kind LIKE 'question-%' AND delivered_at_ms IS NULL
     `;
+    yield* closeQuestionReport(requestId, now);
     yield* notifyCommit;
+  }, sql.withTransaction);
+
+  /** Open cards still waiting for Supervisor. */
+  const heldCards = sql<{ requestId: string; projectId: string; heldUntilMs: number }>`
+    SELECT request_id AS requestId, project_id AS projectId, held_until_ms AS heldUntilMs
+    FROM chief_coordination_questions
+    WHERE origin_environment_id = ${host.environmentId} AND held_until_ms IS NOT NULL
+      AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
+  `.pipe(NodeSqliteClient.readOnly);
+
+  const release = Effect.fn("ChiefCoordination.release")(function* (requestId: string) {
+    const rows = yield* sql`
+      UPDATE chief_coordination_questions SET held_until_ms = NULL
+      WHERE origin_environment_id = ${host.environmentId} AND request_id = ${requestId}
+        AND held_until_ms IS NOT NULL
+      RETURNING request_id
+    `;
+    if (rows.length > 0) yield* notifyCommit;
   }, sql.withTransaction);
 
   const hasOutstandingCards = sql`
     SELECT 1 FROM chief_coordination_questions
     WHERE origin_environment_id = ${host.environmentId}
-      AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL
+      AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL AND held_until_ms IS NULL
     LIMIT 1
   `.pipe(
     NodeSqliteClient.readOnly,
@@ -515,6 +573,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     cards,
     retryAnswer,
     dismiss,
+    heldCards,
+    release,
     hasOutstandingCards,
     questionEnrollment,
     setQuestionEnrollment,

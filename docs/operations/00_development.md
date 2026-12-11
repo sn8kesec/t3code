@@ -80,6 +80,34 @@ request with an unused ID. It should return `unknown` with exit 3. A request wit
 should return a queued or running job, and subsequent status calls should eventually show its
 publication generation.
 
+## Supervisor reporting
+
+A pilot for hosts that run a Chief thread and a separate Supervisor service. It is off unless the
+server's `T3CODE_FEATURE_FLAGS` lists `chief_coordination`. Live routing also needs
+`supervisor_live_route`. Turning a flag off is not a rollback: clear the route.
+
+The route commands change the host's database directly. Run them as the server's user, with the
+same `--base-dir` and, for `live`, the same flags in the CLI's environment. The example uses the
+pilot project and its Lead in environment `2b58dd56-5c0c-4a41-9311-7cbc393eeb8e`.
+
+```sh
+t3 supervisor principal issue --label supervisor   # prints the session ID and token once
+t3 supervisor route set 575da432-ab45-476c-b522-0701a74bcc65 shadow \
+  --lead thread:project:575da432-ab45-476c-b522-0701a74bcc65:12945a45-5625-45c9-aa93-3b8004253da5 \
+  --principal <sessionId>
+t3 supervisor route status
+t3 supervisor route compare 575da432-ab45-476c-b522-0701a74bcc65
+```
+
+The Supervisor client posts to `/api/chief-coordination/supervisor` on this host with its token,
+and loops on `{"operation":"sweep","waitSeconds":50}`.
+
+Stay in `shadow` for a working day and read `compare`: every report the Lead sent should be listed,
+and the proposals are what Supervisor would have escalated or reminded. Then run the same `set`
+with `live`. To go back, run `t3 supervisor route clear <projectId>`. Flagged and untaken reports
+return to the Chief inbox, held question cards are released, and nothing is deleted. To revoke the
+Supervisor itself, use `t3 auth session revoke <sessionId>`.
+
 ## Checks
 
 - `vp run check:changed` — CI's fast checks for your branch (format, lint, knip, affected typechecks, nearby tests, and React Compiler coverage).
