@@ -4160,8 +4160,13 @@ export const layer = Layer.unwrap(
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              Layer.provide(Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox)),
-              Layer.provide(Layer.succeed(ChiefCoordination.ChiefCoordination, chiefCoordination)),
+              // Effect's pipe takes at most 20 steps, so related services share one step.
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox),
+                  Layer.succeed(ChiefCoordination.ChiefCoordination, chiefCoordination),
+                ),
+              ),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(
