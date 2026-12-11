@@ -475,6 +475,10 @@
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"
     },
+    "./state/thread-supervision": {
+      "types": "./src/state/threadSupervision.ts",
+      "default": "./src/state/threadSupervision.ts"
+    },
     "./state/thread-settled": {
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"

@@ -4,6 +4,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { ChiefInboxSettings } from "./ChiefInboxSettings";
+import { SupervisedThreadsSettings } from "./SupervisedThreadsSettings";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -2061,6 +2062,7 @@ export function ThreadsSettingsPanel() {
 
       <ProjectDefaultsSettings category="general" />
       {!isProjectScope && isElectron ? <ChiefInboxSettings /> : null}
+      {!isProjectScope ? <SupervisedThreadsSettings /> : null}
 
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt("Snooze")}>

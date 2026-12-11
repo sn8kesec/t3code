@@ -633,6 +633,8 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
+  // Set on a row listed under a supervisor from another project.
+  nestedProjectLabel?: string | null | undefined;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -1451,6 +1453,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             )}
             {draftIndicator}
             {title}
+            {props.nestedProjectLabel ? (
+              <span className="max-w-24 shrink-0 truncate text-secondary-label text-xs">
+                {props.nestedProjectLabel}
+              </span>
+            ) : null}
             {!multiline && props.environmentLabel !== null ? (
               <span
                 aria-hidden

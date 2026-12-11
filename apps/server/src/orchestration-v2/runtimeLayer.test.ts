@@ -366,7 +366,7 @@ const layerTest = Layer.mergeAll(
 ).pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
@@ -3997,6 +3997,128 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
       assert.isNotNull(projection.thread.archivedAt);
       assert.isNotNull(projection.thread.deletedAt);
+    }),
+  );
+
+  it.effect("lists a thread under a pinned supervisor without moving it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const id = (name: string) => ThreadId.make(`runtime-layer-supervisor-${name}`);
+      for (const [thread, project] of [
+        ["chief", "skills"],
+        ["lead", "coordination"],
+        ["unpinned", "skills"],
+        ["other", "skills"],
+        ["archived", "skills"],
+      ] as const) {
+        const projectId = ProjectId.make(`runtime-layer-supervisor-${project}`);
+        if (thread === "chief" || thread === "lead") {
+          yield* seedProject({
+            projectId,
+            title: project,
+            workspaceRoot: `/workspace/${project}`,
+            defaultModelSelection: null,
+            createdAt: "2026-09-07T00:00:00.000Z",
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-supervisor-create-${thread}`),
+          threadId: id(thread),
+          projectId,
+          title: thread === "lead" ? "Lead" : thread,
+          modelSelection,
+          runtimeMode: "auto",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+      }
+      yield* sql`
+        INSERT INTO project_leads (project_id, state, lead_thread_id, revision)
+        VALUES ('runtime-layer-supervisor-coordination', 'bound', ${id("lead")}, 1)
+        ON CONFLICT (project_id) DO UPDATE SET
+          state = 'bound', lead_thread_id = excluded.lead_thread_id, revision = 1
+      `;
+      for (const thread of ["chief", "archived"] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make(`runtime-layer-supervisor-pin-${thread}`),
+          threadId: id(thread),
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("runtime-layer-supervisor-archive"),
+        threadId: id("archived"),
+      });
+
+      let commands = 0;
+      const supervise = (thread: ThreadId, supervisorThreadId: ThreadId | null) =>
+        orchestrator.dispatch({
+          type: "thread.supervisor.set",
+          commandId: CommandId.make(`runtime-layer-supervisor-set-${commands++}`),
+          threadId: thread,
+          supervisorThreadId,
+        });
+      const read = Effect.gen(function* () {
+        const { thread, updatedAt } = yield* orchestrator.getThreadProjection(id("lead"));
+        const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (candidate) => candidate.id === id("lead"),
+        )!;
+        const [lead] = yield* sql<{ readonly lead_thread_id: string; readonly revision: number }>`
+          SELECT lead_thread_id, revision FROM project_leads
+          WHERE project_id = 'runtime-layer-supervisor-coordination'
+        `;
+        return { thread, updatedAt, shell, lead };
+      });
+
+      const before = yield* read;
+      assert.notProperty(before.shell, "supervisorThreadId");
+      yield* TestClock.adjust("1 minute");
+      yield* supervise(id("lead"), id("chief"));
+      const linked = yield* read;
+      assert.equal(linked.shell.supervisorThreadId, id("chief"));
+      assert.equal(linked.thread.projectId, before.thread.projectId);
+      assert.deepEqual(linked.thread.lineage, before.thread.lineage);
+      assert.equal(linked.thread.runtimeMode, "auto");
+      assert.deepEqual(linked.lead, before.lead);
+      // Organization, not activity: the thread keeps its place in thread lists.
+      assert.deepEqual(linked.thread.updatedAt, before.thread.updatedAt);
+      assert.deepEqual(linked.shell.updatedAt, before.shell.updatedAt);
+
+      for (const [thread, supervisor] of [
+        ["unpinned", "unpinned"],
+        ["other", "unpinned"],
+        ["other", "archived"],
+        ["other", "missing"],
+        ["archived", "chief"],
+      ] as const) {
+        const error = yield* supervise(id(thread), id(supervisor)).pipe(Effect.flip);
+        assert.instanceOf(error, Orchestrator.OrchestratorDispatchError, `${thread}:${supervisor}`);
+      }
+
+      // One level only, in both directions.
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("runtime-layer-supervisor-pin-lead"),
+        threadId: id("lead"),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make("runtime-layer-supervisor-pin-other"),
+        threadId: id("other"),
+      });
+      const underSupervised = yield* supervise(id("unpinned"), id("lead")).pipe(Effect.flip);
+      assert.instanceOf(underSupervised, Orchestrator.OrchestratorDispatchError);
+      const supervisorMoved = yield* supervise(id("chief"), id("other")).pipe(Effect.flip);
+      assert.instanceOf(supervisorMoved, Orchestrator.OrchestratorDispatchError);
+
+      yield* supervise(id("lead"), null);
+      assert.notProperty((yield* read).shell, "supervisorThreadId");
     }),
   );
 

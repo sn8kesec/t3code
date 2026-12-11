@@ -30,6 +30,7 @@ import {
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
+  isListedThreadLineage,
   isProviderNativeSubagentThread,
   MessageId,
   type NodeId,
@@ -681,6 +682,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.supervisor.set":
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
@@ -4544,6 +4546,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return decided.success;
   });
 
+  // Best effort: dispatch locks only the changed thread. Clients draw any link that slips
+  // through (a chain, a loop, a gone supervisor) as ordinary rows.
+  const requireSupervisor = Effect.fn("Orchestrator.requireSupervisor")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.supervisor.set" }>,
+    thread: OrchestrationV2AppThread,
+    supervisorThreadId: ThreadId,
+  ) {
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (supervisorThreadId === thread.id) {
+      return yield* reject(`Thread ${thread.id} cannot supervise itself.`);
+    }
+    const supervisor = yield* findThread(supervisorThreadId);
+    for (const [id, candidate] of [
+      [thread.id, thread],
+      [supervisorThreadId, supervisor],
+    ] as const) {
+      if (
+        candidate === null ||
+        candidate.deletedAt !== null ||
+        candidate.archivedAt !== null ||
+        !isListedThreadLineage(candidate.lineage)
+      ) {
+        return yield* reject(`Thread ${id} is not in the thread list.`);
+      }
+    }
+    if (supervisor?.pinnedAt == null) {
+      return yield* reject(`Pin thread ${supervisorThreadId} before it can supervise another.`);
+    }
+    if (supervisor.supervisorThreadId != null) {
+      return yield* reject(`Thread ${supervisorThreadId} already has a supervisor.`);
+    }
+    const supervised = yield* projectionStore
+      .hasSupervisedThreads(thread.id)
+      .pipe(mapDispatchError(command));
+    if (supervised) {
+      return yield* reject(`Thread ${thread.id} already supervises another thread.`);
+    }
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -4560,6 +4606,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
+          | "thread.supervisor.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
@@ -4749,6 +4796,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
       });
+    }
+    if (command.type === "thread.supervisor.set" && command.supervisorThreadId !== null) {
+      yield* requireSupervisor(command, thread, command.supervisorThreadId);
     }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -5292,6 +5342,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : current.filter((tag) => tag !== command.tag),
           };
         }
+        case "thread.supervisor.set":
+          return { ...thread, supervisorThreadId: command.supervisorThreadId };
         case "thread.mark-unread": {
           // Retire the wake before rewinding the visit, preserving its settlement timer.
           const snoozeExpired =
@@ -5758,7 +5810,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pin-reordered" as const;
         case "thread.active.reorder":
           return "thread.active-reordered" as const;
+        // Reused for the supervisor link: older clients decode it, and it is not activity.
         case "thread.tag.set":
+        case "thread.supervisor.set":
           return "thread.tags-updated" as const;
         case "thread.mark-unread":
           return "thread.marked-unread" as const;
@@ -16624,6 +16678,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":
+      case "thread.supervisor.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":

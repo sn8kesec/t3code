@@ -39,6 +39,14 @@ While enabled, Active is sorted by most recent return (manual reordering is paus
 
 Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
 
+### List a thread under another
+
+Choose **Supervised by** in a thread's menu to show it indented under a pinned thread, even one from another project. This changes only the list: the thread keeps its project, permissions and conversation.
+
+- The thread moves under its supervisor while the supervisor is pinned. It goes back to its usual place if you unpin, settle or snooze the supervisor, and settled or snoozed threads stay in their own sections.
+- Nesting is one level deep. A thread that supervises others cannot have a supervisor.
+- To remove a link, choose **Supervised by → No supervisor**, or use **Settings → Threads → Supervised threads** on web and desktop.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |

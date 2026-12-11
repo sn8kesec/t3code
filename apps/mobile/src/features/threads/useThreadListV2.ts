@@ -56,6 +56,7 @@ export function useThreadListV2(input: {
   readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly supervisorEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
   readonly settledLimit: number;
   readonly now: string;
@@ -228,11 +229,15 @@ export function useThreadListV2(input: {
         snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
         moveAvailability,
+        threads,
+        supervisorEnvironmentIds: input.supervisorEnvironmentIds,
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
         resolve: keepMarked,
       }),
     [
       layout,
+      threads,
+      input.supervisorEnvironmentIds,
       pendingTasks,
       input.workingShelfExpanded,
       input.snoozedShelfExpanded,

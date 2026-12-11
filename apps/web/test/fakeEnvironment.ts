@@ -114,11 +114,12 @@ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
+  threadSupervisor = false,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues, threadSupervisor },
     },
     auth,
     cwd: "/workspace/render",
@@ -243,6 +244,8 @@ export interface FakeThread {
   readonly title: string;
   readonly projectId?: ProjectId;
   readonly pinOrderKey?: string;
+  /** Lists this thread under that one; also makes the server advertise the support. */
+  readonly supervisorThreadId?: ThreadId;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -338,6 +341,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
+    ...(thread.supervisorThreadId ? { supervisorThreadId: thread.supervisorThreadId } : {}),
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
     lineage: {
@@ -635,6 +639,7 @@ export function installFakeEnvironment(
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
+      fixtures.some((thread) => thread.supervisorThreadId !== undefined),
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     ...(options?.newProjectsRoot ? { newProjectsRoot: options.newProjectsRoot } : {}),

@@ -33,7 +33,16 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
+import {
+  nestSupervisedThreads,
+  supervisorCandidates,
+} from "@t3tools/client-runtime/state/thread-supervision";
+import {
+  isListedThreadLineage,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -372,17 +381,18 @@ function sortThreadsForListV2<
   return sortActiveThreadsByOrderKey(threads);
 }
 
-export function getThreadListV2OrderedSection(input: {
+interface ThreadListV2LiveInput {
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly section: "pinned" | "active";
-  readonly pendingOrder?: PendingThreadOrder | null;
   readonly now: string;
   readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
-}): EnvironmentThreadShell[] {
+}
+
+/** The unparked threads by section, with supervised ones set aside under their supervisor. */
+export function getThreadListV2LiveSections(input: ThreadListV2LiveInput) {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threads = input.threads.filter((thread) => {
+  const live = input.threads.filter((thread) => {
     if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
     if (
       (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
@@ -397,8 +407,23 @@ export function getThreadListV2OrderedSection(input: {
     ) {
       return false;
     }
-    return (thread.pinnedAt != null) === (input.section === "pinned");
+    return true;
   });
+  return nestSupervisedThreads({
+    pinned: live.filter((thread) => thread.pinnedAt != null),
+    active: live.filter((thread) => thread.pinnedAt == null),
+    working: [],
+  });
+}
+
+export function getThreadListV2OrderedSection(
+  input: ThreadListV2LiveInput & {
+    readonly section: "pinned" | "active";
+    readonly pendingOrder?: PendingThreadOrder | null;
+  },
+): EnvironmentThreadShell[] {
+  // A row listed under its supervisor has no place of its own to move.
+  const threads = getThreadListV2LiveSections(input)[input.section];
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)
@@ -417,6 +442,8 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** Listed under the supervisor row above it. */
+  readonly nested?: boolean;
 }
 
 export interface ThreadListV2Layout {
@@ -448,6 +475,13 @@ export interface ThreadListV2ThreadListItem {
   readonly hasQueuedMessages: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
+  /** The "Supervised by" menu's threads, or null where the server cannot store the link. */
+  readonly supervisorChoices: ReadonlyArray<SupervisorChoice> | null;
+}
+
+export interface SupervisorChoice {
+  readonly id: ThreadId;
+  readonly title: string;
 }
 
 export interface ThreadListV2PendingListItem {
@@ -502,6 +536,19 @@ export function isThreadListV2ListItem(value: {
   );
 }
 
+function sameSupervisorChoices(
+  left: ReadonlyArray<SupervisorChoice> | null,
+  right: ReadonlyArray<SupervisorChoice> | null,
+): boolean {
+  if (left === null || right === null) return left === right;
+  return (
+    left.length === right.length &&
+    left.every(
+      (choice, index) => choice.id === right[index]!.id && choice.title === right[index]!.title,
+    )
+  );
+}
+
 /** Compare rebuilt items by content so minute ticks and partition runs do not re-render every mounted row. */
 export function threadListV2ListItemsAreEqual(
   previous: ThreadListV2ListItem,
@@ -523,7 +570,9 @@ export function threadListV2ListItemsAreEqual(
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
-        previous.canMoveDown === item.canMoveDown
+        previous.canMoveDown === item.canMoveDown &&
+        previous.item.nested === item.item.nested &&
+        sameSupervisorChoices(previous.supervisorChoices, item.supervisorChoices)
       );
     case "v2-pending":
       return (
@@ -598,9 +647,22 @@ export function buildThreadListV2ListItems(input: {
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly resolve?: MessageResolver;
+  /** Every thread, to offer supervisors from; omitted rows get no menu entry. */
+  readonly threads?: ReadonlyArray<EnvironmentThreadShell>;
+  readonly supervisorEnvironmentIds?: ReadonlySet<EnvironmentId>;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
+  // Only pinned and linked threads can appear in a menu, so each row searches those alone.
+  const threads = input.threads ?? [];
+  const supervisorIds = new Set(threads.map((thread) => thread.supervisorThreadId));
+  const linkable = threads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      (thread.pinnedAt != null ||
+        thread.supervisorThreadId !== undefined ||
+        supervisorIds.has(thread.id)),
+  );
   const threadItems = input.items.map((item): ThreadListV2ListItem => {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
@@ -630,6 +692,9 @@ export function buildThreadListV2ListItems(input: {
         queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true,
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
+      supervisorChoices: input.supervisorEnvironmentIds?.has(item.thread.environmentId)
+        ? supervisorCandidates(item.thread, linkable)
+        : null,
     };
   });
   const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem => ({
@@ -866,7 +931,12 @@ export function buildThreadListV2Items(input: {
   const orderedActive = workingShelfEnabled
     ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
     : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
-  const orderedWorking = sortWorkingThreadsBySend(working);
+  const nesting = nestSupervisedThreads({
+    pinned: applyPendingThreadOrder(sortPinnedThreadsByOrderKey(pinned), "pinned", pending),
+    active: orderedActive,
+    working: sortWorkingThreadsBySend(working),
+  });
+  const orderedWorking = nesting.working;
   const orderedSnoozed = [...snoozed].sort(
     (left, right) =>
       parseTimestampMs(left.snoozedUntil ?? "") - parseTimestampMs(right.snoozedUntil ?? ""),
@@ -910,21 +980,25 @@ export function buildThreadListV2Items(input: {
         );
 
   const items: ThreadListV2Item[] = [];
-  for (const thread of applyPendingThreadOrder(
-    sortPinnedThreadsByOrderKey(pinned),
-    "pinned",
-    pending,
-  )) {
+  const pushPinnedBlock = (thread: EnvironmentThreadShell, nested: boolean) => {
     items.push({
       thread,
       variant: "card",
       snoozed: false,
-      pinned: true,
+      pinned: thread.pinnedAt != null,
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
+      ...(nested ? { nested } : {}),
     });
+  };
+  for (const thread of nesting.pinned) {
+    pushPinnedBlock(thread, false);
+    for (const child of nesting.nestedBySupervisorKey.get(`${thread.environmentId}:${thread.id}`) ??
+      []) {
+      pushPinnedBlock(child, true);
+    }
   }
-  for (const thread of orderedActive) {
+  for (const thread of nesting.active) {
     items.push({
       thread,
       variant: "card",

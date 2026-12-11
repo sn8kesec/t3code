@@ -1,3 +1,4 @@
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
@@ -87,5 +88,34 @@ describe("buildThreadActionMenuItems", () => {
   it("disables only rename where no inline title editor exists", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+  });
+});
+
+describe("supervised by", () => {
+  const supervisorRows = (state: Partial<ThreadActionMenuState>) =>
+    buildThreadActionMenuItems({ ...baseState, ...state }).find((item) => item.id === "supervisor");
+  const chief = { id: ThreadId.make("chief"), title: "Chief" };
+
+  it("offers each candidate and checks the current supervisor", () => {
+    const item = supervisorRows({ supervisor: { currentId: chief.id, candidates: [chief] } });
+    expect(item?.children?.map((child) => [child.id, child.checked])).toEqual([
+      ["supervisor:chief", true],
+      ["supervisor:none", false],
+    ]);
+  });
+
+  it("disables every choice without the operate scope", () => {
+    const item = supervisorRows({
+      canOperate: false,
+      canTriage: true,
+      supervisor: { currentId: null, candidates: [chief] },
+    });
+    expect(item?.disabled).toBe(true);
+    expect(item?.children?.every((child) => child.disabled)).toBe(true);
+  });
+
+  it("is absent without server support or anything to choose", () => {
+    expect(supervisorRows({})).toBeUndefined();
+    expect(supervisorRows({ supervisor: { currentId: null, candidates: [] } })).toBeUndefined();
   });
 });
