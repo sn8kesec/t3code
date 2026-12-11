@@ -13289,5 +13289,11 @@
   "f6aeeb11e80b6042": "Conclua o vínculo desta cópia de trabalho antes de desvinculá-la.",
   "75b77d6e76abd3d5": "Concluir vínculo",
   "7c8d20ab078de9a0": "Cancelar vínculo pendente",
-  "b59f242cec4ee7f4": "Concluir desvinculação"
+  "b59f242cec4ee7f4": "Concluir desvinculação",
+  "40073e951a6a6292": "Tornar Chief",
+  "8e1c72365e265759": "Deixar de ser Chief",
+  "2928c56a4894dee5": "Parar de usar \"{title}\" como Chief?",
+  "e66d917f6ef10b86": "Até você escolher outro Chief, um único tópico fixado com o título \"Chief\" ocupa o lugar de Chief.",
+  "b1ebe1cf644e2e56": "Não foi possível atualizar o Chief",
+  "37c847758f94e176": "Chief indisponível"
 }

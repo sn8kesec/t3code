@@ -13297,5 +13297,11 @@
   "f6aeeb11e80b6042": "Finish linking this checkout before unlinking it.",
   "75b77d6e76abd3d5": "Finish linking",
   "7c8d20ab078de9a0": "Cancel pending link",
-  "b59f242cec4ee7f4": "Finish unlinking"
+  "b59f242cec4ee7f4": "Finish unlinking",
+  "40073e951a6a6292": "Make Chief",
+  "8e1c72365e265759": "Stop being Chief",
+  "2928c56a4894dee5": "Stop using \"{title}\" as Chief?",
+  "e66d917f6ef10b86": "Until you choose another Chief, a single pinned thread titled \"Chief\" takes the Chief slot.",
+  "b1ebe1cf644e2e56": "Could not update Chief",
+  "37c847758f94e176": "Chief unavailable"
 }

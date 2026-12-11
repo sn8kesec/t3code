@@ -54,6 +54,11 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { chiefMenuAction } from "../components/board/boardSidebar";
+import {
+  useChiefMenuCommand,
+  usePrimaryChiefDesignation,
+} from "../components/board/usePrimaryChief";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -107,6 +112,8 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const primaryChief = usePrimaryChiefDesignation();
+  const runChiefAction = useChiefMenuCommand();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -160,6 +167,7 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      chiefAction: chiefMenuAction(primaryChief, thread),
     });
     const canRepair =
       configLoaded &&
@@ -305,6 +313,10 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "make-chief":
+        case "stop-chief":
+          await runChiefAction(action, threadRef, thread.title);
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>

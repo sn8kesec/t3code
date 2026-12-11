@@ -13289,5 +13289,11 @@
   "f6aeeb11e80b6042": "Terminez la liaison de cette copie de travail avant de la dissocier.",
   "75b77d6e76abd3d5": "Terminer la liaison",
   "7c8d20ab078de9a0": "Annuler la liaison en attente",
-  "b59f242cec4ee7f4": "Terminer la dissociation"
+  "b59f242cec4ee7f4": "Terminer la dissociation",
+  "40073e951a6a6292": "Définir comme Chief",
+  "8e1c72365e265759": "Ne plus être Chief",
+  "2928c56a4894dee5": "Ne plus utiliser « {title} » comme Chief ?",
+  "e66d917f6ef10b86": "Tant que vous ne choisissez pas un autre Chief, un seul fil épinglé intitulé « Chief » occupe la place de Chief.",
+  "b1ebe1cf644e2e56": "Impossible de mettre à jour Chief",
+  "37c847758f94e176": "Chief indisponible"
 }

@@ -37,6 +37,13 @@ function ChiefInboxControls({ environmentId }: { readonly environmentId: Environ
   const [pending, setPending] = useState(false);
 
   if (data?.canDesignate !== true) return null;
+  // An archived, deleted or linked Chief still holds the designation and must stay clearable.
+  const designatedId =
+    data.designation === undefined
+      ? data.threadId
+      : data.designation.state === "none"
+        ? null
+        : data.designation.threadId;
   const candidates = threads.filter(
     (thread) =>
       thread.environmentId === environmentId &&
@@ -62,7 +69,7 @@ function ChiefInboxControls({ environmentId }: { readonly environmentId: Environ
       control={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Select
-            value={data.threadId}
+            value={designatedId}
             disabled={pending || candidates.length === 0}
             onValueChange={(value) => {
               if (value !== null) void update(value);
@@ -70,8 +77,8 @@ function ChiefInboxControls({ environmentId }: { readonly environmentId: Environ
           >
             <SelectTrigger size="sm" aria-label={gt("Choose the Chief thread")}>
               <SelectValue placeholder={gt("Choose the Chief thread")}>
-                {candidates.find((thread) => thread.id === data.threadId)?.title ??
-                  (data.threadId === null
+                {candidates.find((thread) => thread.id === designatedId)?.title ??
+                  (designatedId === null
                     ? gt("Choose the Chief thread")
                     : gt("Chief thread unavailable"))}
               </SelectValue>
@@ -84,7 +91,7 @@ function ChiefInboxControls({ environmentId }: { readonly environmentId: Environ
               ))}
             </SelectPopup>
           </Select>
-          {data.threadId !== null ? (
+          {designatedId !== null ? (
             <Button
               variant="outline"
               size="sm"

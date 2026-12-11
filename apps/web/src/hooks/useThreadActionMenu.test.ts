@@ -98,6 +98,10 @@ vi.mock("../uiStateStore", () => ({
       markThreadUnread: () => recordEffect("mark-unread"),
     }),
 }));
+vi.mock("../components/board/usePrimaryChief", () => ({
+  usePrimaryChiefDesignation: () => null,
+  useChiefMenuCommand: () => async () => {},
+}));
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
   toastManager: { add: () => state.completed.resolve() },
