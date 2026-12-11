@@ -1539,6 +1539,20 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    chiefCoordinationCards: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:chief-coordination-cards",
+      tag: WS_METHODS.chiefCoordinationSubscribe,
+      idleTtlMs: 0,
+    }),
+    answerChiefQuestion: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:chief-coordination-answer",
+      tag: WS_METHODS.chiefCoordinationAnswer,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.originEnvironmentId, input.requestId]),
+      },
+    }),
     chiefInboxStatus: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:chief-inbox-status",
       tag: WS_METHODS.chiefInboxSubscribe,

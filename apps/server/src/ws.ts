@@ -1,4 +1,5 @@
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import * as ChiefCoordination from "./chiefCoordination/ChiefCoordination.ts";
 import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -1483,6 +1484,7 @@ export const layerWsRpc = (
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
       const chiefInbox = yield* ChiefInbox.ChiefInbox;
+      const chiefCoordination = yield* ChiefCoordination.ChiefCoordination;
       const canDesignateChief =
         currentSession.subject === "desktop-bootstrap" &&
         currentSession.scopes.includes(AuthRelayConfigureScope);
@@ -1994,6 +1996,12 @@ export const layerWsRpc = (
           secretRequestReferences: true,
           boardRefreshAvailable: boardRefresh.registered,
           featureFlags: {
+            chiefCoordination:
+              featureFlags.chiefCoordination ||
+              (canDesignateChief &&
+                (yield* chiefCoordination.hasOutstandingCards.pipe(
+                  Effect.orElseSucceed(() => false),
+                ))),
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
           },
@@ -2963,6 +2971,28 @@ export const layerWsRpc = (
             return ServerSettings.redactServerSettingsForClient(settings, settingsClient);
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
+        [WS_METHODS.chiefCoordinationSubscribe]: ({ threadId }) =>
+          canDesignateChief
+            ? chiefCoordination
+                .cards(currentSession, threadId)
+                .pipe(Stream.mapError(ChiefCoordination.toRpcError))
+            : Stream.fail(
+                new EnvironmentAuthorizationError({
+                  ...authScopeRequiredResponse(AuthRelayConfigureScope),
+                  message: "Only the local desktop owner can open Chief coordination cards.",
+                }),
+              ),
+        [WS_METHODS.chiefCoordinationAnswer]: ({ choice, ...key }) =>
+          canDesignateChief
+            ? chiefCoordination
+                .answerQuestion(currentSession, key, choice)
+                .pipe(Effect.mapError(ChiefCoordination.toRpcError))
+            : Effect.fail(
+                new EnvironmentAuthorizationError({
+                  ...authScopeRequiredResponse(AuthRelayConfigureScope),
+                  message: "Only the local desktop owner can answer Chief coordination cards.",
+                }),
+              ),
         [WS_METHODS.chiefInboxSet]: ({ threadId }) =>
           canDesignateChief
             ? chiefInbox.designate(threadId)
@@ -4035,6 +4065,7 @@ export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const chiefInbox = yield* ChiefInbox.ChiefInbox;
+    const chiefCoordination = yield* ChiefCoordination.ChiefCoordination;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4129,7 +4160,13 @@ export const layer = Layer.unwrap(
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              Layer.provide(Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox)),
+              // Effect's pipe takes at most 20 steps, so related services share one step.
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox),
+                  Layer.succeed(ChiefCoordination.ChiefCoordination, chiefCoordination),
+                ),
+              ),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(

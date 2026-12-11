@@ -10,6 +10,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
       readonly [string | undefined, Partial<FeatureFlags.FeatureFlagValues>]
     > = [
       [undefined, {}],
+      ["chief_coordination", { chiefCoordination: true }],
       [" tanstack_source , secret_providers=1 ", { tanstackSource: true, secretProviders: true }],
       [
         "tanstack_source=0,github_app_client_id=Iv23=x",
@@ -21,6 +22,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
     ];
     for (const [list, expected] of cases) {
       assert.deepStrictEqual(yield* FeatureFlags.resolve(list), {
+        chiefCoordination: false,
         secretProviders: false,
         tanstackSource: false,
         githubAppClientId: Option.none(),

@@ -328,6 +328,7 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
+import { ChiefCoordinationCards } from "./chat/ChiefCoordinationCards";
 import { ChiefInboxUnreadIndicator } from "./chat/ChiefInboxUnreadIndicator";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -3793,6 +3794,12 @@ export default function ChatView(props: ChatViewProps) {
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 {isServerThread && serverConfig?.environment.capabilities.chiefInbox === true ? (
                   <ChiefInboxUnreadIndicator
+                    environmentId={activeThread.environmentId}
+                    threadId={activeThread.id}
+                  />
+                ) : null}
+                {isServerThread && serverConfig?.featureFlags?.chiefCoordination === true ? (
+                  <ChiefCoordinationCards
                     environmentId={activeThread.environmentId}
                     threadId={activeThread.id}
                   />
