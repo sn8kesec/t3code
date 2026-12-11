@@ -5,16 +5,19 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentId,
-  ProjectCloneSnapshot,
-  ProjectId,
-  ScopedProjectRef,
+import {
+  CommandId,
+  type ProjectAssociationRequest,
+  type EnvironmentId,
+  type ProjectCloneSnapshot,
+  type ProjectId,
+  type ScopedProjectRef,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
 
 import { m } from "../i18n/messages";
+import { randomUUID } from "./utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
 import { environmentProjectClonesAtom } from "../state/projectClones";
@@ -41,10 +44,24 @@ export interface AddProjectToMachineInput {
   readonly subdirectory: string;
   readonly target: { readonly environmentId: EnvironmentId; readonly label: string };
   readonly projectId: ProjectId;
+  readonly home?: ScopedProjectRef;
   readonly title: string;
   readonly remoteUrl: string;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
+}
+
+async function confirmProjectAssociation(request: ProjectAssociationRequest) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    projectEnvironment.changeAssociation,
+    {
+      environmentId: request.home.environmentId,
+      input: { ...request, action: "confirm" },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") throw new Error(failureMessage(result));
 }
 
 function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
@@ -113,6 +130,64 @@ export function dismissProjectFileCopy(ref: ScopedProjectRef) {
  * caller decides whether to open it and show progress in the composer.
  */
 export async function addProjectToMachine(input: AddProjectToMachineInput): Promise<ProjectId> {
+  let association: ProjectAssociationRequest | undefined;
+  if (input.home !== undefined) {
+    const home = input.home;
+    const lead = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.getLead,
+      {
+        environmentId: home.environmentId,
+        input: { projectId: home.projectId },
+      },
+      { reportFailure: false },
+    );
+    if (lead._tag === "Failure") throw new Error(failureMessage(lead));
+    const request = {
+      requestId: CommandId.make(randomUUID()),
+      home,
+      member: { environmentId: input.target.environmentId, projectId: input.projectId },
+    };
+    const reserved = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.changeAssociation,
+      {
+        environmentId: home.environmentId,
+        input: { ...request, action: "reserve", leadRevision: lead.value.revision },
+      },
+      { reportFailure: false },
+    );
+    if (reserved._tag === "Failure") throw new Error(failureMessage(reserved));
+    association = { ...request, requestId: reserved.value.requestId };
+    if (reserved.value.state === "confirmed") return association.member.projectId;
+    const existing = appAtomRegistry
+      .get(environmentProjectClonesAtom(input.target.environmentId))
+      .find((clone) => clone.projectId === association?.member.projectId);
+    if (existing?.phase === "running" || existing?.phase === "done") {
+      await confirmProjectAssociation(association);
+      return association.member.projectId;
+    }
+  }
+  if (input.remoteUrl.length === 0) {
+    if (association === undefined)
+      throw new Error(m(msg("This machine cannot register a linked checkout.")));
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.changeAssociation,
+      {
+        environmentId: input.target.environmentId,
+        input: {
+          ...association,
+          action: "createMember",
+          project: { title: input.title, workspaceRoot: input.destinationPath },
+        },
+      },
+      { reportFailure: false },
+    );
+    if (result._tag === "Failure") throw new Error(failureMessage(result));
+    await confirmProjectAssociation(association);
+    return input.projectId;
+  }
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -140,6 +215,7 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
       environmentId: input.target.environmentId,
       input: {
         projectId: input.projectId,
+        ...(association === undefined ? {} : { association }),
         title: input.title,
         createdAt: new Date().toISOString(),
         remoteUrl: input.remoteUrl,
@@ -163,51 +239,51 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
     }
   }
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
-  if (reads.length === 0) return projectId;
-
-  void (async () => {
-    const clone = await waitForClone(input.target.environmentId, projectId);
-    if (!clone) {
-      setFileCopy(copyKey, null);
-      return;
-    }
-    const failed: Array<string> = [];
-    for (const read of reads) {
-      if (!("contents" in read)) {
-        failed.push(`${read.relativePath}: ${read.error}`);
-        continue;
+  if (reads.length > 0)
+    void (async () => {
+      const clone = await waitForClone(input.target.environmentId, projectId);
+      if (!clone) {
+        setFileCopy(copyKey, null);
+        return;
       }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
+      const failed: Array<string> = [];
+      for (const read of reads) {
+        if (!("contents" in read)) {
+          failed.push(`${read.relativePath}: ${read.error}`);
+          continue;
+        }
+        const written = await runAtomCommand(
+          appAtomRegistry,
+          projectEnvironment.writeFile,
+          {
+            environmentId: input.target.environmentId,
+            input: {
+              cwd: started.value.cwd,
+              relativePath: input.subdirectory
+                ? `${input.subdirectory}/${read.relativePath}`
+                : read.relativePath,
+              contents: read.contents,
+            },
           },
-        },
-        { label: "Copy file to machine", reportFailure: false },
+          { label: "Copy file to machine", reportFailure: false },
+        );
+        if (written._tag === "Failure")
+          failed.push(`${read.relativePath}: ${failureMessage(written)}`);
+      }
+      setFileCopy(
+        copyKey,
+        failed.length === 0
+          ? null
+          : {
+              phase: "failed",
+              title: msg(
+                "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
+                { count: failed.length, target: input.target.label },
+              ),
+              failures: failed,
+            },
       );
-      if (written._tag === "Failure")
-        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
-    }
-    setFileCopy(
-      copyKey,
-      failed.length === 0
-        ? null
-        : {
-            phase: "failed",
-            title: msg(
-              "Could not copy {count, plural, one {{count} file} other {{count} files}} to {target}",
-              { count: failed.length, target: input.target.label },
-            ),
-            failures: failed,
-          },
-    );
-  })();
+    })();
+  if (association !== undefined) await confirmProjectAssociation(association);
   return projectId;
 }

@@ -89,6 +89,7 @@ import {
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import { ProjectRepairThreadInput } from "./project.ts";
 import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
 import {
   TurnTokenUsage,
@@ -3937,6 +3938,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    repair: Schema.optionalKey(ProjectRepairThreadInput.fields.repair),
   }),
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push

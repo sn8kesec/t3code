@@ -1674,14 +1674,6 @@
   "e7c56e395c084bb2": "Auf Rechner klonen",
   "efa8a676b22fb847": "Über 1 MB",
   "dbb08d8033f0a1a8": "Zu einem anderen Rechner hinzufügen",
-  "a679fa27ddfabfd5": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " klonen und die lokalen Dateien mitnehmen, die git nicht verfolgt."
-  ],
   "77494a56d6315a2e": "Klonen über",
   "1c7a3992dd8e38af": "Ignorierte Dateien kopieren",
   "7d4bb884e519b298": "Dateien werden nach dem Klonen kopiert. Ordner, die git komplett ignoriert, etwa node_modules, werden ausgelassen.",
@@ -13275,5 +13267,34 @@
   "141afea6fde475e1": "Aktiviere für die Aufnahme die Chief-Koordination und weise einen aktiven Chief und Projekt-Lead zu.",
   "67906703374185d2": "Geeignete Fragen des Projekt-Leads und seiner Worker an Chief senden.",
   "8843657f9b5c45ea": "Projekt für Fragen an Chief",
-  "1341c9ee247aec28": "Projektfragen an Chief weiterleiten"
+  "1341c9ee247aec28": "Projektfragen an Chief weiterleiten",
+  "87a58d242d7d435f": "Vorhandener Ordner",
+  "5bad2b519d900317": "Ordner registrieren",
+  "cd9d1e8b3e6883b7": [
+    "Arbeitskopie von",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " auf einem anderen Rechner hinzufügen."
+  ],
+  "2c469198d64cc6ad": "\"{thread}\" dem Projekt unter {path} zuordnen?",
+  "b1f5c80facd7679b": "Der Thread konnte dem Projekt nicht zugeordnet werden",
+  "f622551419c1d76d": "Projekt zuordnen",
+  "68724c9d948acbc1": "Dieser Rechner kann keine verknüpfte Arbeitskopie registrieren.",
+  "16f943e5f31f069f": "Die Arbeitskopie konnte nicht verknüpft werden",
+  "d24d93d9f0371803": "Die Verknüpfung konnte nicht aufgehoben werden",
+  "d904e93ff475dc14": "Das Hauptprojekt konnte nicht aktualisiert werden",
+  "84040e118e6c5d09": "Arbeitskopie zum Verknüpfen auswählen",
+  "71e74efffd88774f": "Verknüpfung aufheben",
+  "bb4c58dafc7dc882": "Arbeitskopie verknüpfen",
+  "a5e0ba5fc12d1189": "Der Lead ist nicht verfügbar.",
+  "1a0367f08cd18171": "Früherer Lead",
+  "a939a0db62c2eb71": "Die Verknüpfung der Arbeitskopie konnte nicht abgeglichen werden",
+  "f6aeeb11e80b6042": "Schließen Sie die Verknüpfung der Arbeitskopie ab, bevor Sie sie aufheben.",
+  "75b77d6e76abd3d5": "Verknüpfung abschließen",
+  "7c8d20ab078de9a0": "Ausstehende Verknüpfung abbrechen",
+  "b59f242cec4ee7f4": "Aufheben der Verknüpfung abschließen"
 }

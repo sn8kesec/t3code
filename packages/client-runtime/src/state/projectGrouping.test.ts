@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -80,6 +80,53 @@ describe("load balancing shared project machines", () => {
     expect(chooseLoadBalancedEnvironment([candidate], now + 15_001)).toBeNull();
   });
 });
+it.each(["repository", "repository_path", "separate"] as const)(
+  "groups linked projects without remotes in %s mode and keeps a same-title project separate",
+  (mode) => {
+    const home = { environmentId, projectId: ProjectId.make("ludus-home") };
+    const member = {
+      environmentId: EnvironmentId.make("linked"),
+      projectId: ProjectId.make("ludus-checkout"),
+    };
+    const association = {
+      requestId: CommandId.make("ludus-link"),
+      home,
+      member,
+      formerLeadThreadId: null,
+    };
+    const projects = [
+      makeProject(home.projectId, "/opt/ludus", {
+        title: "Ludus",
+        repositoryIdentity: null,
+        association: { ...association, state: "confirmed" },
+      }),
+      makeProject(member.projectId, "/work/ludus", {
+        environmentId: member.environmentId,
+        title: "Ludus",
+        repositoryIdentity: null,
+        association: { ...association, state: "attached" },
+      }),
+      makeProject("ludus-unrelated", "/work/unrelated", {
+        environmentId: member.environmentId,
+        title: "Ludus",
+        repositoryIdentity: null,
+      }),
+    ];
+    const groups = buildProjectGroups({
+      projects,
+      settings: settings(mode),
+      preferredEnvironmentId: member.environmentId,
+    });
+    expect(groups).toHaveLength(2);
+    const linked = groups.find((group) => group.representative.id === home.projectId);
+    expect(linked?.memberProjectRefs).toEqual([home, member]);
+    expect(linked?.label).toBe("Ludus");
+    expect(
+      buildProjectGroups({ projects: projects.slice(1), settings: settings(mode) })[0]?.key,
+    ).toBe(linked?.key);
+  },
+);
+
 const repositoryIdentity = {
   canonicalKey: "github.com/t3tools/t3code",
   locator: {

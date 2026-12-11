@@ -1674,15 +1674,6 @@
   "e7c56e395c084bb2": "Clonar em uma máquina",
   "efa8a676b22fb847": "Mais de 1 MB",
   "dbb08d8033f0a1a8": "Adicionar a outra máquina",
-  "a679fa27ddfabfd5": [
-    "Clone ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " e traga os arquivos locais que o git não rastreia."
-  ],
   "77494a56d6315a2e": "Clonar via",
   "1c7a3992dd8e38af": "Copiar arquivos ignorados",
   "7d4bb884e519b298": "Os arquivos são copiados depois que o clone termina. Pastas que o git ignora por inteiro, como node_modules, ficam de fora.",
@@ -13275,5 +13266,34 @@
   "141afea6fde475e1": "Para inscrever o projeto, ative a coordenação do Chief e defina um Chief e um Lead de projeto ativos.",
   "67906703374185d2": "Envie ao Chief as perguntas compatíveis do Lead do projeto e de seus agentes.",
   "8843657f9b5c45ea": "Projeto para perguntas ao Chief",
-  "1341c9ee247aec28": "Encaminhar perguntas do projeto ao Chief"
+  "1341c9ee247aec28": "Encaminhar perguntas do projeto ao Chief",
+  "87a58d242d7d435f": "Pasta existente",
+  "5bad2b519d900317": "Registrar pasta",
+  "cd9d1e8b3e6883b7": [
+    "Adicionar uma cópia de trabalho de",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " em outra máquina."
+  ],
+  "2c469198d64cc6ad": "Vincular \"{thread}\" ao projeto em {path}?",
+  "b1f5c80facd7679b": "Não foi possível vincular a conversa ao projeto",
+  "f622551419c1d76d": "Vincular ao projeto",
+  "68724c9d948acbc1": "Esta máquina não pode registrar uma cópia de trabalho vinculada.",
+  "16f943e5f31f069f": "Não foi possível vincular a cópia de trabalho do projeto",
+  "d24d93d9f0371803": "Não foi possível desvincular a cópia de trabalho do projeto",
+  "d904e93ff475dc14": "Não foi possível atualizar o projeto principal",
+  "84040e118e6c5d09": "Escolha a cópia de trabalho que deseja vincular",
+  "71e74efffd88774f": "Desvincular cópia de trabalho",
+  "bb4c58dafc7dc882": "Vincular cópia de trabalho",
+  "a5e0ba5fc12d1189": "O Lead está indisponível.",
+  "1a0367f08cd18171": "Lead anterior",
+  "a939a0db62c2eb71": "Não foi possível sincronizar o vínculo da cópia de trabalho",
+  "f6aeeb11e80b6042": "Conclua o vínculo desta cópia de trabalho antes de desvinculá-la.",
+  "75b77d6e76abd3d5": "Concluir vínculo",
+  "7c8d20ab078de9a0": "Cancelar vínculo pendente",
+  "b59f242cec4ee7f4": "Concluir desvinculação"
 }

@@ -87,6 +87,8 @@ import {
   type ModelSelection,
   ProjectLeadError,
   type ProjectLeadDecideInput,
+  ProjectAssociationError,
+  type ProjectAssociationMutation,
   type ProjectLeadCandidatesInput,
   isRuntimeModeAbove,
   ProjectListEntriesError,
@@ -252,6 +254,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import {
   resolveProjectLeadModel,
   ResolveProjectLeadReplacement,
@@ -1614,6 +1617,7 @@ export const layerWsRpc = (
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
+      const peerClient = yield* Effect.serviceOption(PeerMcpClient.PeerMcpClient);
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -3186,26 +3190,50 @@ export const layerWsRpc = (
         [WS_METHODS.sourceControlStar]: (input) => sourceControlSignIn.star(input),
         [WS_METHODS.projectCloneStart]: (input) =>
           projectCloneTracker.start(input, {
-            createProject: (project) =>
-              projectService
-                .create({
-                  commandId: CommandId.make(`project-clone-create:${project.projectId}`),
-                  projectId: project.projectId,
-                  title: project.title,
-                  workspaceRoot: project.workspaceRoot,
-                  createWorkspaceRootIfMissing: true,
-                })
-                .pipe(
-                  Effect.asVoid,
-                  Effect.mapError((cause) =>
-                    cause._tag === "ProjectConflictError"
-                      ? cause
-                      : new OrchestrationDispatchCommandError({
-                          message: "Failed to create clone project.",
-                          cause,
-                        }),
-                  ),
+            createProject: (project) => {
+              const details = {
+                title: project.title,
+                workspaceRoot: project.workspaceRoot,
+                createWorkspaceRootIfMissing: true,
+              };
+              const association = input.association;
+              const create =
+                association === undefined
+                  ? projectService.create({
+                      ...details,
+                      commandId: CommandId.make(`project-clone-create:${project.projectId}`),
+                      projectId: project.projectId,
+                    })
+                  : Effect.gen(function* () {
+                      const environmentId = yield* serverEnvironment.getEnvironmentId;
+                      if (association.member.projectId !== project.projectId)
+                        return yield* new ProjectService.ProjectInvalidError({
+                          projectId: project.projectId,
+                          detail: "The checkout is for a different association.",
+                        });
+                      const status = yield* projectService.changeAssociation(environmentId, {
+                        ...association,
+                        action: "createMember",
+                        project: details,
+                      });
+                      if (status.state !== "attached")
+                        return yield* new ProjectService.ProjectInvalidError({
+                          projectId: project.projectId,
+                          detail: "This project association is no longer active.",
+                        });
+                    });
+              return create.pipe(
+                Effect.asVoid,
+                Effect.mapError((cause) =>
+                  cause._tag === "ProjectConflictError"
+                    ? cause
+                    : new OrchestrationDispatchCommandError({
+                        message: "Failed to create clone project.",
+                        cause,
+                      }),
                 ),
+              );
+            },
             onCloned: (project) =>
               repositoryIdentityResolver.resolve(project.workspaceRoot, { refresh: true }).pipe(
                 Effect.andThen(
@@ -3343,6 +3371,56 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsGetAssociation]: ({ requestId }) =>
+          projectService.getAssociation(requestId).pipe(
+            Effect.mapError(
+              () =>
+                new ProjectAssociationError({
+                  requestId,
+                  message: "Could not read the project association.",
+                }),
+            ),
+          ),
+        [WS_METHODS.projectsChangeAssociation]: Effect.fn("ws.projects.changeAssociation")(
+          function* (input: ProjectAssociationMutation) {
+            const environmentId = yield* serverEnvironment.getEnvironmentId;
+            const homeOperation =
+              input.action === "reserve" ||
+              input.action === "confirm" ||
+              input.action === "closeHome";
+            const local = homeOperation ? input.home : input.member;
+            const failure = (message: string) =>
+              new ProjectAssociationError({ requestId: input.requestId, message });
+            if (local.environmentId !== environmentId)
+              return yield* failure("The project association belongs to a different environment.");
+            const receipt = homeOperation
+              ? yield* Option.match(peerClient, {
+                  onNone: () => Effect.fail(failure("The destination link is unavailable.")),
+                  onSome: (peer) =>
+                    peer
+                      .readProjectAssociation(input.member.environmentId, input.requestId)
+                      .pipe(Effect.mapError((cause) => failure(cause.message))),
+                })
+              : null;
+            return yield* startup
+              .enqueueCommand(
+                projectService.changeAssociation(environmentId, input, receipt ?? undefined),
+              )
+              .pipe(Effect.mapError((cause) => failure(cause.message)));
+          },
+        ),
+        [WS_METHODS.projectsRepairThread]: (input) =>
+          startup
+            .enqueueCommand(
+              threadManagement.dispatch({ ...input, type: "thread.project.adopt-folder" }),
+            )
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(
+                (cause) =>
+                  new ProjectLeadError({ projectId: input.projectId, message: cause.message }),
+              ),
+            ),
         [WS_METHODS.projectsGetLead]: ({ projectId }) =>
           projectService.getLead(projectId).pipe(Effect.mapError(withProjectLeadError(projectId))),
         [WS_METHODS.projectsListLeadCandidates]: Effect.fn("ws.projects.listLeadCandidates")(
@@ -4019,6 +4097,7 @@ export const layer = Layer.unwrap(
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
+    const peerClient = yield* Effect.serviceOption(PeerMcpClient.PeerMcpClient);
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -4103,8 +4182,13 @@ export const layer = Layer.unwrap(
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
               Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-              Layer.provide(Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox)),
-              Layer.provide(Layer.succeed(ChiefCoordination.ChiefCoordination, chiefCoordination)),
+              // Effect's pipe takes at most 20 steps, so related services share one step.
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ChiefInbox.ChiefInbox, chiefInbox),
+                  Layer.succeed(ChiefCoordination.ChiefCoordination, chiefCoordination),
+                ),
+              ),
               // Installs outlive the connection that started them and lock across clients.
               Layer.provide(
                 Layer.succeed(
@@ -4129,6 +4213,12 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(
+                Option.match(peerClient, {
+                  onNone: () => Layer.empty,
+                  onSome: (client) => Layer.succeed(PeerMcpClient.PeerMcpClient, client),
+                }),
+              ),
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
