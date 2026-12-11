@@ -99,6 +99,7 @@ import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrid
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as ChiefInbox from "./chiefInbox/ChiefInbox.ts";
+import * as ChiefInboxDesignationWatch from "./chiefInbox/designationWatch.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -943,6 +944,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   ChiefInbox.layerMaintenance,
+  ChiefInboxDesignationWatch.layer,
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),

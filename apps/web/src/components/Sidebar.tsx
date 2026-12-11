@@ -1,6 +1,16 @@
 import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
-import { findPinnedChief } from "./board/boardSidebar";
+import {
+  chiefMenuAction,
+  findPinnedChief,
+  type PrimaryChiefDesignation,
+  resolveDesignatedChief,
+} from "./board/boardSidebar";
+import { useChiefMenuCommand, usePrimaryChiefDesignation } from "./board/usePrimaryChief";
 import { SidebarBoardRow } from "./sidebar/SidebarBoardRow";
+import {
+  SidebarUnavailableChiefRow,
+  SidebarUnloadedChiefRow,
+} from "./sidebar/SidebarChiefPlaceholderRow";
 import {
   reorderCollision,
   reorderKeyboardCoordinates,
@@ -469,6 +479,7 @@ function useSidebarThreads(input: {
   readonly folderGroups: readonly SidebarProjectSnapshot[] | null;
   // Empty project folders still let the user start a thread.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
+  readonly primaryChief: PrimaryChiefDesignation | null;
 }) {
   const {
     projectScopeKey,
@@ -482,6 +493,7 @@ function useSidebarThreads(input: {
     departingThreadKey,
     folderGroups,
     keepEmptyFolders: keepEmpty,
+    primaryChief,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
@@ -525,8 +537,14 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
+  const designatedChief = resolveDesignatedChief(primaryChief, threads);
+  const designatedThread = designatedChief.kind === "thread" ? designatedChief.thread : undefined;
   const partition = partitionSidebarThreads({
-    threads,
+    // A designated Chief renders only in the Chief slot, whatever its pin, section or project.
+    threads:
+      designatedThread === undefined
+        ? threads
+        : threads.filter((thread) => thread !== designatedThread),
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
@@ -539,7 +557,11 @@ function useSidebarThreads(input: {
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
-  const chief = findPinnedChief(pinnedThreads);
+  const chief = designatedChief.kind === "none" ? findPinnedChief(pinnedThreads) : designatedThread;
+  const chiefPlaceholder =
+    designatedChief.kind === "unloaded" || designatedChief.kind === "unavailable"
+      ? designatedChief
+      : null;
   const movablePins =
     chief === undefined ? pinnedThreads : pinnedThreads.filter((thread) => thread !== chief);
 
@@ -628,10 +650,12 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     chief,
+    chiefPlaceholder,
     pinnedThreads: movablePins,
     threads,
     workingShelfEnabled,
     searchableThreads: [
+      ...(designatedThread === undefined ? [] : [designatedThread]),
       ...pinnedThreads,
       ...activeThreads,
       ...workingThreads,
@@ -1206,6 +1230,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const threads = useQuietThreadShells();
+  const primaryChief = usePrimaryChiefDesignation();
+  const runChiefAction = useChiefMenuCommand();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1426,6 +1452,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const {
     workingShelfEnabled,
     chief,
+    chiefPlaceholder,
     pinnedThreads,
     draggableThreadKeys,
     activeReorderableThreadKeys,
@@ -1462,6 +1489,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
+    primaryChief,
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
@@ -2121,7 +2149,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !hasProjectFolders &&
       pinnedThreads.length +
-        (chief === undefined ? 0 : 1) +
+        (chief === undefined && chiefPlaceholder === null ? 0 : 1) +
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
@@ -2930,6 +2958,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              chiefAction: chiefMenuAction(primaryChief, thread),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,
@@ -3016,6 +3045,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "make-chief":
+          case "stop-chief":
+            await runChiefAction(clicked.value, threadRef, thread.title);
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
@@ -3653,6 +3686,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !hasProjectFolders &&
           visibleDraftSessionCount === 0 &&
           chief === undefined &&
+          chiefPlaceholder === null &&
           pinnedThreads.length +
             activeThreads.length +
             workingThreads.length +
@@ -3873,15 +3907,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const closeMobileSidebar = () => {
+                      if (isMobile) setOpenMobile(false);
+                    };
                     if (chief !== undefined) {
                       items.push(
                         renderThreadRow(chief, "pinned", undefined, true),
                         <SidebarBoardRow
                           key="chief-board"
                           environmentId={chief.environmentId}
-                          onOpen={() => {
-                            if (isMobile) setOpenMobile(false);
-                          }}
+                          onOpen={closeMobileSidebar}
+                        />,
+                      );
+                    } else if (chiefPlaceholder !== null) {
+                      items.push(
+                        chiefPlaceholder.kind === "unloaded" ? (
+                          <SidebarUnloadedChiefRow
+                            key="chief-unloaded"
+                            environmentId={chiefPlaceholder.environmentId}
+                            threadId={chiefPlaceholder.threadId}
+                            title={chiefPlaceholder.title}
+                            onOpen={closeMobileSidebar}
+                          />
+                        ) : (
+                          <SidebarUnavailableChiefRow
+                            key="chief-unavailable"
+                            onOpen={closeMobileSidebar}
+                          />
+                        ),
+                        <SidebarBoardRow
+                          key="chief-board"
+                          environmentId={chiefPlaceholder.environmentId}
+                          onOpen={closeMobileSidebar}
                         />,
                       );
                     }

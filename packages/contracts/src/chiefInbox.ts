@@ -36,10 +36,22 @@ export const ChiefInboxReadResult = Schema.Struct({
 });
 
 export const ChiefInboxSetInput = Schema.Struct({ threadId: Schema.NullOr(ThreadId) });
+export const ChiefDesignation = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("none") }),
+  Schema.Struct({ state: Schema.Literal("active"), threadId: ThreadId, title: Schema.String }),
+  Schema.Struct({
+    state: Schema.Literal("unavailable"),
+    threadId: ThreadId,
+    reason: Schema.Literals(["archived", "deleted", "linked"]),
+  }),
+]);
+export type ChiefDesignation = typeof ChiefDesignation.Type;
 export const ChiefInboxStatus = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   unreadCount: NonNegativeInt,
   canDesignate: Schema.Boolean,
+  // Older servers omit it; clients then keep the pinned-title fallback.
+  designation: Schema.optionalKey(ChiefDesignation),
 });
 
 export class ChiefInboxError extends Schema.TaggedError<ChiefInboxError>()("ChiefInboxError", {

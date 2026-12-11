@@ -13297,5 +13297,11 @@
   "f6aeeb11e80b6042": "Zakończ powiązanie kopii roboczej przed jej odłączeniem.",
   "75b77d6e76abd3d5": "Zakończ powiązanie",
   "7c8d20ab078de9a0": "Anuluj oczekujące powiązanie",
-  "b59f242cec4ee7f4": "Zakończ odłączanie"
+  "b59f242cec4ee7f4": "Zakończ odłączanie",
+  "40073e951a6a6292": "Ustaw jako Chief",
+  "8e1c72365e265759": "Przestań być Chief",
+  "2928c56a4894dee5": "Przestać używać „{title}” jako Chief?",
+  "e66d917f6ef10b86": "Dopóki nie wybierzesz innego Chief, miejsce Chief zajmuje jedyny przypięty wątek o tytule „Chief”.",
+  "b1ebe1cf644e2e56": "Nie udało się zaktualizować Chief",
+  "37c847758f94e176": "Chief niedostępny"
 }

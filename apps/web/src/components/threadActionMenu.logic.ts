@@ -14,6 +14,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "make-chief"
+  | "stop-chief"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -129,6 +131,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Set only for the desktop owner, on an eligible thread of the primary environment. */
+  readonly chiefAction?: "make-chief" | "stop-chief" | null;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -137,6 +141,9 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     "new-thread-on-branch",
     "project-settings",
+    // Designation has its own owner-only check.
+    "make-chief",
+    "stop-chief",
     "mark-unread",
     "share-guest",
     "copy",
@@ -191,6 +198,11 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.chiefAction === "make-chief"
+      ? [{ id: "make-chief" as const, label: resolve(msg("Make Chief")) }]
+      : state.chiefAction === "stop-chief"
+        ? [{ id: "stop-chief" as const, label: resolve(msg("Stop being Chief")) }]
+        : []),
     ...(state.supports.settlement
       ? [
           state.isSettled

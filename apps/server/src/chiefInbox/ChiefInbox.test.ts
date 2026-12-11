@@ -12,6 +12,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -386,10 +388,81 @@ it.effect("streams only designation and the unread count as reports arrive and a
     yield* inbox.post(leadId, "Checks passed");
     yield* Deferred.await(unread);
     yield* inbox.read(chiefId, {}, formatLink);
+    const designation = { state: "active", threadId: chiefId, title: "Chief" };
     expect(yield* Fiber.join(subscriber)).toEqual([
-      { threadId: chiefId, unreadCount: 0 },
-      { threadId: chiefId, unreadCount: 1 },
-      { threadId: chiefId, unreadCount: 0 },
+      { threadId: chiefId, unreadCount: 0, designation },
+      { threadId: chiefId, unreadCount: 1, designation },
+      { threadId: chiefId, unreadCount: 0, designation },
     ]);
+  }).pipe(Effect.provide(layerInbox)),
+);
+
+it.effect("tells a missing designation from an unavailable Chief", () =>
+  Effect.gen(function* () {
+    const { inbox, sql } = yield* setUp;
+    const designation = inbox.status.pipe(
+      Stream.runHead,
+      Effect.map((head) => Option.getOrThrow(head).designation),
+    );
+    expect(yield* designation).toEqual({ state: "none" });
+    yield* inbox.designate(chiefId);
+    expect(yield* designation).toEqual({ state: "active", threadId: chiefId, title: "Chief" });
+
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${epoch} WHERE thread_id = ${chiefId}`;
+    expect(yield* inbox.status.pipe(Stream.runHead, Effect.map(Option.getOrThrow))).toEqual({
+      threadId: null,
+      unreadCount: 0,
+      designation: { state: "unavailable", threadId: chiefId, reason: "archived" },
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${epoch} WHERE thread_id = ${chiefId}`;
+    expect(yield* designation).toEqual({
+      state: "unavailable",
+      threadId: chiefId,
+      reason: "deleted",
+    });
+    yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ${chiefId}`;
+    expect(yield* designation).toEqual({
+      state: "unavailable",
+      threadId: chiefId,
+      reason: "deleted",
+    });
+
+    yield* sql`UPDATE chief_inbox_designation SET thread_id = ${linkedId}`;
+    expect(yield* designation).toEqual({
+      state: "unavailable",
+      threadId: linkedId,
+      reason: "linked",
+    });
+  }).pipe(Effect.provide(layerInbox)),
+);
+
+it.effect("refresh publishes a rename or archive that wrote nothing to the inbox", () =>
+  Effect.gen(function* () {
+    const { inbox, sql } = yield* setUp;
+    yield* inbox.designate(chiefId);
+    const updates = yield* Queue.unbounded<unknown>();
+    yield* inbox.status.pipe(
+      Stream.runForEach(({ designation }) => Queue.offer(updates, designation)),
+      Effect.forkChild,
+    );
+    expect(yield* Queue.take(updates)).toEqual({
+      state: "active",
+      threadId: chiefId,
+      title: "Chief",
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET title = 'Chief of staff' WHERE thread_id = ${chiefId}`;
+    yield* inbox.refresh;
+    expect(yield* Queue.take(updates)).toEqual({
+      state: "active",
+      threadId: chiefId,
+      title: "Chief of staff",
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${epoch} WHERE thread_id = ${chiefId}`;
+    yield* inbox.refresh;
+    expect(yield* Queue.take(updates)).toEqual({
+      state: "unavailable",
+      threadId: chiefId,
+      reason: "archived",
+    });
   }).pipe(Effect.provide(layerInbox)),
 );

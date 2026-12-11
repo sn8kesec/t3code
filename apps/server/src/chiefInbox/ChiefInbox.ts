@@ -1,4 +1,5 @@
 import {
+  type ChiefDesignation,
   ChiefInboxContentLabel,
   ChiefInboxError,
   ChiefInboxTextLimit,
@@ -218,18 +219,57 @@ const make = Effect.gen(function* () {
     Effect.catchTags({ SqlError: storageError }),
   );
 
-  const readStatus = sql<{ thread_id: string; unread_count: number }>`
-    SELECT designation.thread_id, (
-      SELECT COUNT(*) FROM chief_inbox_entries
-      WHERE chief_thread_id = designation.thread_id AND read_at_ms IS NULL
-    ) AS unread_count
-    FROM (${activeChief}) AS designation
+  const readStatus = sql<{
+    thread_id: string;
+    title: string | null;
+    archived: number;
+    deleted: number;
+    linked: number;
+    unread_count: number;
+  }>`
+    SELECT designation.thread_id, thread.title,
+      thread.archived_at IS NOT NULL AS archived,
+      (thread.thread_id IS NULL OR thread.deleted_at IS NOT NULL) AS deleted,
+      json_extract(thread.payload_json, '$.linkOrigin') IS NOT NULL AS linked,
+      (
+        SELECT COUNT(*) FROM chief_inbox_entries
+        WHERE chief_thread_id = designation.thread_id AND read_at_ms IS NULL
+      ) AS unread_count
+    FROM chief_inbox_designation AS designation
+    LEFT JOIN orchestration_v2_projection_threads AS thread
+      ON thread.thread_id = designation.thread_id
   `.pipe(
     NodeSqliteClient.readOnly,
-    Effect.map(([row]) => ({
-      threadId: row === undefined ? null : ThreadId.make(row.thread_id),
-      unreadCount: row?.unread_count ?? 0,
-    })),
+    Effect.map(
+      ([row]): {
+        readonly threadId: ThreadId | null;
+        readonly unreadCount: number;
+        readonly designation: ChiefDesignation;
+      } => {
+        if (row === undefined) {
+          return { threadId: null, unreadCount: 0, designation: { state: "none" } };
+        }
+        const threadId = ThreadId.make(row.thread_id);
+        const reason = row.deleted
+          ? "deleted"
+          : row.archived
+            ? "archived"
+            : row.linked
+              ? "linked"
+              : null;
+        return reason === null
+          ? {
+              threadId,
+              unreadCount: row.unread_count,
+              designation: { state: "active", threadId, title: row.title ?? "" },
+            }
+          : {
+              threadId: null,
+              unreadCount: 0,
+              designation: { state: "unavailable", threadId, reason },
+            };
+      },
+    ),
     Effect.mapError(storageError),
   );
 
@@ -242,8 +282,16 @@ const make = Effect.gen(function* () {
       );
     }),
   ).pipe(
-    Stream.changesWith((a, b) => a.threadId === b.threadId && a.unreadCount === b.unreadCount),
+    Stream.changesWith(
+      (a, b) =>
+        a.threadId === b.threadId &&
+        a.unreadCount === b.unreadCount &&
+        JSON.stringify(a.designation) === JSON.stringify(b.designation),
+    ),
   );
+
+  // The designated thread can be archived, deleted or renamed without any inbox write.
+  const refresh = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
 
   const cleanExpired = Clock.currentTimeMillis.pipe(
     Effect.flatMap(removeExpired),
@@ -251,7 +299,7 @@ const make = Effect.gen(function* () {
     sql.withTransaction,
     Effect.catch((cause) => Effect.logWarning("Could not expire Chief inbox reports", cause)),
   );
-  return { designate, post, read, status, cleanExpired };
+  return { designate, post, read, status, cleanExpired, refresh };
 });
 
 export class ChiefInbox extends Context.Service<ChiefInbox, Effect.Success<typeof make>>()(
