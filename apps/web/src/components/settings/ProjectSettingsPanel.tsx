@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { ProjectAssociationControls } from "./ProjectAssociationControls";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -31,7 +32,10 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
-import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  derivePhysicalProjectKey,
+  projectLeadTarget,
+} from "@t3tools/client-runtime/state/project-grouping";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,
@@ -99,10 +103,11 @@ const needsLeadDecision = (lead: ProjectLead) =>
 
 function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupMember }) {
   const gt = useGT();
+  const targetProject = projectLeadTarget(member);
   const navigate = useNavigate();
-  const environment = useEnvironment(member.environmentId);
-  const canRead = useEnvironmentScope(member.environmentId, AuthOrchestrationReadScope);
-  const canEdit = useEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope);
+  const environment = useEnvironment(targetProject.environmentId);
+  const canRead = useEnvironmentScope(targetProject.environmentId, AuthOrchestrationReadScope);
+  const canEdit = useEnvironmentScope(targetProject.environmentId, AuthOrchestrationOperateScope);
   const getLead = useAtomCommand(projectEnvironment.getLead, { reportFailure: false });
   const ensureLead = useAtomCommand(projectEnvironment.ensureLead, { reportFailure: false });
   const decideLead = useAtomCommand(projectEnvironment.decideLead, { reportFailure: false });
@@ -117,8 +122,8 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
 
   const loadCandidates = async (after?: ThreadId) => {
     const result = await listCandidates({
-      environmentId: member.environmentId,
-      input: { projectId: member.id, ...(after === undefined ? {} : { after }) },
+      environmentId: targetProject.environmentId,
+      input: { projectId: targetProject.projectId, ...(after === undefined ? {} : { after }) },
     });
     if (result._tag !== "Success") {
       reportProjectFailure(gt("Could not open the project Lead"), result);
@@ -142,8 +147,8 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
   const open = (decision?: ProjectLeadDecision) => {
     setPending(true);
     const run = async () => {
-      const input = { projectId: member.id };
-      const target = { environmentId: member.environmentId, input };
+      const input = { projectId: targetProject.projectId };
+      const target = { environmentId: targetProject.environmentId, input };
       if (decision !== undefined && preview !== null) {
         const result = await decideLead({
           ...target,
@@ -167,11 +172,15 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
         return;
       }
       setLead(result.value);
-      if (result.value.threadId !== null && result.value.availability !== "reconcile") {
+      if (
+        result.value.threadId !== null &&
+        result.value.availability !== "reconcile" &&
+        (member.association?.state !== "attached" || result.value.availability === "available")
+      ) {
         await navigate({
           to: "/$environmentId/$threadId",
           params: buildThreadRouteParams(
-            scopeThreadRef(member.environmentId, result.value.threadId),
+            scopeThreadRef(targetProject.environmentId, result.value.threadId),
           ),
         });
       } else if (canEdit && needsLeadDecision(result.value)) {
@@ -191,6 +200,14 @@ function ProjectLeadControls({ member }: { readonly member: SidebarProjectGroupM
       .finally(() => setPending(false));
   };
 
+  if (
+    member.association?.state === "attached" &&
+    (member.associationVerified === false ||
+      !canRead ||
+      environment?.serverConfig?.environment.capabilities.projectLeads !== true)
+  ) {
+    return <span className="text-sm text-muted-foreground">{gt("The Lead is unavailable.")}</span>;
+  }
   if (!canRead || environment?.serverConfig?.environment.capabilities.projectLeads !== true)
     return null;
   return (
@@ -630,6 +647,7 @@ function ProjectDetail({
   const checkoutControls = (member: SidebarProjectGroupMember) => (
     <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-auto">
       <ProjectLeadControls key={member.physicalProjectKey} member={member} />
+      <ProjectAssociationControls project={member} />
       <div className="min-w-0 flex-1 @min-[32rem]/settings-row:w-72 @min-[32rem]/settings-row:flex-none">
         <CheckoutGroupingSelect member={member} />
       </div>

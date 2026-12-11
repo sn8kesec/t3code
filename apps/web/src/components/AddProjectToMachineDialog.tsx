@@ -2,6 +2,7 @@ import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useParams } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { projectLeadTarget } from "@t3tools/client-runtime/state/project-grouping";
 import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
@@ -21,7 +22,7 @@ import {
   withoutRemoteUrlCredentials,
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { T, useGT, Var } from "gt-react";
 import { create } from "zustand";
 
@@ -42,6 +43,7 @@ import { readProject, subscribeProject, useProject } from "../state/entities";
 import { useEnvironments } from "../state/environments";
 import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -108,6 +110,14 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const targets = useAddProjectTargets(project, useLogicalProjectEnvironments(project, false));
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
   const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
+  const home = project === null ? null : projectLeadTarget(project);
+  const links = useLinkedEnvironments(home?.environmentId ?? null, target?.environmentId);
+  const attempt = useRef<{
+    environmentId: EnvironmentId;
+    path: string;
+    projectId: ReturnType<typeof newProjectId>;
+    home: ScopedProjectRef | null;
+  } | null>(null);
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(
@@ -130,10 +140,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     ),
   );
   const [pathOverride, setPathOverride] = useState<string | null>(null);
-  const destinationPath = pathOverride ?? defaultPath;
+  const destinationPath = pathOverride ?? (sourceUrl ? defaultPath : "");
 
   const capabilities = source?.serverConfig?.environment.capabilities;
-  const canListFiles = capabilities?.ignoredFileListing === true;
+  const canListFiles = sourceUrl.length > 0 && capabilities?.ignoredFileListing === true;
   const canSearchFiles = canListFiles && capabilities?.ignoredFileSearch === true;
   const allIgnoredFiles = useEnvironmentQuery(
     project && canListFiles
@@ -224,13 +234,35 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     }
     setSubmitting(true);
     setError(null);
-    const requestedId = newProjectId();
+    const cleanPath = destinationPath.trim();
+    const previous = attempt.current;
+    const sameAttempt =
+      previous?.environmentId === target.environmentId && previous.path === cleanPath;
+    const requestedId = sameAttempt ? previous.projectId : newProjectId();
     // The clone list can arrive before the start reply.
     const releaseToastHold = holdProjectCloneToasts(
       scopeProjectRef(target.environmentId, requestedId),
     );
     try {
+      const homeEnvironment = environments.find(
+        (environment) => environment.environmentId === home?.environmentId,
+      );
+      const compatibleHome = sameAttempt
+        ? previous.home
+        : home !== null &&
+            links.has(target.environmentId) &&
+            homeEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true &&
+            targetEnvironment?.serverConfig?.environment.capabilities.projectAssociations === true
+          ? home
+          : null;
+      attempt.current = {
+        environmentId: target.environmentId,
+        path: cleanPath,
+        projectId: requestedId,
+        home: compatibleHome,
+      };
       const projectId = await addProjectToMachine({
+        ...(compatibleHome === null ? {} : { home: compatibleHome }),
         source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
         subdirectory: projectSubdirectory(
           project.repositoryIdentity?.rootPath,
@@ -240,7 +272,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         projectId: requestedId,
         title: project.title,
         remoteUrl,
-        destinationPath: destinationPath.trim(),
+        destinationPath: cleanPath,
         files: [...selectedFiles.keys()],
       });
       if (useRequest.getState().request === request) {
@@ -277,8 +309,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             </DialogTitle>
             <DialogDescription>
               <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
+                Add a checkout of{" "}
+                <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> on another
+                machine.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -298,7 +331,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </div>
               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
                 {/* oxlint-disable-next-line t3code/no-untranslated-copy -- git command name */}
-                <span>git clone</span>
+                <span>{sourceUrl ? "git clone" : gt("Existing folder")}</span>
                 <span className="flex w-full items-center">
                   <span className="h-px flex-1 bg-border" />
                   <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
@@ -351,25 +384,29 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <Label>
-                <T>Clone over</T>
-              </Label>
-              {sshUrl && httpsUrl ? (
-                <ToggleGroup
-                  aria-label={gt("Clone protocol")}
-                  value={protocol ? [protocol] : []}
-                  onValueChange={(next) => {
-                    const value = next[0];
-                    if (value === "ssh" || value === "https") setProtocol(value);
-                  }}
-                >
-                  <Toggle value="ssh">SSH</Toggle>
-                  <Toggle value="https">HTTPS</Toggle>
-                </ToggleGroup>
-              ) : null}
-              <span className="truncate font-mono text-muted-foreground text-xs">{remoteUrl}</span>
-            </div>
+            {sourceUrl ? (
+              <div className="flex flex-col gap-1.5">
+                <Label>
+                  <T>Clone over</T>
+                </Label>
+                {sshUrl && httpsUrl ? (
+                  <ToggleGroup
+                    aria-label={gt("Clone protocol")}
+                    value={protocol ? [protocol] : []}
+                    onValueChange={(next) => {
+                      const value = next[0];
+                      if (value === "ssh" || value === "https") setProtocol(value);
+                    }}
+                  >
+                    <Toggle value="ssh">SSH</Toggle>
+                    <Toggle value="https">HTTPS</Toggle>
+                  </ToggleGroup>
+                ) : null}
+                <span className="truncate font-mono text-muted-foreground text-xs">
+                  {remoteUrl}
+                </span>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-path`}>
@@ -493,9 +530,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <Button type="submit" disabled={unavailable || submitting}>
               {submitting
                 ? gt("Starting…")
-                : target
-                  ? gt("Clone to {machine}", { machine: target.label })
-                  : gt("Clone to machine")}
+                : !sourceUrl
+                  ? gt("Register folder")
+                  : target
+                    ? gt("Clone to {machine}", { machine: target.label })
+                    : gt("Clone to machine")}
             </Button>
           </DialogFooter>
         </form>

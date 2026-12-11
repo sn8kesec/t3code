@@ -1674,15 +1674,6 @@
   "e7c56e395c084bb2": "Klonuj na komputer",
   "efa8a676b22fb847": "Ponad 1 MB",
   "dbb08d8033f0a1a8": "Dodaj na innym komputerze",
-  "a679fa27ddfabfd5": [
-    "Sklonuj ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " i przenieś lokalne pliki, których git nie śledzi."
-  ],
   "77494a56d6315a2e": "Klonowanie przez",
   "1c7a3992dd8e38af": "Kopiuj ignorowane pliki",
   "7d4bb884e519b298": "Pliki są kopiowane po zakończeniu klonowania. Foldery ignorowane w całości przez gita, jak node_modules, są pomijane.",
@@ -13287,5 +13278,34 @@
   "eec2b41050ff45b0": "Użyto skrzynki Chief",
   "58df7eb4d5d1b692": "Próbowano użyć skrzynki Chief",
   "1bb9cac5cdb52c1c": "Wyślij raport do Chief",
-  "dd82cf1533021da5": "Odczytaj skrzynkę Chief"
+  "dd82cf1533021da5": "Odczytaj skrzynkę Chief",
+  "87a58d242d7d435f": "Istniejący folder",
+  "5bad2b519d900317": "Zarejestruj folder",
+  "cd9d1e8b3e6883b7": [
+    "Dodaj kopię roboczą projektu",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " na innym komputerze."
+  ],
+  "2c469198d64cc6ad": "Przypisać wątek „{thread}” do projektu w {path}?",
+  "b1f5c80facd7679b": "Nie udało się przypisać wątku do projektu",
+  "f622551419c1d76d": "Przypisz do projektu",
+  "68724c9d948acbc1": "Ten komputer nie może zarejestrować powiązanej kopii roboczej.",
+  "16f943e5f31f069f": "Nie udało się powiązać kopii roboczej projektu",
+  "d24d93d9f0371803": "Nie udało się odłączyć kopii roboczej projektu",
+  "d904e93ff475dc14": "Nie udało się zaktualizować projektu głównego",
+  "84040e118e6c5d09": "Wybierz kopię roboczą do powiązania",
+  "71e74efffd88774f": "Odłącz kopię roboczą",
+  "bb4c58dafc7dc882": "Powiąż kopię roboczą",
+  "a5e0ba5fc12d1189": "Lead jest niedostępny.",
+  "1a0367f08cd18171": "Poprzedni Lead",
+  "a939a0db62c2eb71": "Nie udało się uzgodnić powiązania kopii roboczej",
+  "f6aeeb11e80b6042": "Zakończ powiązanie kopii roboczej przed jej odłączeniem.",
+  "75b77d6e76abd3d5": "Zakończ powiązanie",
+  "7c8d20ab078de9a0": "Anuluj oczekujące powiązanie",
+  "b59f242cec4ee7f4": "Zakończ odłączanie"
 }

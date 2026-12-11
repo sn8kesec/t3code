@@ -1,3 +1,4 @@
+import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
 import { findPinnedChief } from "./board/boardSidebar";
 import { SidebarBoardRow } from "./sidebar/SidebarBoardRow";
 import {
@@ -912,7 +913,15 @@ function useSidebarLookups() {
   const projectSort = useClientSettings((settings) => settings.sidebarProjectSortOrder);
   const scopeGroups = pickableSidebarProjectGroups(projectGroups, projectSort);
   const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    environments.length > 1
+      ? environments.map(
+          (environment) =>
+            [
+              environment.environmentId,
+              settingsScopeEnvironmentLabel(environment, environments),
+            ] as const,
+        )
+      : [],
   );
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),

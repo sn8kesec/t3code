@@ -1,5 +1,9 @@
 import {
   CommandId,
+  type EnvironmentId,
+  type ProjectAssociationMutation,
+  type ProjectAssociationRequest,
+  type ProjectAssociationStatus,
   isRuntimeModeAbove,
   type OrchestrationV2DomainEvent,
   type OrchestrationProjectShell,
@@ -49,6 +53,15 @@ import {
   type ProjectCommand,
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import {
+  attachProjectMember,
+  insertProjectAssociation,
+  readProjectAssociation,
+  projectAssociationFields,
+  readProjectAssociationsForShells,
+  readProjectMemberAssociation,
+  sameProjectAssociation,
+} from "../orchestration-v2/ProjectAssociations.ts";
 import {
   backupProjectLeadDecision,
   makeProjectLeadFallbackEvent,
@@ -176,6 +189,14 @@ export class ProjectService extends Context.Service<
       { readonly project: Project; readonly created: boolean },
       ProjectServiceError
     >;
+    readonly changeAssociation: (
+      environmentId: EnvironmentId,
+      input: ProjectAssociationMutation,
+      memberReceipt?: ProjectAssociationStatus,
+    ) => Effect.Effect<ProjectAssociationStatus, ProjectServiceError>;
+    readonly getAssociation: (
+      requestId: CommandId,
+    ) => Effect.Effect<ProjectAssociationStatus | null, ProjectServiceError>;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly getLead: (projectId: ProjectId) => Effect.Effect<ProjectLead, ProjectServiceError>;
@@ -330,7 +351,16 @@ export const make = Effect.gen(function* () {
       row.deletedAt === null
         ? yield* projectEnrichment.getAvailable(row.workspaceRoot)
         : yield* projectEnrichment.peek(row.workspaceRoot);
-    return toProject(row, enrichment);
+    const associations = yield* readProjectAssociationsForShells(sql, [row.projectId]).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({ operation: "read-project", projectId: row.projectId, cause }),
+      ),
+    );
+    return {
+      ...toProject(row, enrichment),
+      ...projectAssociationFields(associations.get(row.projectId)),
+    };
   });
 
   const readRow = (projectId: ProjectId, options?: { readonly includeDeleted?: boolean }) =>
@@ -456,6 +486,7 @@ export const make = Effect.gen(function* () {
     // Runs under the same lock only when this call commits, so retries skip it and writes keep
     // the commit order.
     onCommitted?: Effect.Effect<void, ProjectOperationError>,
+    memberAssociation?: ProjectAssociationRequest,
   ) {
     const { projectId } = initial;
     const dispatchError = (cause: unknown) =>
@@ -499,6 +530,7 @@ export const make = Effect.gen(function* () {
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
+          ...(memberAssociation === undefined ? {} : { memberAssociation }),
           ...(restoreThreadId === undefined ? {} : { restoreThreadId }),
         });
         const { receipt, committed } = yield* restoreThreadId === undefined
@@ -653,37 +685,200 @@ export const make = Effect.gen(function* () {
           ),
         );
 
-  const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
-    function* (input) {
-      yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
-      const workspaceRoot = yield* normalizeWorkspaceRoot({
+  const createProject = Effect.fn("ProjectService.create")(function* (
+    input: ProjectCreateInput,
+    memberAssociation?: ProjectAssociationRequest,
+  ) {
+    yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
+    const workspaceRoot = yield* normalizeWorkspaceRoot({
+      projectId: input.projectId,
+      workspaceRoot: input.workspaceRoot,
+      createIfMissing: input.createWorkspaceRootIfMissing ?? false,
+    });
+    yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
+    const trackedFolders = yield* normalizeTrackedFolders(
+      input.projectId,
+      workspaceRoot,
+      input.trackedFolders ?? [],
+    );
+    yield* commit(
+      {
+        type: "project.create",
+        commandId: input.commandId,
         projectId: input.projectId,
-        workspaceRoot: input.workspaceRoot,
-        createIfMissing: input.createWorkspaceRootIfMissing ?? false,
-      });
-      yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
-      const trackedFolders = yield* normalizeTrackedFolders(
-        input.projectId,
+        title: input.title,
         workspaceRoot,
-        input.trackedFolders ?? [],
-      );
-      yield* commit(
-        {
-          type: "project.create",
-          commandId: input.commandId,
-          projectId: input.projectId,
-          title: input.title,
-          workspaceRoot,
-          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-          trackedFolders,
-        },
-        undefined,
-        saveProjectSettings(input.projectId, { scripts: input.scripts }),
-      );
-      yield* projectEnrichment.invalidate([workspaceRoot]);
-      return yield* readCommitted(input.projectId);
-    },
+        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        trackedFolders,
+      },
+      undefined,
+      saveProjectSettings(input.projectId, { scripts: input.scripts }),
+      memberAssociation,
+    );
+    yield* projectEnrichment.invalidate([workspaceRoot]);
+    return yield* readCommitted(input.projectId);
+  });
+
+  const create: ProjectService["Service"]["create"] = (input) => createProject(input);
+
+  const getAssociation: ProjectService["Service"]["getAssociation"] = Effect.fn(
+    "ProjectService.getAssociation",
+  )((requestId) =>
+    readProjectAssociation(sql, requestId).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError((cause) => new ProjectOperationError({ operation: "read-project", cause })),
+    ),
   );
+
+  const changeAssociation: ProjectService["Service"]["changeAssociation"] = Effect.fn(
+    "ProjectService.changeAssociation",
+  )(function* (environmentId, input, memberReceipt) {
+    const side =
+      input.action === "reserve" || input.action === "confirm" || input.action === "closeHome"
+        ? "home"
+        : "member";
+    const local = input[side];
+    const projectId = local.projectId;
+    const invalid = (detail: string) => new ProjectInvalidError({ projectId, detail });
+    const mapError = (cause: unknown) =>
+      new ProjectOperationError({ operation: "dispatch-project-command", projectId, cause });
+    if (
+      local.environmentId !== environmentId ||
+      input.home.environmentId === input.member.environmentId
+    ) {
+      return yield* invalid("The project association belongs to different environments.");
+    }
+
+    const readCurrent = readProjectAssociation(sql, input.requestId).pipe(
+      Effect.filterOrFail(
+        (current) => current === null || sameProjectAssociation(current, input),
+        () => invalid("The association request already names different projects."),
+      ),
+    );
+
+    if (input.action === "createMember") {
+      const current = yield* readCurrent.pipe(
+        Effect.catchTags({ SqlError: (cause) => Effect.fail(mapError(cause)) }),
+      );
+      if (current !== null) {
+        if (current.state === "attached") {
+          const workspaceRoot = yield* normalizeWorkspaceRoot({
+            projectId,
+            workspaceRoot: input.project.workspaceRoot,
+          });
+          const project = yield* readRow(projectId);
+          if (Option.isNone(project) || project.value.workspaceRoot !== workspaceRoot)
+            return yield* invalid("The retry must use the original project checkout.");
+        }
+        return current;
+      }
+      const commandId = CommandId.make(`project-member:${input.requestId}`);
+      const result = yield* Effect.result(
+        createProject({ ...input.project, commandId, projectId }, input),
+      );
+      const recorded = yield* readCurrent.pipe(
+        Effect.catchTags({ SqlError: (cause) => Effect.fail(mapError(cause)) }),
+      );
+      if (recorded !== null) return recorded;
+      if (Result.isFailure(result)) return yield* result.failure;
+      return yield* invalid("The project was not registered with this association.");
+    }
+
+    return yield* threadCommands
+      .withProjectLock(
+        projectId,
+        eventSink.commitProjectAssociation({
+          projectId,
+          requestId: input.requestId,
+          change: Effect.gen(function* () {
+            const current = yield* readCurrent;
+            if (input.action === "reserve") {
+              if (current !== null) return current;
+              const lead = yield* readProjectLead(sql, projectId);
+              const [member] = yield* sql`SELECT 1 FROM project_association_requests
+          WHERE local_project_id = ${projectId} AND side = 'member' AND state = 'attached'`;
+              const [otherRequest] = yield* sql<{
+                readonly request_id: CommandId;
+              }>`SELECT request_id FROM project_association_requests
+          WHERE local_project_id = ${projectId} AND side = 'home' AND state IN ('reserved', 'confirmed')
+            AND member_environment_id = ${input.member.environmentId}
+            AND member_project_id = ${input.member.projectId}`;
+              if (
+                lead === null ||
+                lead.revision !== input.leadRevision ||
+                lead.availability === "archived" ||
+                member !== undefined
+              ) {
+                return yield* invalid(
+                  "The home project changed or already has a conflicting association.",
+                );
+              }
+              if (otherRequest !== undefined) {
+                const existing = yield* readProjectAssociation(sql, otherRequest.request_id);
+                if (existing !== null) return existing;
+              }
+              return yield* insertProjectAssociation(sql, input, {
+                side: "home",
+                state: "reserved",
+              });
+            }
+            if (input.action === "attach") {
+              if (current !== null) return current;
+              const attached = yield* attachProjectMember(sql, input, input.leadRevision);
+              if (attached === null)
+                return yield* invalid(
+                  "The destination project changed or already belongs to an association.",
+                );
+              return attached;
+            }
+            if (input.action === "cancelMember") {
+              return (
+                current ??
+                (yield* insertProjectAssociation(sql, input, {
+                  side: "member",
+                  state: "cancelled",
+                }))
+              );
+            }
+            if (current === null)
+              return yield* invalid("The project association request was not found.");
+
+            if (input.action === "detachMember") {
+              if (current.state !== "attached") return current;
+              yield* sql`UPDATE project_association_requests SET state = 'detached'
+          WHERE request_id = ${input.requestId}`;
+              yield* sql`UPDATE project_leads SET state = 'needs_adoption', revision = revision + 1
+          WHERE project_id = ${projectId} AND EXISTS (
+            SELECT 1 FROM projection_projects WHERE project_id = ${projectId} AND deleted_at IS NULL
+          )`;
+              return { ...current, state: "detached" } satisfies ProjectAssociationStatus;
+            }
+
+            if (current.state === "cancelled") return current;
+            const expected = input.action === "confirm" ? "attached" : null;
+            if (
+              memberReceipt === undefined ||
+              !sameProjectAssociation(memberReceipt, input) ||
+              (expected === null
+                ? memberReceipt.state !== "cancelled" && memberReceipt.state !== "detached"
+                : memberReceipt.state !== expected)
+            ) {
+              return yield* invalid("The destination has not confirmed this outcome.");
+            }
+            const state = input.action === "confirm" ? "confirmed" : "cancelled";
+            yield* sql`UPDATE project_association_requests SET state = ${state}
+        WHERE request_id = ${input.requestId}`;
+            return { ...current, state } satisfies ProjectAssociationStatus;
+          }).pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(mapError(cause)) })),
+        }),
+      )
+      .pipe(
+        Effect.catchTags({
+          EventSinkWriteError: (cause) => Effect.fail(mapError(cause)),
+          EventSinkStreamError: (cause) => Effect.fail(mapError(cause)),
+        }),
+      );
+  });
 
   const update: ProjectService["Service"]["update"] = Effect.fn("ProjectService.update")(
     function* (input) {
@@ -1068,6 +1263,13 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const lead = yield* getLead(projectId);
         const invalid = (detail: string) => new ProjectInvalidError({ projectId, detail });
+        if (
+          (yield* readProjectMemberAssociation(sql, projectId).pipe(
+            Effect.mapError(leadError(projectId, "read-lead")),
+          )) !== null
+        ) {
+          return yield* invalid("The project Lead is managed by its home environment.");
+        }
         const next =
           decision.type === "no_existing_lead"
             ? "eligible"
@@ -1250,6 +1452,8 @@ export const make = Effect.gen(function* () {
     bootstrap,
     update,
     delete: deleteProject,
+    changeAssociation,
+    getAssociation,
     getLead,
     listLeadCandidates,
     ensureLead,

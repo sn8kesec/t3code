@@ -1674,15 +1674,6 @@
   "e7c56e395c084bb2": "Clonar en una máquina",
   "efa8a676b22fb847": "Más de 1 MB",
   "dbb08d8033f0a1a8": "Añadir a otra máquina",
-  "a679fa27ddfabfd5": [
-    "Clona ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " y trae los archivos locales que git no rastrea."
-  ],
   "77494a56d6315a2e": "Clonar por",
   "1c7a3992dd8e38af": "Copiar archivos ignorados",
   "7d4bb884e519b298": "Los archivos se copian cuando termina la clonación. Las carpetas que git ignora por completo, como node_modules, se omiten.",
@@ -13274,5 +13265,34 @@
   "eec2b41050ff45b0": "Usó la bandeja de Chief",
   "58df7eb4d5d1b692": "Intentó usar la bandeja de Chief",
   "1bb9cac5cdb52c1c": "Enviar un informe a Chief",
-  "dd82cf1533021da5": "Leer la bandeja de Chief"
+  "dd82cf1533021da5": "Leer la bandeja de Chief",
+  "87a58d242d7d435f": "Carpeta existente",
+  "5bad2b519d900317": "Registrar carpeta",
+  "cd9d1e8b3e6883b7": [
+    "Añadir una copia de trabajo de",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " en otro equipo."
+  ],
+  "2c469198d64cc6ad": "¿Asociar \"{thread}\" al proyecto en {path}?",
+  "b1f5c80facd7679b": "No se pudo asociar el hilo al proyecto",
+  "f622551419c1d76d": "Asociar al proyecto",
+  "68724c9d948acbc1": "Este equipo no puede registrar una copia de trabajo vinculada.",
+  "16f943e5f31f069f": "No se pudo vincular la copia de trabajo",
+  "d24d93d9f0371803": "No se pudo desvincular la copia de trabajo",
+  "d904e93ff475dc14": "No se pudo actualizar el proyecto principal",
+  "84040e118e6c5d09": "Elige la copia de trabajo que quieres vincular",
+  "71e74efffd88774f": "Desvincular copia de trabajo",
+  "bb4c58dafc7dc882": "Vincular copia de trabajo",
+  "a5e0ba5fc12d1189": "El Lead no está disponible.",
+  "1a0367f08cd18171": "Lead anterior",
+  "a939a0db62c2eb71": "No se pudo conciliar la vinculación de la copia de trabajo",
+  "f6aeeb11e80b6042": "Termina de vincular esta copia de trabajo antes de desvincularla.",
+  "75b77d6e76abd3d5": "Completar vinculación",
+  "7c8d20ab078de9a0": "Cancelar vinculación pendiente",
+  "b59f242cec4ee7f4": "Completar desvinculación"
 }

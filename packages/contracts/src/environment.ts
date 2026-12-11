@@ -170,6 +170,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
   projectOrganization: Schema.optionalKey(Schema.Boolean),
   projectLeads: Schema.optionalKey(Schema.Boolean),
+  projectAssociations: Schema.optionalKey(Schema.Boolean),
   chiefInbox: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),

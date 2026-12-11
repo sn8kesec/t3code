@@ -11,7 +11,9 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { supervisorCandidates } from "@t3tools/client-runtime/state/thread-supervision";
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
+  CommandId,
   type ScopedThreadRef,
   ThreadId,
   type ContextMenuSource,
@@ -33,6 +35,8 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
+import { projectEnvironment } from "../state/projects";
+import { randomUUID } from "../lib/utils";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
@@ -100,6 +104,9 @@ export function useThreadActionMenu(input: {
     markThreadUnread,
     turnThreadIntoProject,
   } = useThreadActions();
+  const repairThreadProject = useOrchestrationCommand(projectEnvironment.repairThread, {
+    reportFailure: false,
+  });
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -164,9 +171,59 @@ export function useThreadActionMenu(input: {
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
     });
+    const canRepair =
+      configLoaded &&
+      readEnvironmentScope(threadRef.environmentId, AuthAccessWriteScope) &&
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
+      !projects.some(
+        (project) =>
+          project.environmentId === thread.environmentId && project.id === thread.projectId,
+      );
+    const destinations = canRepair
+      ? projects.filter(
+          (project) =>
+            project.environmentId === thread.environmentId &&
+            project.archivedAt == null &&
+            !project.isScratch,
+        )
+      : [];
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
+      if (action.startsWith("reattach:")) {
+        const destination = destinations.find((project) => `reattach:${project.id}` === action);
+        if (!destination) return;
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(
+            m(
+              msg('Attach "{thread}" to the project at {path}?', {
+                thread: thread.title,
+                path: destination.workspaceRoot,
+              }),
+            ),
+          ),
+        );
+        if (confirmed._tag !== "Success" || !confirmed.value) return;
+        const result = await repairThreadProject({
+          environmentId: threadRef.environmentId,
+          input: {
+            commandId: CommandId.make(randomUUID()),
+            threadId: thread.id,
+            projectId: destination.id,
+            repair: {
+              previousProjectId: thread.projectId,
+              confirmedWorkspaceRoot: destination.workspaceRoot,
+              expectedWorktreePath: thread.worktreePath,
+            },
+          },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result))
+          failureToast(
+            m(msg("Could not attach the thread to the project")),
+            squashAtomCommandFailure(result),
+          );
+        return;
+      }
       if (
         threadActionRequiresOperate(action) &&
         !(isThreadTriageAction(action)
@@ -386,7 +443,25 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    return {
+      items:
+        destinations.length === 0
+          ? items
+          : [
+              ...items,
+              {
+                id: "reattach" as const,
+                label: m(msg("Attach to project")),
+                icon: "folder",
+                children: destinations.map((project) => ({
+                  id: `reattach:${project.id}` as const,
+                  label: project.title,
+                  detail: project.workspaceRoot,
+                })),
+              },
+            ],
+      run,
+    };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

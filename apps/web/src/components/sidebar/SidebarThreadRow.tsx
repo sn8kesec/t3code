@@ -1123,10 +1123,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       </span>
     ) : null;
 
+  const displayTitle =
+    props.project?.association?.formerLeadThreadId === thread.id && thread.title === "Lead"
+      ? gt("Former Lead")
+      : thread.title;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
+    title: displayTitle,
     statusLabel: pendingSync ? gt("Pending") : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
+    environmentLabel: props.environmentLabel,
     isActive: props.isActive,
   });
 
@@ -1134,7 +1139,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const title = (
     <span
       className="flex min-w-0 flex-1 items-center gap-1.5"
-      dir={isRenaming ? undefined : textDirection(thread.title)}
+      dir={isRenaming ? undefined : textDirection(displayTitle)}
     >
       {isRenaming ? (
         <ThreadRenameInput
@@ -1172,9 +1177,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ),
           )}
         >
-          {thread.title}
+          {displayTitle}
           {isRegeneratingTitle ? (
-            <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+            <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
           ) : null}
         </span>
       )}
@@ -1451,6 +1456,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {props.nestedProjectLabel ? (
               <span className="max-w-24 shrink-0 truncate text-secondary-label text-xs">
                 {props.nestedProjectLabel}
+              </span>
+            ) : null}
+            {!multiline && props.environmentLabel !== null ? (
+              <span
+                aria-hidden
+                className="max-w-24 shrink-0 truncate text-2xs text-secondary-label"
+              >
+                {props.environmentLabel}
               </span>
             ) : null}
             {pinIndicator}

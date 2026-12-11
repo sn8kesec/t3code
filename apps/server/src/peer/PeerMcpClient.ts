@@ -1,5 +1,8 @@
 import {
+  type CommandId,
   type EnvironmentId,
+  PEER_LINK_PROJECT_ASSOCIATION_ROUTE,
+  ProjectAssociationStatus,
   OrchestratorMcpFailure,
   type PeerLinkError,
   type ProviderInteractionMode,
@@ -15,6 +18,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpBody from "effect/http/HttpBody";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
@@ -41,6 +45,10 @@ export interface PeerCallLimits {
 export class PeerMcpClient extends Context.Service<
   PeerMcpClient,
   {
+    readonly readProjectAssociation: (
+      environmentId: EnvironmentId,
+      requestId: CommandId,
+    ) => Effect.Effect<ProjectAssociationStatus | null, OrchestratorMcpFailure>;
     /** Calls `tool` on the peer and decodes its structured result with `success`. */
     readonly call: <S extends Schema.Decoder<unknown>>(input: {
       readonly environmentId: EnvironmentId;
@@ -91,6 +99,12 @@ const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
   message:
     "The linked environment has Linked environments turned off. Turn it on in its Settings → Labs.",
 });
+
+const unavailableReceipt = () =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: "The association receipt could not be decoded.",
+  });
 
 const stoppedAnswering = new OrchestratorMcpFailure({
   code: "orchestration_error",
@@ -328,7 +342,44 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return PeerMcpClient.of({ call });
+  const decodeReceipt = Schema.decodeUnknownEffect(
+    Schema.Struct({ association: Schema.NullOr(ProjectAssociationStatus) }),
+  );
+  const readProjectAssociation: PeerMcpClient["Service"]["readProjectAssociation"] = Effect.fn(
+    "PeerMcpClient.readProjectAssociation",
+  )(
+    function* (environmentId, requestId) {
+      const peer = yield* links.resolve(environmentId).pipe(Effect.mapError(fromLinkError));
+      const url = new URL(PEER_LINK_PROJECT_ASSOCIATION_ROUTE, peer.url);
+      url.searchParams.set("request", requestId);
+      const response = yield* httpClient
+        .execute(HttpClientRequest.get(url).pipe(HttpClientRequest.bearerToken(peer.token)))
+        .pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+          Effect.mapError(() => stoppedAnswering),
+        );
+      if (response.status !== 200)
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "The linked environment could not provide the association receipt.",
+        });
+      yield* recordLinkExpiry(peer.link, response.headers);
+      const body = yield* response.json.pipe(
+        Effect.flatMap(decodeReceipt),
+        Effect.mapError(unavailableReceipt),
+      );
+      return body.association;
+    },
+    (effect) =>
+      Effect.scoped(effect).pipe(
+        Effect.timeoutOrElse({
+          duration: "10 seconds",
+          orElse: () => Effect.fail(stoppedAnswering),
+        }),
+      ),
+  );
+
+  return PeerMcpClient.of({ call, readProjectAssociation });
 });
 
 export const layer = Layer.effect(PeerMcpClient, make);

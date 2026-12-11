@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   ModelSelection,
   type OrchestrationProjectShell,
+  type ProjectAssociationStatus,
   StoredProjectIcon,
   ProjectId,
   ProjectScript,
@@ -17,6 +18,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import {
+  projectAssociationFields,
+  readProjectAssociationsForShells,
+} from "./ProjectAssociations.ts";
 
 export class ProjectStoreV2Error extends Schema.TaggedError<ProjectStoreV2Error>()(
   "ProjectStoreV2Error",
@@ -60,13 +65,17 @@ const ProjectDbRow = Schema.Struct({
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
 
-function toShell(row: ProjectRow): OrchestrationProjectShell {
+function toShell(
+  row: ProjectRow,
+  associations?: ReadonlyArray<ProjectAssociationStatus>,
+): OrchestrationProjectShell {
   return {
     id: row.projectId,
     title: row.title,
     hasCustomTitle: row.hasCustomTitle,
     workspaceRoot: row.workspaceRoot,
     repositoryIdentity: null,
+    ...projectAssociationFields(associations),
     defaultModelSelection: row.defaultModelSelection,
     defaultThreadEnvMode: row.defaultThreadEnvMode,
     autoPull: row.autoPull,
@@ -98,6 +107,9 @@ export class ProjectStoreV2 extends Context.Service<
     readonly findActiveByWorkspaceRoot: (
       workspaceRoot: string,
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
+    readonly lastRecordedWorkspaceRoot: (
+      projectId: ProjectId,
+    ) => Effect.Effect<string | null, ProjectStoreV2Error>;
     readonly getShell: (
       projectId: ProjectId,
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectStoreV2Error>;
@@ -304,13 +316,36 @@ export const make = Effect.gen(function* () {
     get,
     list,
     findActiveByWorkspaceRoot,
-    getShell: Effect.fn("ProjectStoreV2.getShell")(function (projectId) {
-      return get(projectId).pipe(Effect.map(Option.map(toShell)));
+    lastRecordedWorkspaceRoot: Effect.fn("ProjectStoreV2.lastRecordedWorkspaceRoot")(
+      (projectId: ProjectId) =>
+        sql<{ workspaceRoot: string }>`
+      SELECT json_extract(payload_json, '$.workspaceRoot') AS workspaceRoot
+      FROM orchestration_events
+      WHERE aggregate_kind = 'project' AND stream_id = ${projectId}
+        AND event_type IN ('project.created', 'project.meta-updated')
+        AND json_type(payload_json, '$.workspaceRoot') = 'text'
+      ORDER BY stream_version DESC
+      LIMIT 1
+    `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows[0]?.workspaceRoot ?? null),
+          mapError("last-recorded-workspace-root"),
+        ),
+    ),
+    getShell: Effect.fn("ProjectStoreV2.getShell")(function* (projectId) {
+      const row = yield* get(projectId);
+      if (Option.isNone(row)) return Option.none();
+      const associations = yield* readProjectAssociationsForShells(sql, [projectId]).pipe(
+        mapError("get-shell"),
+      );
+      return Option.some(toShell(row.value, associations.get(projectId)));
     }),
-    listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list(
-        options?.projectIds === undefined ? undefined : { projectIds: options.projectIds },
-      ).pipe(Effect.map((rows) => rows.map(toShell)));
+    listShells: Effect.fn("ProjectStoreV2.listShells")(function* (options) {
+      const rows = yield* list(options);
+      const associations = yield* readProjectAssociationsForShells(sql, options?.projectIds).pipe(
+        mapError("list-shells"),
+      );
+      return rows.map((row) => toShell(row, associations.get(row.projectId)));
     }),
   });
 });

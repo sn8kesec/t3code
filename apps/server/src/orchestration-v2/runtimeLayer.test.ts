@@ -55,6 +55,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -13392,6 +13393,95 @@ it.layer(layerSharedApplicationDataPlaneTest)("snooze projection", (it) => {
         CommandId.make("runtime-layer-snoozed-message"),
       );
     }),
+  );
+
+  it.effect("reattaches a thread with a missing project and keeps its checkout", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const previousProjectId = ProjectId.make("runtime-layer-missing-project");
+      const target = ProjectId.make("runtime-layer-repair-target");
+      const threadId = ThreadId.make("runtime-layer-repair-orphan");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-repair-" }));
+      const workspaceRoot = path.join(temp, "root");
+      const worktreePath = path.join(temp, "worktree");
+      yield* fs.makeDirectory(workspaceRoot);
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const git = Effect.fnUntraced(function* (...args: string[]) {
+        const exit = yield* spawner.exitCode(
+          ChildProcess.make(
+            "git",
+            [
+              "-c",
+              "user.name=Fixture",
+              "-c",
+              "user.email=fixture@example.test",
+              "-c",
+              "commit.gpgsign=false",
+              "-c",
+              "core.hooksPath=/dev/null",
+              ...args,
+            ],
+            { cwd: workspaceRoot },
+          ),
+        );
+        assert.equal(exit, 0, args.join(" "));
+      });
+      yield* projects.create({
+        commandId: CommandId.make("repair-target-create"),
+        projectId: target,
+        title: "Linked project",
+        workspaceRoot,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("orphan-fixture"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        title: "Orphan",
+        modelSelection,
+        projectId: previousProjectId,
+        worktreePath,
+        branch: "work",
+        runtimeMode: "auto",
+        interactionMode: "default",
+      });
+      const mutation = {
+        type: "thread.project.adopt-folder" as const,
+        threadId,
+        projectId: target,
+        repair: {
+          previousProjectId,
+          confirmedWorkspaceRoot: workspaceRoot,
+          expectedWorktreePath: worktreePath,
+        },
+      };
+      yield* orchestrator
+        .dispatch({
+          ...mutation,
+          commandId: CommandId.make("orphan-repair-wrong-folder"),
+          repair: { ...mutation.repair, confirmedWorkspaceRoot: "/tmp/another-project" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.projectId,
+        previousProjectId,
+      );
+      yield* orchestrator
+        .dispatch({ ...mutation, commandId: CommandId.make("orphan-repair-unproven-worktree") })
+        .pipe(Effect.flip);
+      yield* git("init");
+      yield* git("commit", "--allow-empty", "-m", "Fixture");
+      yield* git("worktree", "add", "--detach", worktreePath);
+      yield* orchestrator.dispatch({ ...mutation, commandId: CommandId.make("orphan-repair") });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.thread.id, threadId);
+      assert.equal(projection.thread.projectId, target);
+      assert.equal(projection.thread.worktreePath, worktreePath);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("moves a thread into a project rooted at its own folder", () =>
