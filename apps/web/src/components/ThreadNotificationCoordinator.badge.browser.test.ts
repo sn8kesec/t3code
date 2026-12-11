@@ -2,7 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -54,6 +54,20 @@ vi.mock(import("../state/presentation"), async (original) => {
     },
   };
 });
+vi.mock(import("../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: ((id: string) => chiefConfig(id)) as never,
+      chiefInboxStatus: (({ environmentId }: { environmentId: string }) =>
+        chiefInbox(environmentId)) as never,
+      chiefCoordinationCards: (({ environmentId }: { environmentId: string }) =>
+        chiefCards(environmentId)) as never,
+    },
+  };
+});
 vi.mock(import("../state/threads"), async (original) => {
   const actual = await original();
   return {
@@ -88,6 +102,9 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
+const chiefConfig = Atom.family((_id: string) => Atom.make<unknown>(null));
+const chiefInbox = Atom.family((_id: string) => Atom.make<unknown>(AsyncResult.initial()));
+const chiefCards = Atom.family((_id: string) => Atom.make<unknown>(AsyncResult.initial()));
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
@@ -466,4 +483,29 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("opens the Chief thread from a new owner-only question notification", async () => {
+  await using app = setup();
+  registry.set(chiefConfig("one"), { featureFlags: { chiefCoordination: true } });
+  registry.set(chiefConfig("two"), { featureFlags: { chiefCoordination: true } });
+  registry.set(chiefInbox("one"), AsyncResult.success({ threadId: "chief", canDesignate: true }));
+  registry.set(
+    chiefInbox("two"),
+    AsyncResult.success({ threadId: "other-chief", canDesignate: false }),
+  );
+  registry.set(chiefCards("one"), AsyncResult.success([]));
+  registry.set(chiefCards("two"), AsyncResult.success([]));
+  app.start();
+  const card = { requestId: "request", state: "open" };
+  registry.set(chiefCards("two"), AsyncResult.success([card]));
+  expect(TestNotification.sent).toHaveLength(0);
+  registry.set(chiefCards("one"), AsyncResult.success([card]));
+  registry.set(chiefCards("one"), AsyncResult.success([{ ...card }]));
+  expect(TestNotification.sent).toHaveLength(1);
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: "chief" },
+  });
 });

@@ -189,6 +189,9 @@ import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ChiefCoordinationAnswerInput,
+  ChiefQuestionEnrollment,
+  ChiefQuestionEnrollmentInput,
+  ChiefQuestionEnrollmentUpdate,
   ChiefCoordinationCardInput,
   ChiefCoordinationCards,
   ChiefCoordinationRecord,
@@ -651,6 +654,8 @@ export const WS_METHODS = {
   serverUpdateSettings: "server.updateSettings",
   chiefCoordinationSubscribe: "chiefCoordination.subscribe",
   chiefCoordinationAnswer: "chiefCoordination.answer",
+  chiefQuestionEnrollment: "chiefCoordination.questionEnrollment",
+  chiefQuestionSetEnrollment: "chiefCoordination.setQuestionEnrollment",
   chiefInboxSet: "chiefInbox.set",
   chiefInboxSubscribe: "chiefInbox.subscribe",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1108,6 +1113,17 @@ const WsChiefCoordinationSubscribeRpc = Rpc.make(WS_METHODS.chiefCoordinationSub
 const WsChiefCoordinationAnswerRpc = Rpc.make(WS_METHODS.chiefCoordinationAnswer, {
   payload: ChiefCoordinationAnswerInput,
   success: ChiefCoordinationRecord,
+  error: Schema.Union([ChiefCoordinationRpcError, EnvironmentAuthorizationError]),
+});
+
+const WsChiefQuestionEnrollmentRpc = Rpc.make(WS_METHODS.chiefQuestionEnrollment, {
+  payload: ChiefQuestionEnrollmentInput,
+  success: ChiefQuestionEnrollment,
+  error: Schema.Union([ChiefCoordinationRpcError, EnvironmentAuthorizationError]),
+});
+const WsChiefQuestionSetEnrollmentRpc = Rpc.make(WS_METHODS.chiefQuestionSetEnrollment, {
+  payload: ChiefQuestionEnrollmentUpdate,
+  success: ChiefQuestionEnrollment,
   error: Schema.Union([ChiefCoordinationRpcError, EnvironmentAuthorizationError]),
 });
 
@@ -2662,6 +2678,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsChiefCoordinationSubscribeRpc,
   WsChiefCoordinationAnswerRpc,
+  WsChiefQuestionEnrollmentRpc,
+  WsChiefQuestionSetEnrollmentRpc,
   WsChiefInboxSetRpc,
   WsChiefInboxSubscribeRpc,
   WsPeerLinksListRpc,

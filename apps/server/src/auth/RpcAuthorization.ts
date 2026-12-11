@@ -94,6 +94,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverBoardRefresh]: AuthEnvironmentMaintainScope,
   [WS_METHODS.chiefCoordinationSubscribe]: AuthRelayConfigureScope,
   [WS_METHODS.chiefCoordinationAnswer]: AuthRelayConfigureScope,
+  [WS_METHODS.chiefQuestionEnrollment]: AuthRelayConfigureScope,
+  [WS_METHODS.chiefQuestionSetEnrollment]: AuthRelayConfigureScope,
   [WS_METHODS.chiefInboxSet]: AuthRelayConfigureScope,
   [WS_METHODS.chiefInboxSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateServer]: AuthEnvironmentMaintainScope,

@@ -3,12 +3,15 @@ import {
   type ChiefCoordinationQuestion,
   EnvironmentId,
   NodeId,
+  type OrchestrationV2RuntimeRequest,
   RuntimeRequestId,
   TurnItemId,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -21,6 +24,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 import * as Coordination from "./ChiefCoordination.ts";
 import * as Relay from "./ChiefQuestionRelay.ts";
 
@@ -73,10 +77,76 @@ const seed = Effect.gen(function* () {
   return sql;
 });
 
+it.effect("enrolls only Chief questions with the host owner and an active project Lead", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    yield* sql`DELETE FROM chief_coordination_enrollments`;
+    const target = { environmentId, projectId };
+    const enroll = { ...target, enrolled: true };
+    expect(yield* service.questionEnrollment(owner, target)).toEqual({
+      enrolled: false,
+      canEnroll: true,
+    });
+    expect(
+      yield* Effect.flip(service.setQuestionEnrollment({ subject: "paired" }, enroll)),
+    ).toMatchObject({ reason: "forbidden" });
+    expect(
+      yield* Effect.flip(
+        service.setQuestionEnrollment(owner, {
+          ...enroll,
+          environmentId: EnvironmentId.make("other-host"),
+        }),
+      ),
+    ).toMatchObject({ reason: "forbidden" });
+    expect(yield* Effect.flip(service.submitQuestion(origin, question))).toMatchObject({
+      reason: "routing-unavailable",
+    });
+    yield* sql`UPDATE project_leads SET state = 'suppressed', lead_thread_id = NULL WHERE project_id = ${projectId}`;
+    expect(yield* Effect.flip(service.setQuestionEnrollment(owner, enroll))).toMatchObject({
+      reason: "routing-unavailable",
+    });
+    yield* sql`UPDATE project_leads SET state = 'bound', lead_thread_id = ${leadId} WHERE project_id = ${projectId}`;
+    yield* sql`DELETE FROM chief_inbox_designation`;
+    expect(yield* Effect.flip(service.setQuestionEnrollment(owner, enroll))).toMatchObject({
+      reason: "routing-unavailable",
+    });
+    yield* sql`INSERT INTO chief_inbox_designation VALUES (1, ${chiefId})`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(yield* service.setQuestionEnrollment(owner, enroll)).toEqual({
+        enrolled: true,
+        canEnroll: true,
+      });
+    }
+    expect(
+      yield* sql`SELECT enabled, questions_enabled FROM chief_coordination_enrollments`,
+    ).toEqual([{ enabled: 0, questions_enabled: 1 }]);
+    expect(yield* service.submitQuestion(origin, question)).toMatchObject({ state: "open" });
+    yield* service.setQuestionEnrollment(owner, { ...target, enrolled: false });
+    expect(yield* sql`SELECT questions_enabled FROM chief_coordination_enrollments`).toEqual([
+      { questions_enabled: 0 },
+    ]);
+    expect(
+      yield* Effect.flip(service.submitQuestion(origin, { ...question, requestId: "next" })),
+    ).toMatchObject({ reason: "routing-unavailable" });
+    expect(yield* service.answerQuestion(owner, key, "Use the latest")).toMatchObject({
+      state: "answered",
+    });
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
 it.effect("declines new questions while host coordination is disabled", () =>
   Effect.gen(function* () {
     const sql = yield* seed;
     const service = yield* Coordination.ChiefCoordination;
+    expect(
+      yield* Effect.flip(
+        service.setQuestionEnrollment(owner, { environmentId, projectId, enrolled: true }),
+      ),
+    ).toMatchObject({ reason: "disabled" });
+    expect(
+      yield* service.setQuestionEnrollment(owner, { environmentId, projectId, enrolled: false }),
+    ).toEqual({ enrolled: false, canEnroll: false });
     expect(yield* Effect.flip(service.submitQuestion(origin, question))).toMatchObject({
       reason: "disabled",
     });
@@ -248,28 +318,37 @@ it.effect("relays an authenticated choice to the originating runtime request exa
   Effect.gen(function* () {
     const sql = yield* seed;
     const service = yield* Coordination.ChiefCoordination;
-    const runtimeRequestId = RuntimeRequestId.make("runtime-question-1");
+    const runtimeRequestId = RuntimeRequestId.make(
+      "runtime-request:provider:acpRegistry:provider-turn:provider-turn%3Aprovider%3AacpRegistry%3Anative-turn%3Aprovider-instance%253Afixture-chief-inbox-acp%253Achief-inbox-fixture%253Aturn%253A2:native-request:chief-inbox-fixture%3Aelicitation%3A0:335934fe-f27b-428e-8614-5a694e8604a8",
+    );
     const now = DateTime.makeUnsafe(0);
     const nodeId = NodeId.make("question-node");
     const choiceValue = "provider-option-latest";
-    let resolved = false;
+    const blockedRequestId = RuntimeRequestId.make("runtime-question-blocked");
+    const resolved = new Map<string, string | readonly string[]>();
+    const closed = new Set<string>();
     let prompt = "Which verified report should I use?";
     const dispatched: unknown[] = [];
     const projections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-      getRuntimeResponseContext: () =>
+      getRuntimeRequest: () => Effect.undefined,
+      getRuntimeResponseContext: (_threadId, requestId) =>
         Effect.sync(() => ({
-          request: {
-            id: runtimeRequestId,
-            nodeId,
-            providerTurnId: null,
-            nativeRequestRef: null,
-            kind: "user_input" as const,
-            status: resolved ? ("resolved" as const) : ("pending" as const),
-            responseCapability: { type: "message" as const },
-            createdAt: now,
-            resolvedAt: resolved ? now : null,
-            ...(resolved ? { answers: { report: [choiceValue] } } : {}),
-          },
+          request: closed.has(requestId)
+            ? undefined
+            : {
+                id: requestId,
+                nodeId,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input" as const,
+                status: resolved.has(requestId) ? ("resolved" as const) : ("pending" as const),
+                responseCapability: { type: "message" as const },
+                createdAt: now,
+                resolvedAt: resolved.has(requestId) ? now : null,
+                ...(resolved.has(requestId)
+                  ? { answers: { report: resolved.get(requestId) } }
+                  : {}),
+              },
           node: undefined,
           session: undefined,
           item: {
@@ -288,7 +367,7 @@ it.effect("relays an authenticated choice to the originating runtime request exa
             startedAt: now,
             completedAt: null,
             updatedAt: now,
-            requestId: runtimeRequestId,
+            requestId,
             questions: [
               {
                 id: "report",
@@ -319,8 +398,16 @@ it.effect("relays an authenticated choice to the originating runtime request exa
               cause: "fixture: transient rejection",
             });
           }
-          resolved = true;
-          return { sequence: 1, storedEvents: [] };
+          resolved.set(runtimeRequestId, choiceValue);
+          yield* sql`
+            UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
+            WHERE runtime_request_id = ${runtimeRequestId}
+          `.pipe(Effect.orDie);
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "fixture: response lost after dispatch committed",
+          });
         }),
     });
     const layerServices = Layer.mergeAll(
@@ -331,24 +418,42 @@ it.effect("relays an authenticated choice to the originating runtime request exa
         getEnvironmentId: Effect.succeed(environmentId),
       }),
     );
-    yield* sql`
-      INSERT INTO orchestration_v2_projection_runtime_requests
-        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-      VALUES (${runtimeRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
-    `;
-
     yield* Effect.gen(function* () {
       const relay = yield* Relay.ChiefQuestionRelay;
-      yield* relay.sweepQuestions();
-      expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
-        _tag: "Some",
-        value: [{ requestId: runtimeRequestId, state: "open" }],
-      });
+      const inbox = yield* ChiefInbox.ChiefInbox;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* relay.setup;
+          // Let the startup sweep finish with no pending requests. The next sweep is in five seconds.
+          yield* TestClock.adjust(1);
+          const notification = yield* service.cards(owner, chiefId).pipe(
+            Stream.filter((cards) => cards.some((card) => card.requestId === runtimeRequestId)),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES (${runtimeRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+      `;
+          yield* inbox.post(workerId, "The report selection needs an answer.");
+          expect(yield* Fiber.join(notification)).toMatchObject({
+            _tag: "Some",
+            value: [{ requestId: runtimeRequestId, state: "open" }],
+          });
+          expect(yield* Clock.currentTimeMillis).toBe(1);
+          expect(yield* sql`SELECT kind, request_id FROM chief_coordination_outbox`).toEqual([
+            { kind: "question-opened", request_id: runtimeRequestId },
+          ]);
+          expect(dispatched).toEqual([]);
+        }),
+      );
       const routed = { originEnvironmentId: environmentId, requestId: runtimeRequestId };
       yield* service.answerQuestion(owner, routed, "Use the latest");
       yield* relay.sweepAnswers();
       yield* TestClock.adjust("5 seconds");
       yield* relay.sweepAnswers();
+      yield* TestClock.adjust("10 seconds");
       yield* relay.sweepAnswers();
       const closedRequestId = RuntimeRequestId.make("runtime-question-closed-elsewhere");
       const closedKey = { originEnvironmentId: environmentId, requestId: closedRequestId };
@@ -361,9 +466,76 @@ it.effect("relays an authenticated choice to the originating runtime request exa
       expect(
         yield* Effect.flip(service.answerQuestion(owner, closedKey, question.recommendation)),
       ).toMatchObject({ reason: "not-found" });
+      const blockedKey = { originEnvironmentId: environmentId, requestId: blockedRequestId };
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runtime_requests
+          (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+        VALUES (${blockedRequestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+      `;
+      yield* service.submitQuestion(origin, {
+        ...question,
+        requestId: blockedRequestId,
+        runtimeQuestion: { id: "report", values: [choiceValue, "earlier"] },
+      });
+      yield* service.answerQuestion(owner, blockedKey, question.recommendation);
+      yield* sql`
+        UPDATE chief_coordination_outbox SET attempts = ${Coordination.CHIEF_ANSWER_MAX_ATTEMPTS}
+        WHERE request_id = ${blockedRequestId} AND kind = 'question-answered'
+      `;
+      yield* relay.sweepAnswers();
+      expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
+        _tag: "Some",
+        value: [{ requestId: blockedRequestId, state: "answered", deliveryBlocked: true }],
+      });
+      closed.add(blockedRequestId);
+      yield* sql`
+        UPDATE orchestration_v2_projection_runtime_requests SET status = 'cancelled'
+        WHERE runtime_request_id = ${blockedRequestId}
+      `;
+      yield* relay.sweepAnswers();
+      expect(
+        yield* sql`
+        SELECT cancelled_at_ms IS NOT NULL AS cancelled FROM chief_coordination_outbox
+        WHERE request_id = ${blockedRequestId} AND kind = 'question-answered'
+      `,
+      ).toEqual([{ cancelled: 1 }]);
+      for (const corrupt of [true, false]) {
+        const terminalId = RuntimeRequestId.make(
+          corrupt ? "runtime-question-corrupt" : "runtime-question-legacy",
+        );
+        const terminalKey = { originEnvironmentId: environmentId, requestId: terminalId };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests
+            (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+          VALUES (${terminalId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+        `;
+        yield* service.submitQuestion(origin, {
+          ...question,
+          requestId: terminalId,
+          runtimeQuestion: { id: "report", values: [choiceValue, "Use the earlier"] },
+        });
+        yield* service.answerQuestion(owner, terminalKey, question.recommendation);
+        yield* sql`
+          UPDATE chief_coordination_outbox
+          SET attempts = ${Coordination.CHIEF_ANSWER_MAX_ATTEMPTS},
+            payload_json = CASE WHEN ${corrupt ? 1 : 0} = 1 THEN '{}' ELSE payload_json END
+          WHERE request_id = ${terminalId} AND kind = 'question-answered'
+        `;
+        resolved.set(terminalId, [choiceValue]);
+        yield* sql`
+          UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
+          WHERE runtime_request_id = ${terminalId}
+        `;
+        yield* relay.sweepAnswers();
+        expect(
+          yield* sql`
+          SELECT cancelled_at_ms IS NOT NULL AS cancelled, delivered_at_ms IS NOT NULL AS delivered
+          FROM chief_coordination_outbox WHERE request_id = ${terminalId} AND kind = 'question-answered'
+        `,
+        ).toEqual([{ cancelled: corrupt ? 1 : 0, delivered: corrupt ? 0 : 1 }]);
+      }
       const blankRequestId = RuntimeRequestId.make("runtime-question-blank");
       prompt = " ";
-      resolved = false;
       yield* sql`
         INSERT INTO orchestration_v2_projection_runtime_requests
           (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
@@ -383,13 +555,212 @@ it.effect("relays an authenticated choice to the originating runtime request exa
           commandId: `server:chief-question:${runtimeRequestId}:1`,
           threadId: workerId,
           requestId: runtimeRequestId,
-          answers: { report: [choiceValue] },
+          answers: { report: choiceValue },
         },
       ]);
       expect(yield* Stream.runHead(service.cards(owner, chiefId))).toMatchObject({
         _tag: "Some",
         value: [],
       });
-    }).pipe(Effect.provide(Relay.layer.pipe(Layer.provide(layerServices))));
+    }).pipe(
+      Effect.provide(
+        Relay.layer.pipe(Layer.provideMerge(ChiefInbox.layer), Layer.provide(layerServices)),
+      ),
+    );
+  }).pipe(Effect.provide(layerFor(true))),
+);
+
+it.effect("records an answer given outside the Chief card, and dismisses only without one", () =>
+  Effect.gen(function* () {
+    const sql = yield* seed;
+    const service = yield* Coordination.ChiefCoordination;
+    const requests = new Map<string, Partial<OrchestrationV2RuntimeRequest>>();
+    const nodeId = NodeId.make("question-node");
+    const now = DateTime.makeUnsafe(0);
+    const failures = new Map<string, ProjectionStore.ProjectionStoreV2Error>();
+    const request = (requestId: RuntimeRequestId) => ({
+      id: requestId,
+      nodeId,
+      providerTurnId: null,
+      nativeRequestRef: null,
+      kind: "user_input" as const,
+      status: "resolved" as const,
+      responseCapability: { type: "message" as const },
+      createdAt: now,
+      resolvedAt: now,
+      ...requests.get(requestId),
+    });
+    const layerServices = Layer.mergeAll(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getRuntimeRequest: (_threadId, requestId) => {
+          const failure = failures.get(requestId);
+          return failure === undefined
+            ? Effect.sync(() => request(requestId))
+            : Effect.fail(failure);
+        },
+        getRuntimeResponseContext: (_threadId, requestId) =>
+          Effect.sync(() => ({
+            request: request(requestId),
+            node: undefined,
+            session: undefined,
+            item: {
+              id: TurnItemId.make("question-item"),
+              type: "user_input_request" as const,
+              threadId: workerId,
+              runId: null,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed" as const,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              requestId,
+              questions: [
+                {
+                  id: "report",
+                  header: "Report",
+                  question: question.question,
+                  options: question.choices.map((label, index) => ({
+                    label,
+                    description: label,
+                    value: `value-${index}`,
+                  })),
+                },
+              ],
+            },
+          })),
+      }),
+      Layer.mock(Orchestrator.OrchestratorV2)({}),
+      FeatureFlags.layerTest({ chiefCoordination: true }),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(environmentId),
+      }),
+    );
+    const user = { kind: "user", subject: "thread-response" };
+    const cases = [
+      {
+        requestId: "thread-answer",
+        resolved: { answers: { report: "value-0" } },
+        decision: { choice: "Use the latest", decidedBy: user },
+      },
+      {
+        requestId: "agent-answer",
+        resolved: { answers: { report: "value-1" }, answeredByAgent: { senderThreadId: leadId } },
+        decision: { choice: "Use the earlier", decidedBy: { kind: "agent", subject: leadId } },
+      },
+      {
+        requestId: "typed-answer",
+        resolved: { answers: { report: "Neither report" } },
+        decision: { choice: "Neither report", decidedBy: user },
+      },
+      {
+        requestId: "overtaken-card",
+        card: "Use the latest",
+        resolved: { answers: { report: "value-1" } },
+        decision: { choice: "Use the earlier", decidedBy: user },
+      },
+      {
+        requestId: "linked-answer",
+        resolved: {
+          answers: { report: ["value-0"] },
+          answeredByAgent: {
+            linkedSender: { environmentId, threadId: leadId, title: "Lead" },
+          },
+        },
+        decision: {
+          choice: "Use the latest",
+          decidedBy: { kind: "agent", subject: `${environmentId}:${leadId}` },
+        },
+      },
+      {
+        requestId: "missing-thread",
+        resolved: {},
+        failure: new ProjectionStore.ProjectionStoreThreadNotFoundError({ threadId: workerId }),
+        decision: null,
+      },
+      { requestId: "cancelled", resolved: { decision: "cancel" as const }, decision: null },
+    ];
+    yield* Effect.gen(function* () {
+      const relay = yield* Relay.ChiefQuestionRelay;
+      for (const { requestId, card, resolved, failure, decision } of cases) {
+        // The card answer needs a pending request; the thread answers before the relay delivers it.
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests
+            (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+          VALUES (${requestId}, ${workerId}, ${nodeId}, 'user_input', 'pending', '2026-01-01', '{}')
+        `;
+        yield* service.submitQuestion(origin, {
+          ...question,
+          requestId,
+          runtimeQuestion: { id: "report", values: ["value-0", "value-1"] },
+        });
+        if (card !== undefined) {
+          yield* service.answerQuestion(owner, { ...key, requestId }, card);
+        }
+        requests.set(requestId, resolved);
+        if (failure !== undefined) failures.set(requestId, failure);
+        yield* sql`
+          UPDATE orchestration_v2_projection_runtime_requests SET status = 'resolved'
+          WHERE runtime_request_id = ${requestId}
+        `;
+        yield* relay.sweepClosedQuestions();
+        yield* relay.sweepAnswers();
+
+        const [row] = yield* sql<{ decision: string | null; dismissed: number }>`
+          SELECT decision_json AS decision, dismissed_at_ms IS NOT NULL AS dismissed
+          FROM chief_coordination_questions WHERE request_id = ${requestId}
+        `;
+        expect(row).toEqual({
+          decision: decision === null ? null : expect.any(String),
+          dismissed: decision === null ? 1 : 0,
+        });
+        if (row?.decision != null) expect(JSON.parse(row.decision)).toEqual(decision);
+        expect(
+          yield* sql`
+            SELECT delivered_at_ms IS NOT NULL AS delivered FROM chief_coordination_outbox
+            WHERE request_id = ${requestId} AND kind = 'question-answered'
+          `,
+        ).toEqual(decision === null ? [] : [{ delivered: 1 }]);
+        expect(
+          yield* sql`
+            SELECT 1 AS sent FROM chief_coordination_outbox
+            WHERE request_id = ${requestId} AND kind = 'question-resolved'
+          `,
+        ).toEqual(decision === null ? [] : [{ sent: 1 }]);
+      }
+      for (const requestId of ["a-busy", "b-answered"]) {
+        yield* service.submitQuestion(origin, {
+          ...question,
+          requestId,
+          runtimeQuestion: { id: "report", values: ["value-0", "value-1"] },
+        });
+        requests.set(requestId, { answers: { report: "value-0" } });
+      }
+      failures.set(
+        "a-busy",
+        new ProjectionStore.ProjectionStoreReadError({ threadId: workerId, cause: "busy" }),
+      );
+      yield* relay.sweepClosedQuestions();
+      expect(
+        yield* sql`
+          SELECT request_id AS id, decision_json IS NOT NULL AS decided,
+            dismissed_at_ms IS NOT NULL AS dismissed
+          FROM chief_coordination_questions WHERE request_id IN ('a-busy', 'b-answered')
+          ORDER BY request_id
+        `,
+      ).toEqual([
+        { id: "a-busy", decided: 0, dismissed: 0 },
+        { id: "b-answered", decided: 1, dismissed: 0 },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Relay.layer.pipe(Layer.provide(ChiefInbox.layer), Layer.provide(layerServices)),
+      ),
+    );
   }).pipe(Effect.provide(layerFor(true))),
 );

@@ -1,6 +1,8 @@
 import {
   ChiefCoordinationRecord,
+  ChiefCoordinationRequestIdLimit,
   CommandId,
+  type OrchestrationV2RuntimeRequest,
   ProjectId,
   RuntimeRequestId,
   ThreadId,
@@ -15,7 +17,9 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
+import * as ChiefInbox from "../chiefInbox/ChiefInbox.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -24,10 +28,19 @@ import * as ChiefCoordination from "./ChiefCoordination.ts";
 
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(ChiefCoordinationRecord));
 
+/** The single-choice answer a resolved request holds. A cancelled or skipped question has none. */
+const resolvedAnswer = (request: OrchestrationV2RuntimeRequest | undefined, questionId: string) => {
+  if (request?.kind !== "user_input" || request.status !== "resolved") return null;
+  const answer = request.answers?.[questionId];
+  const value = Array.isArray(answer) && answer.length === 1 ? answer[0] : answer;
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+};
+
 const make = Effect.gen(function* () {
   const { chiefCoordination: enabled } = yield* FeatureFlags.FeatureFlags;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
+  const inbox = yield* ChiefInbox.ChiefInbox;
   const coordination = yield* ChiefCoordination.ChiefCoordination;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -39,6 +52,7 @@ const make = Effect.gen(function* () {
     requestId: RuntimeRequestId,
     projectId: ProjectId,
   ) {
+    if (requestId.length > ChiefCoordinationRequestIdLimit) return false;
     const { request, item } = yield* projections.getRuntimeResponseContext(threadId, requestId);
     if (
       request?.kind !== "user_input" ||
@@ -143,39 +157,67 @@ const make = Effect.gen(function* () {
       return false;
 
     if (response.request.status === "pending") {
+      // A reopened projection can become pending after the sweep selected a closed origin.
+      if (attempt >= ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS) return null;
       yield* engine.dispatch({
         type: "runtime-request.respond",
         commandId,
         threadId: originThreadId,
         requestId: runtimeRequestId,
-        answers: { [route.id]: [value] },
+        answers: { [route.id]: value },
       });
     } else {
+      const answered = resolvedAnswer(response.request, route.id);
+      if (answered !== null && answered !== value) {
+        // Someone answered the origin question differently before this card's answer arrived.
+        yield* coordination.recordRuntimeAnswer(
+          requestId,
+          answered,
+          response.request.answeredByAgent,
+        );
+        return true;
+      }
       const existing = response.request.answers?.[route.id];
-      if (
-        response.request.status !== "resolved" ||
-        !Array.isArray(existing) ||
-        existing.length !== 1 ||
-        existing[0] !== value
-      )
-        return false;
+      // Earlier ACP deliveries could cancel a scalar choice when given an array.
+      const legacyArrayAccepted =
+        response.request.responseCapability.type === "message" ||
+        response.session?.driver === "codex" ||
+        response.session?.driver === "claudeAgent";
+      const matches =
+        existing === value ||
+        (legacyArrayAccepted &&
+          Array.isArray(existing) &&
+          existing.length === 1 &&
+          existing[0] === value);
+      if (response.request.status !== "resolved" || !matches) return false;
     }
 
     yield* coordination.acknowledgeAnswer({ environmentId, threadId: originThreadId }, card);
     return true;
   });
 
-  const sweepQuestions = Effect.fn("ChiefQuestionRelay.sweepQuestions")(function* () {
+  const sweepQuestions = Effect.fn("ChiefQuestionRelay.sweepQuestions")(function* (arrival?: {
+    readonly senderId: ThreadId;
+    readonly chiefId: ThreadId;
+  }) {
     if (!enabled) return;
-    const after = yield* Ref.get(cursor);
+    const after = arrival === undefined ? yield* Ref.get(cursor) : "";
     const rows = yield* sql<{ threadId: string; requestId: string; projectId: string }>`
       SELECT r.thread_id AS threadId, r.runtime_request_id AS requestId, thread.project_id AS projectId
       FROM orchestration_v2_projection_runtime_requests AS r
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = r.thread_id
       JOIN chief_coordination_enrollments AS enrolled ON enrolled.project_id = thread.project_id
+      JOIN projection_projects AS project ON project.project_id = thread.project_id
       JOIN project_leads AS lead ON lead.project_id = enrolled.project_id
       WHERE r.kind = 'user_input' AND r.status = 'pending' AND r.runtime_request_id > ${after}
-        AND enrolled.enabled = 1 AND lead.state = 'bound'
+        ${
+          arrival === undefined
+            ? sql``
+            : sql`AND r.thread_id = ${arrival.senderId}
+          AND EXISTS (SELECT 1 FROM chief_inbox_designation WHERE thread_id = ${arrival.chiefId})`
+        }
+        AND COALESCE(enrolled.questions_enabled, enrolled.enabled) = 1 AND lead.state = 'bound'
+        AND project.archived_at IS NULL AND project.deleted_at IS NULL
         AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
         AND json_extract(thread.payload_json, '$.linkOrigin') IS NULL
         AND (thread.thread_id = lead.lead_thread_id OR EXISTS (
@@ -196,7 +238,9 @@ const make = Effect.gen(function* () {
       LIMIT 32
     `.pipe(NodeSqliteClient.readOnly);
 
-    yield* Ref.set(cursor, rows.length === 32 ? (rows.at(-1)?.requestId ?? "") : "");
+    if (arrival === undefined) {
+      yield* Ref.set(cursor, rows.length === 32 ? (rows.at(-1)?.requestId ?? "") : "");
+    }
     for (const row of rows) {
       const captured = yield* capture(
         ThreadId.make(row.threadId),
@@ -219,23 +263,44 @@ const make = Effect.gen(function* () {
       rowId: number;
       payload: string;
       attempts: number;
+      requestId: string;
+      threadId: string;
     }>`
-      SELECT rowid AS rowId, payload_json AS payload, attempts
-      FROM chief_coordination_outbox
-      WHERE origin_environment_id = ${environmentId} AND destination_environment_id = ${environmentId}
-        AND kind = 'question-answered' AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
-        AND available_at_ms <= ${now} AND attempts < ${ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS}
-        AND json_extract(payload_json, '$.question.runtimeQuestion.id') IS NOT NULL
-      ORDER BY available_at_ms, rowid
+      SELECT outbox.rowid AS rowId, outbox.payload_json AS payload, outbox.attempts,
+        question.request_id AS requestId, question.origin_thread_id AS threadId
+      FROM chief_coordination_outbox AS outbox
+      JOIN chief_coordination_questions AS question
+        ON question.origin_environment_id = outbox.origin_environment_id AND question.request_id = outbox.request_id
+      WHERE outbox.origin_environment_id = ${environmentId} AND outbox.destination_environment_id = ${environmentId}
+        AND outbox.kind = 'question-answered' AND outbox.delivered_at_ms IS NULL AND outbox.cancelled_at_ms IS NULL
+        AND json_extract(question.question_json, '$.runtimeQuestion.id') IS NOT NULL
+        AND outbox.available_at_ms <= ${now}
+        AND (
+          outbox.attempts < ${ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS}
+          OR NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+            JOIN orchestration_v2_projection_threads AS origin ON origin.thread_id = request.thread_id
+            WHERE request.thread_id = question.origin_thread_id AND request.runtime_request_id = question.request_id
+              AND request.kind = 'user_input' AND request.status = 'pending'
+              AND origin.archived_at IS NULL AND origin.deleted_at IS NULL AND origin.project_id = question.project_id
+              AND json_extract(origin.payload_json, '$.linkOrigin') IS NULL
+          )
+        )
+      ORDER BY outbox.available_at_ms, outbox.rowid
       LIMIT 20
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of rows) {
       const card = yield* decodeRecord(row.payload).pipe(Effect.orElseSucceed(() => null));
-      const success =
-        card === null
-          ? null
-          : yield* deliver(card, row.attempts).pipe(Effect.orElseSucceed(() => null));
-      if (success === false && card !== null) {
+      if (
+        card === null ||
+        card.requestId !== row.requestId ||
+        card.originThreadId !== row.threadId
+      ) {
+        yield* coordination.dismiss(row.requestId, ThreadId.make(row.threadId));
+        continue;
+      }
+      const success = yield* deliver(card, row.attempts).pipe(Effect.orElseSucceed(() => null));
+      if (success === false) {
         yield* coordination.dismiss(card.requestId, card.originThreadId);
       } else if (success === null) {
         const retryAt = now + 5_000 * 2 ** row.attempts;
@@ -245,8 +310,9 @@ const make = Effect.gen(function* () {
   });
 
   const sweepClosedQuestions = Effect.fn("ChiefQuestionRelay.sweepClosedQuestions")(function* () {
-    const rows = yield* sql<{ requestId: string; threadId: string }>`
-      SELECT question.request_id AS requestId, question.origin_thread_id AS threadId
+    const rows = yield* sql<{ requestId: string; threadId: string; questionId: string }>`
+      SELECT question.request_id AS requestId, question.origin_thread_id AS threadId,
+        json_extract(question.question_json, '$.runtimeQuestion.id') AS questionId
       FROM chief_coordination_questions AS question
       WHERE question.origin_environment_id = ${environmentId}
         AND question.acknowledged_at_ms IS NULL AND question.dismissed_at_ms IS NULL
@@ -263,7 +329,29 @@ const make = Effect.gen(function* () {
       LIMIT 32
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of rows) {
-      yield* coordination.dismiss(row.requestId, ThreadId.make(row.threadId));
+      const threadId = ThreadId.make(row.threadId);
+      yield* Effect.gen(function* () {
+        const request = yield* projections
+          .getRuntimeRequest(threadId, RuntimeRequestId.make(row.requestId))
+          .pipe(
+            // These never read successfully later. Other failures keep the card for the next sweep.
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.undefined,
+              ProjectionStoreReadError: (error) =>
+                Schema.isSchemaError(error.cause) ? Effect.undefined : Effect.fail(error),
+            }),
+          );
+        const answered = resolvedAnswer(request, row.questionId);
+        if (answered === null) {
+          yield* coordination.dismiss(row.requestId, threadId);
+        } else {
+          yield* coordination.recordRuntimeAnswer(
+            row.requestId,
+            answered,
+            request?.answeredByAgent,
+          );
+        }
+      }).pipe(Effect.catch(() => Effect.logWarning("Could not close a Chief question")));
     }
   });
 
@@ -273,11 +361,12 @@ const make = Effect.gen(function* () {
       AND acknowledged_at_ms IS NULL AND dismissed_at_ms IS NULL AND decision_json IS NULL
       AND json_extract(question_json, '$.runtimeQuestion.id') IS NOT NULL
     UNION ALL
-    SELECT 1 FROM chief_coordination_outbox
-    WHERE origin_environment_id = ${environmentId} AND kind = 'question-answered'
-      AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL
-      AND attempts < ${ChiefCoordination.CHIEF_ANSWER_MAX_ATTEMPTS}
-      AND json_extract(payload_json, '$.question.runtimeQuestion.id') IS NOT NULL
+    SELECT 1 FROM chief_coordination_outbox AS outbox
+    JOIN chief_coordination_questions AS question
+      ON question.origin_environment_id = outbox.origin_environment_id AND question.request_id = outbox.request_id
+    WHERE outbox.origin_environment_id = ${environmentId} AND outbox.kind = 'question-answered'
+      AND outbox.delivered_at_ms IS NULL AND outbox.cancelled_at_ms IS NULL
+      AND json_extract(question.question_json, '$.runtimeQuestion.id') IS NOT NULL
     LIMIT 1
   `.pipe(
     NodeSqliteClient.readOnly,
@@ -287,7 +376,7 @@ const make = Effect.gen(function* () {
   const setup = Effect.gen(function* () {
     if (!enabled && !(yield* hasRelayWork)) return;
     const tick = sweepClosedQuestions().pipe(
-      Effect.andThen(sweepQuestions),
+      Effect.andThen(sweepQuestions()),
       Effect.andThen(sweepAnswers),
       Effect.andThen(enabled ? Effect.succeed(true) : hasRelayWork),
       Effect.catch(() =>
@@ -296,10 +385,33 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    if (!enabled) {
+      // Keep observing exhausted answers until the origin closes.
+      yield* forkParked(
+        tick.pipe(
+          Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (more) => !more }),
+          Effect.asVoid,
+        ),
+      );
+      return;
+    }
+
+    const reports = yield* inbox.reportArrivals;
+    const ticks = Stream.fromSchedule(Schedule.spaced("5 seconds")).pipe(
+      Stream.map(() => null),
+      Stream.prepend([null]),
+    );
     yield* forkParked(
-      tick.pipe(
-        Effect.repeat({ schedule: Schedule.spaced("5 seconds"), until: (more) => !more }),
-        Effect.asVoid,
+      Stream.merge(ticks, reports).pipe(
+        Stream.runForEach((arrival) =>
+          arrival === null
+            ? Effect.asVoid(tick)
+            : sweepQuestions(arrival).pipe(
+                Effect.catch(() =>
+                  Effect.logWarning("Could not check the Chief report sender for an open question"),
+                ),
+              ),
+        ),
       ),
     );
   });

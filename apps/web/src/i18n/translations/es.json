@@ -13256,6 +13256,12 @@
   "58df7eb4d5d1b692": "Intentó usar la bandeja de Chief",
   "1bb9cac5cdb52c1c": "Enviar un informe a Chief",
   "dd82cf1533021da5": "Leer la bandeja de Chief",
+  "9277e6e19d266978": "No se pudo cambiar el registro de preguntas a Chief",
+  "456d9e5c607b4abd": "Preguntas a Chief por proyecto",
+  "141afea6fde475e1": "Para registrar el proyecto, habilita la coordinación de Chief y asigna un Chief y un Lead de proyecto activos.",
+  "67906703374185d2": "Envía a Chief las preguntas compatibles del Lead del proyecto y sus agentes.",
+  "8843657f9b5c45ea": "Proyecto para preguntas a Chief",
+  "1341c9ee247aec28": "Enviar las preguntas del proyecto a Chief",
   "87a58d242d7d435f": "Carpeta existente",
   "5bad2b519d900317": "Registrar carpeta",
   "cd9d1e8b3e6883b7": [

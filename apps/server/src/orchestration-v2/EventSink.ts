@@ -1190,6 +1190,9 @@ const layerBase: Layer.Layer<
                 UPDATE project_leads SET lead_thread_id = NULL, state = 'suppressed', revision = revision + 1
                 WHERE project_id = ${input.projectId} AND state <> 'suppressed'
               `;
+              yield* sql`
+                DELETE FROM chief_coordination_enrollments WHERE project_id = ${input.projectId}
+              `;
             }
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);

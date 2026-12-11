@@ -171,6 +171,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectLeads: Schema.optionalKey(Schema.Boolean),
   projectAssociations: Schema.optionalKey(Schema.Boolean),
   chiefInbox: Schema.optionalKey(Schema.Boolean),
+  chiefQuestionEnrollment: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */

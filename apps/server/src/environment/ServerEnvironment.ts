@@ -284,6 +284,7 @@ export const make = Effect.gen(function* () {
       projectLeads: true,
       projectAssociations: true,
       chiefInbox: true,
+      chiefQuestionEnrollment: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
       triage: true,

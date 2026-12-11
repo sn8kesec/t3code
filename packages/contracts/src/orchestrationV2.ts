@@ -1449,6 +1449,11 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+const AnsweredByAgent = Schema.Struct({
+  senderThreadId: Schema.optional(ThreadId),
+  linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+});
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
@@ -1473,6 +1478,7 @@ export const OrchestrationV2RuntimeRequest = Schema.Struct({
   decision: Schema.optional(ProviderApprovalDecision),
   feedback: Schema.optional(Schema.String),
   answers: Schema.optional(ProviderUserInputAnswers),
+  answeredByAgent: Schema.optional(AnsweredByAgent),
 });
 export type OrchestrationV2RuntimeRequest = typeof OrchestrationV2RuntimeRequest.Type;
 
@@ -3796,12 +3802,7 @@ export const OrchestrationV2Command = Schema.Union([
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
     /** Set by the server when an agent answered through a tool, so the answer is not recorded as the user's. */
-    answeredByAgent: Schema.optional(
-      Schema.Struct({
-        senderThreadId: Schema.optional(ThreadId),
-        linkedSender: Schema.optional(OrchestrationV2LinkedSender),
-      }),
-    ),
+    answeredByAgent: Schema.optional(AnsweredByAgent),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),

@@ -4,7 +4,12 @@ import { EnvironmentId, ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const QuestionText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2000));
 const ChoiceLabel = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120));
-const RequestId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
+// Runtime request IDs include escaped provider, turn and native request identities.
+export const ChiefCoordinationRequestIdLimit = 2048;
+const RequestId = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(ChiefCoordinationRequestIdLimit),
+);
 
 export const ChiefCoordinationRequestKey = Schema.Struct({
   originEnvironmentId: EnvironmentId,
@@ -37,9 +42,10 @@ export const ChiefCoordinationQuestion = Schema.Struct({
 export type ChiefCoordinationQuestion = typeof ChiefCoordinationQuestion.Type;
 
 export const ChiefCoordinationDecision = Schema.Struct({
-  choice: ChoiceLabel,
+  // A listed label, or the text typed when the origin question was answered outside the card.
+  choice: QuestionText,
   decidedBy: Schema.Struct({
-    kind: Schema.Literal("user"),
+    kind: Schema.Literals(["user", "agent"]),
     subject: Schema.String,
   }),
 });
@@ -57,6 +63,19 @@ export const ChiefCoordinationRecord = Schema.Struct({
   deliveryBlocked: Schema.optionalKey(Schema.Boolean),
 });
 export type ChiefCoordinationRecord = typeof ChiefCoordinationRecord.Type;
+
+export const ChiefQuestionEnrollmentInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+});
+export const ChiefQuestionEnrollmentUpdate = Schema.Struct({
+  ...ChiefQuestionEnrollmentInput.fields,
+  enrolled: Schema.Boolean,
+});
+export const ChiefQuestionEnrollment = Schema.Struct({
+  enrolled: Schema.Boolean,
+  canEnroll: Schema.Boolean,
+});
 
 export const ChiefCoordinationCardInput = Schema.Struct({ threadId: ThreadId });
 export const ChiefCoordinationAnswerInput = Schema.Struct({

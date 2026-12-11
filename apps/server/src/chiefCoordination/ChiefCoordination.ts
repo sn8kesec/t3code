@@ -4,7 +4,10 @@ import {
   ChiefCoordinationRecord,
   ChiefCoordinationRpcError,
   type ChiefCoordinationRequestKey,
+  type ChiefQuestionEnrollmentInput,
+  type ChiefQuestionEnrollmentUpdate,
   type EnvironmentId,
+  type OrchestrationV2RuntimeRequest,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -142,6 +145,49 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
       AND json_extract(t.payload_json, '$.linkOrigin') IS NULL
   `;
 
+  const questionEnrollment = Effect.fn("ChiefCoordination.questionEnrollment")(function* (
+    owner: { readonly subject: string },
+    input: typeof ChiefQuestionEnrollmentInput.Type,
+  ) {
+    if (owner.subject !== host.ownerSubject || input.environmentId !== host.environmentId) {
+      return yield* new CoordinationError({ reason: "forbidden" });
+    }
+    const [project] = yield* sql<{ readonly enrolled: number; readonly canEnroll: number }>`
+      SELECT COALESCE(enrollment.questions_enabled, enrollment.enabled, 0) AS enrolled,
+        project.archived_at IS NULL AND EXISTS (
+          SELECT 1 FROM project_leads AS binding
+          JOIN orchestration_v2_projection_threads AS lead ON lead.thread_id = binding.lead_thread_id
+          WHERE binding.project_id = project.project_id AND binding.state = 'bound'
+            AND lead.project_id = project.project_id AND lead.archived_at IS NULL AND lead.deleted_at IS NULL
+            AND json_extract(lead.payload_json, '$.linkOrigin') IS NULL
+        ) AND EXISTS (${activeChief}) AS canEnroll
+      FROM projection_projects AS project
+      LEFT JOIN chief_coordination_enrollments AS enrollment ON enrollment.project_id = project.project_id
+      WHERE project.project_id = ${input.projectId} AND project.deleted_at IS NULL
+    `;
+    if (project === undefined) return yield* new CoordinationError({ reason: "not-found" });
+    return { enrolled: project.enrolled === 1, canEnroll: host.enabled && project.canEnroll === 1 };
+  });
+
+  const setQuestionEnrollment = Effect.fn("ChiefCoordination.setQuestionEnrollment")(function* (
+    owner: { readonly subject: string },
+    input: typeof ChiefQuestionEnrollmentUpdate.Type,
+  ) {
+    const current = yield* questionEnrollment(owner, input);
+    if (input.enrolled && !current.canEnroll) {
+      return yield* new CoordinationError({
+        reason: host.enabled ? "routing-unavailable" : "disabled",
+      });
+    }
+    if (input.enrolled === current.enrolled) return current;
+    yield* sql`
+      INSERT INTO chief_coordination_enrollments (project_id, enabled, questions_enabled)
+      VALUES (${input.projectId}, 0, ${input.enrolled ? 1 : 0})
+      ON CONFLICT (project_id) DO UPDATE SET questions_enabled = excluded.questions_enabled
+    `;
+    return { ...current, enrolled: input.enrolled };
+  }, sql.withTransaction);
+
   const enqueue = Effect.fn("ChiefCoordination.enqueue")(function* (
     record: ChiefCoordinationRecord,
     kind: "question-opened" | "question-answered" | "question-resolved",
@@ -208,8 +254,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
         JOIN projection_projects AS project ON project.project_id = enrolled.project_id
         JOIN project_leads AS binding ON binding.project_id = project.project_id
         JOIN orchestration_v2_projection_threads AS lead ON lead.thread_id = binding.lead_thread_id
-        WHERE enrolled.project_id = ${projectId} AND enrolled.enabled = 1
-          AND project.deleted_at IS NULL AND binding.state = 'bound'
+        WHERE enrolled.project_id = ${projectId} AND COALESCE(enrolled.questions_enabled, enrolled.enabled) = 1
+          AND project.deleted_at IS NULL AND project.archived_at IS NULL AND binding.state = 'bound'
           AND lead.project_id = project.project_id
           AND lead.archived_at IS NULL AND lead.deleted_at IS NULL
           AND json_extract(lead.payload_json, '$.linkOrigin') IS NULL
@@ -336,6 +382,55 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     return resolved;
   }, sql.withTransaction);
 
+  // The origin request already holds this answer, so there is nothing left to deliver.
+  const recordRuntimeAnswer = Effect.fn("ChiefCoordination.recordRuntimeAnswer")(function* (
+    requestId: string,
+    value: string,
+    answeredByAgent: OrchestrationV2RuntimeRequest["answeredByAgent"],
+  ) {
+    const key = { originEnvironmentId: host.environmentId, requestId };
+    const record = yield* requireQuestion(key);
+    if (record.state === "resolved" || record.state === "dismissed") return;
+    const index = record.question.runtimeQuestion?.values.indexOf(value) ?? -1;
+    const linked = answeredByAgent?.linkedSender;
+    const decision = {
+      choice: record.question.choices[index] ?? value.slice(0, 2000),
+      // A client's session is not stored on the request, so no user identity is claimed.
+      decidedBy:
+        answeredByAgent === undefined
+          ? { kind: "user", subject: "thread-response" }
+          : {
+              kind: "agent",
+              subject:
+                answeredByAgent.senderThreadId ??
+                (linked === undefined ? "agent" : `${linked.environmentId}:${linked.threadId}`),
+            },
+    } satisfies ChiefCoordinationDecision;
+    const answered = { ...record, decision, state: "answered" } satisfies ChiefCoordinationRecord;
+    yield* sql`
+      UPDATE chief_coordination_questions SET decision_json = ${yield* encodeDecision(decision)}
+      WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${requestId}
+    `;
+    if (record.decision === null) {
+      yield* enqueue(
+        answered,
+        "question-answered",
+        record.originThreadId,
+        yield* Clock.currentTimeMillis,
+      );
+    } else {
+      yield* sql`
+        UPDATE chief_coordination_outbox SET payload_json = ${yield* encodeRecord(answered)}
+        WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${requestId}
+          AND kind = 'question-answered'
+      `;
+    }
+    yield* acknowledgeAnswer(
+      { environmentId: host.environmentId, threadId: record.originThreadId },
+      key,
+    );
+  }, sql.withTransaction);
+
   const listCards = Effect.fn("ChiefCoordination.listCards")(function* (
     owner: { readonly subject: string },
     threadId: ThreadId,
@@ -373,7 +468,8 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     retryAt: number,
   ) {
     yield* sql`
-        UPDATE chief_coordination_outbox SET attempts = attempts + 1, available_at_ms = ${retryAt}
+        UPDATE chief_coordination_outbox
+        SET attempts = MIN(attempts + 1, ${CHIEF_ANSWER_MAX_ATTEMPTS}), available_at_ms = ${retryAt}
         WHERE rowid = ${rowId} AND kind = 'question-answered' AND origin_environment_id = ${host.environmentId}
           AND delivered_at_ms IS NULL AND cancelled_at_ms IS NULL AND attempts = ${attempts}
       `;
@@ -415,10 +511,13 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     submitQuestion,
     answerQuestion,
     acknowledgeAnswer,
+    recordRuntimeAnswer,
     cards,
     retryAnswer,
     dismiss,
     hasOutstandingCards,
+    questionEnrollment,
+    setQuestionEnrollment,
   };
 });
 

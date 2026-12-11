@@ -22,9 +22,16 @@ const UNREAD_LIMIT = 200;
 const READ_PAGE_LIMIT = 10;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
+interface ReportArrival {
+  readonly senderId: ThreadId;
+  readonly chiefId: ThreadId;
+}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const changes = yield* PubSub.sliding<void>(1);
+  const arrivals = yield* PubSub.sliding<ReportArrival>(32);
+  const reportArrivals = PubSub.subscribe(arrivals).pipe(Effect.map(Stream.fromSubscription));
   const notifyCommit = sql.afterCommit(PubSub.publish(changes, undefined).pipe(Effect.asVoid));
 
   const designation = Effect.map(
@@ -142,6 +149,7 @@ const make = Effect.gen(function* () {
         (chief_thread_id, sender_thread_id, sender_title, posted_at, text)
       VALUES (${chiefId}, ${senderId}, ${sender.title}, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, ${text})
     `;
+      yield* sql.afterCommit(PubSub.publish(arrivals, { senderId, chiefId }).pipe(Effect.asVoid));
       yield* notifyCommit;
     },
     sql.withTransaction,
@@ -251,7 +259,7 @@ const make = Effect.gen(function* () {
     sql.withTransaction,
     Effect.catch((cause) => Effect.logWarning("Could not expire Chief inbox reports", cause)),
   );
-  return { designate, post, read, status, cleanExpired };
+  return { designate, post, read, status, cleanExpired, reportArrivals };
 });
 
 export class ChiefInbox extends Context.Service<ChiefInbox, Effect.Success<typeof make>>()(
