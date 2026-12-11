@@ -943,6 +943,7 @@ const layerMakeRoutes = Layer.mergeAll(
       ),
       Layer.provide(SupervisorOperations.layerHost),
     ),
+    LinkThreadHttp.layerProjectAssociationReceipt,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,

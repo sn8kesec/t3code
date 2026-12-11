@@ -117,7 +117,8 @@ const PROJECT = {
   id: projectRef.projectId,
   title: "Repo",
   workspaceRoot: "/repo",
-  repositoryIdentity: null,
+  // Without a remote the dialog registers an existing folder instead of cloning.
+  repositoryIdentity: { locator: { remoteUrl: "https://example.com/repo.git" } },
 };
 
 function CloneDialogWithToasts() {
@@ -170,12 +171,12 @@ describe("AddProjectToMachineDialog", () => {
       project.set({ ...PROJECT, id: nextProjectRef.projectId, title: "Next repo" });
       openAddProjectToMachine({ projectRef: nextProjectRef, targetEnvironmentId: null });
     });
-    await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
+    await expect.element(screen.getByText(/Add a checkout of Next repo/)).toBeVisible();
     const progress = page.getByText("Cloning checkout", { exact: true });
     await expect.element(progress).not.toBeInTheDocument();
     reply.resolve(projectId);
     await expect.element(progress).toBeVisible();
-    await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
+    await expect.element(screen.getByText(/Add a checkout of Next repo/)).toBeVisible();
   });
 
   it("closes when its project goes away", async () => {

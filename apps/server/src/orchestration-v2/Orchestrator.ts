@@ -188,6 +188,7 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
@@ -1710,6 +1711,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const git = yield* GitVcsDriver.GitVcsDriver;
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
@@ -6112,15 +6114,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (threadHasUnfinishedWork(projection)) {
       return yield* reject("still has work in progress. Finish or stop it first.");
     }
-    const current = yield* projects.get(thread.projectId).pipe(mapDispatchError(command));
+    const current = yield* projects
+      .get(thread.projectId, { includeDeleted: command.repair !== undefined })
+      .pipe(mapDispatchError(command));
     const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
     if (Option.isNone(target) || target.value.deletedAt !== null) {
       return yield* reject(`cannot move to missing project ${command.projectId}.`);
     }
-    // The thread always lands in the project root, so the move must not change its cwd.
-    const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
-    if (cwd !== target.value.workspaceRoot) {
-      return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
+    const original = Option.getOrUndefined(current);
+    if (command.repair === undefined) {
+      // Regular folder adoption moves the thread to the root and must keep its cwd.
+      const cwd = thread.worktreePath ?? original?.workspaceRoot;
+      if (cwd !== target.value.workspaceRoot)
+        return yield* reject(`does not work in ${target.value.workspaceRoot}.`);
+    } else {
+      const { previousProjectId, confirmedWorkspaceRoot, expectedWorktreePath } = command.repair;
+      if (thread.projectId !== previousProjectId || original?.deletedAt === null)
+        return yield* reject("already belongs to a registered project.");
+      const recordedRoot =
+        original?.workspaceRoot ??
+        (yield* projects
+          .lastRecordedWorkspaceRoot(previousProjectId)
+          .pipe(mapDispatchError(command)));
+      if (
+        thread.worktreePath !== expectedWorktreePath ||
+        confirmedWorkspaceRoot !== target.value.workspaceRoot ||
+        (recordedRoot !== null && recordedRoot !== confirmedWorkspaceRoot)
+      )
+        return yield* reject("does not match the confirmed checkout.");
+      if (
+        recordedRoot === null &&
+        thread.worktreePath !== null &&
+        thread.worktreePath !== confirmedWorkspaceRoot
+      ) {
+        const worktrees = yield* git
+          .listWorktreePaths(confirmedWorkspaceRoot)
+          .pipe(Effect.orElseSucceed((): string[] => []));
+        if (!worktrees.includes(thread.worktreePath))
+          return yield* reject("has no worktree belonging to the confirmed checkout.");
+      }
     }
     const now = yield* DateTime.now;
     yield* emit(
@@ -6131,7 +6163,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt: now,
-      payload: { ...thread, projectId: command.projectId, worktreePath: null, updatedAt: now },
+      payload: {
+        ...thread,
+        projectId: command.projectId,
+        worktreePath: command.repair === undefined ? null : thread.worktreePath,
+        updatedAt: now,
+      },
     });
   });
 
@@ -12005,6 +12042,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
+        // Always replaced, so an earlier resolution's attribution cannot carry over.
+        answeredByAgent: command.answeredByAgent,
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
@@ -18150,6 +18189,7 @@ export const layer: Layer.Layer<
   | CheckpointServiceV2
   | FileSystem.FileSystem
   | Path.Path
+  | GitVcsDriver.GitVcsDriver
   | CommandPolicyV2
   | CommandReceiptStoreV2
   | ContextHandoffServiceV2

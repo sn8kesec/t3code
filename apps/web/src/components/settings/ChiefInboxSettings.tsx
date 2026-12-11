@@ -191,6 +191,8 @@ function ChiefQuestionEnrollmentControls({
           <Switch
             aria-label={gt("Route project questions to Chief")}
             checked={data?.enrolled ?? false}
+            // Without a loaded project the switch must not read as "off".
+            mixed={data === null}
             disabled={
               pending || data === null || (!data.enrolled && (chiefId === null || !data.canEnroll))
             }

@@ -135,7 +135,16 @@ function setup() {
   vi.clearAllMocks();
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
-  const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
+  // Checkouts on different environments match only through a shared repository or a link.
+  const repositoryIdentity = {
+    canonicalKey: "example.com/repo/b",
+    locator: { source: "git-remote", remoteName: "origin", remoteUrl: "example.com/repo/b" },
+  } as const;
+  const projects = [
+    project("one", "a"),
+    { ...project("one", "b"), repositoryIdentity },
+    { ...project("two", "b"), repositoryIdentity },
+  ];
   mocks.projects.mockReturnValue(projects);
   mocks.presentation.mockReturnValue({
     isReady: true,

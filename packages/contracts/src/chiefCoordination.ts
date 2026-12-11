@@ -42,9 +42,10 @@ export const ChiefCoordinationQuestion = Schema.Struct({
 export type ChiefCoordinationQuestion = typeof ChiefCoordinationQuestion.Type;
 
 export const ChiefCoordinationDecision = Schema.Struct({
-  choice: ChoiceLabel,
+  // A listed label, or the text typed when the origin question was answered outside the card.
+  choice: QuestionText,
   decidedBy: Schema.Struct({
-    kind: Schema.Literal("user"),
+    kind: Schema.Literals(["user", "agent"]),
     subject: Schema.String,
   }),
 });

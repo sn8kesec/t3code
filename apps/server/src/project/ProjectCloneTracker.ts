@@ -352,11 +352,19 @@ export const make = Effect.gen(function* () {
               // forgets the clone; clone for that project instead.
               Effect.catchTags({
                 ProjectConflictError: (conflict) =>
-                  moveClaim(input.projectId, conflict.conflictingProjectId).pipe(
-                    Effect.flatMap((moved) =>
-                      moved ? Effect.succeed(conflict.conflictingProjectId) : alreadyInProgress,
-                    ),
-                  ),
+                  input.association !== undefined
+                    ? Effect.fail(
+                        new OrchestrationDispatchCommandError({
+                          message:
+                            "A different project already owns this folder. Link the existing checkout instead.",
+                          cause: conflict,
+                        }),
+                      )
+                    : moveClaim(input.projectId, conflict.conflictingProjectId).pipe(
+                        Effect.flatMap((moved) =>
+                          moved ? Effect.succeed(conflict.conflictingProjectId) : alreadyInProgress,
+                        ),
+                      ),
               }),
             );
           yield* publish;

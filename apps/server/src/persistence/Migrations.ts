@@ -133,12 +133,13 @@ import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
 import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
 import Migration0121 from "./Migrations/121_ProjectLeads.ts";
 import Migration0122 from "./Migrations/122_ChiefInbox.ts";
-import Migration0123 from "./Migrations/123_ChiefCoordination.ts";
-import Migration0124 from "./Migrations/124_SupervisorInterventions.ts";
-import Migration0125 from "./Migrations/125_ChiefQuestionLifecycle.ts";
-import Migration0126 from "./Migrations/126_ChiefQuestionEnrollment.ts";
-import Migration0127 from "./Migrations/127_SupervisorPeerBinding.ts";
-import Migration0128 from "./Migrations/128_SupervisorReporting.ts";
+import Migration0123 from "./Migrations/123_ProjectAssociations.ts";
+import Migration0124 from "./Migrations/124_ChiefCoordination.ts";
+import Migration0125 from "./Migrations/125_SupervisorInterventions.ts";
+import Migration0126 from "./Migrations/126_ChiefQuestionLifecycle.ts";
+import Migration0127 from "./Migrations/127_ChiefQuestionEnrollment.ts";
+import Migration0128 from "./Migrations/128_SupervisorPeerBinding.ts";
+import Migration0129 from "./Migrations/129_SupervisorReporting.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -264,12 +265,13 @@ const migrationEntries = [
   [120, "PeerLinkReachabilityErrors", Migration0120],
   [121, "ProjectLeads", Migration0121],
   [122, "ChiefInbox", Migration0122],
-  [123, "ChiefCoordination", Migration0123],
-  [124, "SupervisorInterventions", Migration0124],
-  [125, "ChiefQuestionLifecycle", Migration0125],
-  [126, "ChiefQuestionEnrollment", Migration0126],
-  [127, "SupervisorPeerBinding", Migration0127],
-  [128, "SupervisorReporting", Migration0128],
+  [123, "ProjectAssociations", Migration0123],
+  [124, "ChiefCoordination", Migration0124],
+  [125, "SupervisorInterventions", Migration0125],
+  [126, "ChiefQuestionLifecycle", Migration0126],
+  [127, "ChiefQuestionEnrollment", Migration0127],
+  [128, "SupervisorPeerBinding", Migration0128],
+  [129, "SupervisorReporting", Migration0129],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

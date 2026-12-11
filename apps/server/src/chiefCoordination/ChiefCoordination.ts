@@ -7,6 +7,7 @@ import {
   type ChiefQuestionEnrollmentInput,
   type ChiefQuestionEnrollmentUpdate,
   type EnvironmentId,
+  type OrchestrationV2RuntimeRequest,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -420,6 +421,55 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     return resolved;
   }, sql.withTransaction);
 
+  // The origin request already holds this answer, so there is nothing left to deliver.
+  const recordRuntimeAnswer = Effect.fn("ChiefCoordination.recordRuntimeAnswer")(function* (
+    requestId: string,
+    value: string,
+    answeredByAgent: OrchestrationV2RuntimeRequest["answeredByAgent"],
+  ) {
+    const key = { originEnvironmentId: host.environmentId, requestId };
+    const record = yield* requireQuestion(key);
+    if (record.state === "resolved" || record.state === "dismissed") return;
+    const index = record.question.runtimeQuestion?.values.indexOf(value) ?? -1;
+    const linked = answeredByAgent?.linkedSender;
+    const decision = {
+      choice: record.question.choices[index] ?? value.slice(0, 2000),
+      // A client's session is not stored on the request, so no user identity is claimed.
+      decidedBy:
+        answeredByAgent === undefined
+          ? { kind: "user", subject: "thread-response" }
+          : {
+              kind: "agent",
+              subject:
+                answeredByAgent.senderThreadId ??
+                (linked === undefined ? "agent" : `${linked.environmentId}:${linked.threadId}`),
+            },
+    } satisfies ChiefCoordinationDecision;
+    const answered = { ...record, decision, state: "answered" } satisfies ChiefCoordinationRecord;
+    yield* sql`
+      UPDATE chief_coordination_questions SET decision_json = ${yield* encodeDecision(decision)}
+      WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${requestId}
+    `;
+    if (record.decision === null) {
+      yield* enqueue(
+        answered,
+        "question-answered",
+        record.originThreadId,
+        yield* Clock.currentTimeMillis,
+      );
+    } else {
+      yield* sql`
+        UPDATE chief_coordination_outbox SET payload_json = ${yield* encodeRecord(answered)}
+        WHERE origin_environment_id = ${key.originEnvironmentId} AND request_id = ${requestId}
+          AND kind = 'question-answered'
+      `;
+    }
+    yield* acknowledgeAnswer(
+      { environmentId: host.environmentId, threadId: record.originThreadId },
+      key,
+    );
+  }, sql.withTransaction);
+
   const listCards = Effect.fn("ChiefCoordination.listCards")(function* (
     owner: { readonly subject: string },
     threadId: ThreadId,
@@ -519,6 +569,7 @@ const make = Effect.fn("ChiefCoordination.make")(function* (host: HostConfigurat
     submitQuestion,
     answerQuestion,
     acknowledgeAnswer,
+    recordRuntimeAnswer,
     cards,
     retryAnswer,
     dismiss,

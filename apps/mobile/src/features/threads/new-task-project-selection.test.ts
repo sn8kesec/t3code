@@ -1,3 +1,4 @@
+import { CommandId } from "@t3tools/contracts";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,7 +12,6 @@ import {
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
-  workspaceFolderName,
 } from "./new-task-project-selection";
 
 function makeProject(
@@ -168,64 +168,34 @@ describe("resolveEnvironmentProjectMatch", () => {
     expect(isSameRepository(target[1]!, selected)).toBe(true);
   });
 
-  it("falls back to workspace basename, then title, for unindexed projects", () => {
-    const selected = makeProject("t3code", "mac", { workspaceRoot: "/Users/me/t3code" });
-    const byBasename = [
-      makeProject("other", "server"),
-      makeProject("srv", "server", { workspaceRoot: "/home/me/t3code" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(byBasename, selected)).toBe(byBasename[1]);
-    expect(isSameRepository(byBasename[1]!, selected)).toBe(false);
-
-    const byTitle = [
-      makeProject("other", "server"),
-      makeProject("srv", "server", { title: "t3code" }),
-    ];
-    expect(resolveEnvironmentProjectMatch(byTitle, selected)).toBe(byTitle[1]);
+  it("requires a confirmed association for projects without a remote", () => {
+    const home = makeProject("ludus", "mac", { workspaceRoot: "/Users/me/ludus" });
+    const member = makeProject("srv", "server", { workspaceRoot: "/home/me/ludus" });
+    const unrelated = makeProject("other", "server", { title: "ludus" });
+    expect(resolveEnvironmentProjectMatch([member, unrelated], home)).toBeNull();
+    const association = {
+      requestId: CommandId.make("ludus-link"),
+      home: { environmentId: home.environmentId, projectId: home.id },
+      member: { environmentId: member.environmentId, projectId: member.id },
+      formerLeadThreadId: null,
+    };
+    const linked = { ...member, association: { ...association, state: "attached" as const } };
+    expect(
+      resolveEnvironmentProjectMatch([linked, unrelated], {
+        ...home,
+        association: { ...association, state: "confirmed" },
+      }),
+    ).toBe(linked);
   });
 
-  it("matches workspace folder names across Windows and POSIX hosts", () => {
-    const windows = makeProject("win", "windows", {
-      title: "T3 Code",
-      workspaceRoot: "C:\\Users\\me\\t3code",
-    });
-    const mac = makeProject("mac", "mac", {
-      title: "t3 (mac)",
-      workspaceRoot: "/Users/me/t3code/",
-    });
-    const other = makeProject("other", "server");
-
-    expect(resolveEnvironmentProjectMatch([other, mac], windows)).toBe(mac);
-    expect(resolveEnvironmentProjectMatch([other, windows], mac)).toBe(windows);
-    const otherDrive = makeProject("d", "windows-2", { workspaceRoot: "D:/src/t3code" });
-    expect(resolveEnvironmentProjectMatch([other, otherDrive], windows)).toBe(otherDrive);
-  });
-
-  it("does not treat a known different repository as a basename or title match", () => {
-    const selected = makeProject("t3code", "mac", {
-      repositoryKey: "github.com/t3tools/t3code",
-      workspaceRoot: "/Users/me/t3code",
-    });
-    const fork = makeProject("fork", "server", {
-      repositoryKey: "github.com/someone/t3code",
-      title: "t3code",
-      workspaceRoot: "/home/me/t3code",
-    });
-    const unindexed = makeProject("unindexed", "server", { workspaceRoot: "/srv/t3code" });
-    expect(resolveEnvironmentProjectMatch([fork, unindexed], selected)).toBe(unindexed);
-    expect(resolveEnvironmentProjectMatch([fork], selected)).toBe(fork);
-    expect(isSameRepository(fork, selected)).toBe(false);
-  });
-});
-
-describe("workspaceFolderName", () => {
-  it("gives volume roots and empty placeholders no folder name", () => {
-    for (const root of ["", "/", "\\", "C:", "C:\\", "c:/"]) {
-      expect(workspaceFolderName(root)).toBeNull();
-    }
-    expect(workspaceFolderName("C:\\Users\\me\\t3code\\")).toBe("t3code");
-    expect(workspaceFolderName("\\\\server\\share")).toBe("share");
-    expect(workspaceFolderName("/home/me/t3code//")).toBe("t3code");
+  it("requires an explicit choice when several checkouts match or no checkout matches", () => {
+    const repo = "github.com/t3tools/t3code";
+    const selected = makeProject("t3code", "mac", { repositoryKey: repo });
+    const first = makeProject("clone-a", "server", { repositoryKey: repo });
+    const second = makeProject("clone-b", "server", { repositoryKey: repo });
+    expect(resolveEnvironmentProjectMatch([first, second], selected)).toBeNull();
+    const unrelated = makeProject("other", "server", { title: "t3code" });
+    expect(resolveEnvironmentProjectMatch([unrelated], selected)).toBeNull();
   });
 });
 

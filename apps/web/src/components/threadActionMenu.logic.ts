@@ -9,6 +9,8 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
+  | "reattach"
+  | `reattach:${string}`
   | "project-settings"
   | "pin"
   | "unpin"

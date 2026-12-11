@@ -15,6 +15,7 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
+import { ProjectCloneStartInput } from "./projectClone.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS } from "./rpc.ts";
 
@@ -64,6 +65,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsGetLead]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectsGetAssociation]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectsChangeAssociation]: AuthAccessWriteScope,
+  [WS_METHODS.projectsRepairThread]: AuthAccessWriteScope,
   [WS_METHODS.projectsListLeadCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsEnsureLead]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsDecideLead]: AuthOrchestrationOperateScope,
@@ -119,6 +123,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 
+const decodeProjectClone = Schema.decodeUnknownSync(ProjectCloneStartInput);
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
@@ -144,6 +149,19 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
+  }
+  if (
+    method === WS_METHODS.projectsChangeAssociation ||
+    method === WS_METHODS.projectsRepairThread
+  ) {
+    return [AuthAccessWriteScope, AuthOrchestrationOperateScope];
+  }
+  if (
+    method === WS_METHODS.projectCloneStart &&
+    input !== undefined &&
+    decodeProjectClone(input).association !== undefined
+  ) {
+    return [AuthSourceControlWriteScope, AuthAccessWriteScope, AuthOrchestrationOperateScope];
   }
   if (method === WS_METHODS.guestShareCreate) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
