@@ -291,6 +291,9 @@ const inRealDirectory = Effect.fn("SchemaConverter.inRealDirectory")(function* (
   return path.join(yield* fs.realPath(path.dirname(absolute)), path.basename(absolute));
 });
 
+// Composed and decomposed spellings, and either case, are one file on a default macOS filesystem.
+const foldName = (file: string) => file.normalize("NFC").toLowerCase();
+
 /** A published database at one of these names would be read as part of the source. */
 const refuseSourceSidecar = Effect.fn("SchemaConverter.refuseSourceSidecar")(function* (
   destination: string,
@@ -298,8 +301,7 @@ const refuseSourceSidecar = Effect.fn("SchemaConverter.refuseSourceSidecar")(fun
 ) {
   for (const source of sources) {
     for (const suffix of ["-wal", "-shm", "-journal"]) {
-      // Ignoring case, as the default macOS and Windows filesystems do.
-      if (`${source}${suffix}`.toLowerCase() === destination.toLowerCase()) {
+      if (foldName(`${source}${suffix}`) === foldName(destination)) {
         return yield* new SchemaConversionError({
           detail: `${destination} is one of the source's own file names.`,
         });
@@ -316,7 +318,7 @@ const refuseRollbackJournal = Effect.fn("SchemaConverter.refuseRollbackJournal")
   const journal = `${source}-journal`;
   if ((yield* fs.exists(journal)) && Number((yield* fs.stat(journal)).size) > 0) {
     return yield* new SchemaConversionError({
-      detail: `${journal} holds an unfinished transaction; take a new copy of the original.`,
+      detail: `${journal} is a non-empty journal; take a new copy of the original.`,
     });
   }
 });

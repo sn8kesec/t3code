@@ -385,7 +385,28 @@ it.layer(testLayer)("schema converter", (it) => {
       }),
   );
 
-  it.effect("refuses a source with an unfinished transaction beside it", () =>
+  it.effect("refuses a source sidecar name spelled with different Unicode code points", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { directory, source, copiedWith } = yield* workspace("main-123");
+      const composed = `${directory}/\u00e9.sqlite`;
+      yield* fs.rename(source, composed);
+
+      const error = yield* Effect.flip(
+        convertDatabase({
+          source: composed,
+          destination: `${directory}/e\u0301.sqlite-journal`,
+          copiedWith,
+        }),
+      );
+
+      assert.isTrue(isFailed(error), String(error));
+      assert.include(String(error), "source's own file names");
+      assert.deepStrictEqual(yield* fs.readDirectory(directory), ["\u00e9.sqlite"]);
+    }),
+  );
+
+  it.effect("refuses a source with a non-empty journal beside it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const { directory, source, destination, copiedWith } = yield* workspace("main-123");
