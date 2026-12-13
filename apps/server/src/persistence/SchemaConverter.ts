@@ -6,6 +6,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental hashing and no lstat.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -74,7 +75,9 @@ export interface SchemaConversion {
   readonly tables: ReadonlyArray<ConvertedTable>;
 }
 
+// A page holds this many rows or this many bytes of values, but always at least one row.
 const PAGE_ROWS = 1000;
+const PAGE_BYTES = 8 * 1024 * 1024;
 
 // Anything at one of these beside the destination is somebody else's: SQLite would read a sidecar
 // as part of the new database, and earlier builds of this converter wrote the .partial names.
@@ -88,7 +91,8 @@ const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 // Values stay inside SQLite: reading text into JavaScript cuts it at the first NUL byte. Each is
 // rendered losslessly with its storage class.
 const canonicalValue = (column: string) => {
-  const value = quoted(column);
+  // Qualified: the key list being joined has a rowid of its own.
+  const value = `t.${quoted(column)}`;
   return `typeof(${value}) || ':' || CASE typeof(${value})
     WHEN 'text' THEN hex(${value}) WHEN 'blob' THEN hex(${value})
     WHEN 'integer' THEN CAST(${value} AS TEXT) WHEN 'real' THEN format('%!.20e', ${value})
@@ -99,38 +103,50 @@ const digestTable = Effect.fn("SchemaConverter.digestTable")(function* (
   schema: "main" | "source",
   table: string,
   columns: ReadonlyArray<string>,
-  hasRowid: boolean,
+  key: ReadonlyArray<string>,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const hash = NodeCrypto.createHash("sha256");
   const row = columns.map(canonicalValue).join(" || '|' || ");
-  const from = `FROM ${schema}.${quoted(table)}`;
+  const bytes = columns.map((column) => `ifnull(octet_length(${quoted(column)}), 0)`).join(" + ");
+  const from = `${schema}.${quoted(table)}`;
+  // The keys stay in SQLite, in key order, so a page is a range of positions in this list.
+  const keys = key.map((column, index) => `${quoted(column)} AS k${index}`).join(", ");
+  yield* sql.unsafe(`CREATE TEMP TABLE digest_keys AS
+    SELECT ${keys}, ${bytes} AS bytes FROM ${from} ORDER BY ${key.map(quoted).join(", ")}`);
+  const match = key.map((column, index) => `t.${quoted(column)} = keys.k${index}`).join(" AND ");
   let rows = 0;
-  const add = (page: ReadonlyArray<{ readonly data: string }>) => {
-    for (const { data } of page) hash.update(`${data}\n`);
-    rows += page.length;
-  };
-  if (!hasRowid) {
-    add(yield* sql.unsafe<{ data: string }>(`SELECT ${row} AS data ${from} ORDER BY data`));
-  } else {
-    let after: string | undefined;
-    while (true) {
-      const page: ReadonlyArray<{ readonly data: string; readonly position: string }> =
-        yield* sql.unsafe<{ data: string; position: string }>(
-          `SELECT CAST(rowid AS TEXT) AS position, ${row} AS data ${from}
-           ${after === undefined ? "" : "WHERE rowid > CAST(? AS INTEGER)"}
-           ORDER BY rowid LIMIT ${PAGE_ROWS}`,
-          after === undefined ? [] : [after],
-        );
-      add(page);
-      if (page.length < PAGE_ROWS) break;
-      after = page.at(-1)!.position;
+  while (true) {
+    const next = yield* sql.unsafe<{ bytes: number }>(
+      "SELECT bytes FROM temp.digest_keys WHERE rowid > ? ORDER BY rowid LIMIT ?",
+      [rows, PAGE_ROWS],
+    );
+    if (next.length === 0) break;
+    let size = 0;
+    let count = 0;
+    while (count < next.length && (count === 0 || size + next[count]!.bytes <= PAGE_BYTES)) {
+      size += next[count++]!.bytes;
     }
+    const page = yield* sql.unsafe<{ data: string }>(
+      `SELECT ${row} AS data FROM temp.digest_keys AS keys
+       CROSS JOIN ${from} AS t ON ${match}
+       WHERE keys.rowid > ? AND keys.rowid <= ? ORDER BY keys.rowid`,
+      [rows, rows + count],
+    );
+    if (page.length !== count) {
+      return yield* new SchemaConversionError({ detail: `${table} could not be read by its key.` });
+    }
+    for (const { data } of page) hash.update(`${data}\n`);
+    rows += count;
   }
+  yield* sql`DROP TABLE temp.digest_keys`;
   return { table, rows, sha256: hash.digest("hex") } satisfies ConvertedTable;
 });
 
-/** The columns copied for each table, led by the rowid where there is one, so it is preserved. */
+/**
+ * The columns copied for each table, led by the rowid where there is one, so it is preserved. `key`
+ * is that rowid, or else the primary key.
+ */
 const transferPlan = Effect.fn("SchemaConverter.transferPlan")(function* (
   variant: ConvertibleVariant,
 ) {
@@ -140,9 +156,14 @@ const transferPlan = Effect.fn("SchemaConverter.transferPlan")(function* (
       const [info] = yield* sql<{ withoutRowid: number }>`
         SELECT wr AS "withoutRowid" FROM pragma_table_list(${table}) WHERE schema = 'main'
       `;
-      const hasRowid = info?.withoutRowid === 0;
       const columns = names.split(" ");
-      return { table, hasRowid, columns: hasRowid ? ["rowid", ...columns] : columns };
+      if (info?.withoutRowid === 0) {
+        return { table, key: ["rowid"], columns: ["rowid", ...columns] };
+      }
+      const primaryKey = yield* sql<{ name: string }>`
+        SELECT name FROM pragma_table_xinfo(${table}, 'main') WHERE pk > 0 ORDER BY pk
+      `;
+      return { table, key: primaryKey.map(({ name }) => name), columns };
     }),
   );
 });
@@ -198,11 +219,17 @@ const verify = Effect.fn("SchemaConverter.verify")(function* (plan: TransferPlan
     problems.push("foreign_key_check failed");
   }
 
+  // 2 is incremental, which the server expects of a database it created.
+  const [vacuum] = yield* sql<{ auto_vacuum: number }>`PRAGMA main.auto_vacuum`;
+  if (vacuum?.auto_vacuum !== 2) problems.push("auto_vacuum is not incremental");
+
   const tables: ConvertedTable[] = [];
-  const sequences = { table: "sqlite_sequence", columns: ["name", "seq"], hasRowid: false };
-  for (const { table, columns, hasRowid } of [...plan, sequences]) {
-    const before = yield* digestTable("source", table, columns, hasRowid);
-    const after = yield* digestTable("main", table, columns, hasRowid);
+  const sequences = { table: "sqlite_sequence", columns: ["name", "seq"], key: ["rowid"] };
+  for (const { table, columns, key } of [...plan, sequences]) {
+    // sqlite_sequence's rowids are its own; only the names and counters carry over.
+    const ordered = table === sequences.table ? ["name"] : key;
+    const before = yield* digestTable("source", table, columns, ordered);
+    const after = yield* digestTable("main", table, columns, ordered);
     if (before.rows !== after.rows || before.sha256 !== after.sha256) {
       problems.push(`${table} differs: ${before.rows} source rows, ${after.rows} converted`);
     }
@@ -242,6 +269,76 @@ const hashFile = Effect.fn("SchemaConverter.hashFile")(function* (filePath: stri
 });
 
 const hashSource = (source: string) => Effect.all([hashFile(source), hashFile(`${source}-wal`)]);
+
+/**
+ * Copies the source's main file and write-ahead log, byte for byte, so that SQLite never opens
+ * the source: even a read-only open writes to its -shm file.
+ */
+const stageSource = Effect.fn("SchemaConverter.stageSource")(function* (
+  source: string,
+  staged: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.copyFile(source, staged);
+  if (yield* fs.exists(`${source}-wal`)) yield* fs.copyFile(`${source}-wal`, `${staged}-wal`);
+});
+
+/** The path with its directory's symlinks resolved; the file itself need not exist. */
+const inRealDirectory = Effect.fn("SchemaConverter.inRealDirectory")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const absolute = path.resolve(file);
+  return path.join(yield* fs.realPath(path.dirname(absolute)), path.basename(absolute));
+});
+
+/** A published database at one of these names would be read as part of the source. */
+const refuseSourceSidecar = Effect.fn("SchemaConverter.refuseSourceSidecar")(function* (
+  destination: string,
+  sources: ReadonlyArray<string>,
+) {
+  for (const source of sources) {
+    for (const suffix of ["-wal", "-shm", "-journal"]) {
+      // Ignoring case, as the default macOS and Windows filesystems do.
+      if (`${source}${suffix}`.toLowerCase() === destination.toLowerCase()) {
+        return yield* new SchemaConversionError({
+          detail: `${destination} is one of the source's own file names.`,
+        });
+      }
+    }
+  }
+});
+
+// A hot rollback journal means the main file alone is half a transaction.
+const refuseRollbackJournal = Effect.fn("SchemaConverter.refuseRollbackJournal")(function* (
+  source: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const journal = `${source}-journal`;
+  if ((yield* fs.exists(journal)) && Number((yield* fs.stat(journal)).size) > 0) {
+    return yield* new SchemaConversionError({
+      detail: `${journal} holds an unfinished transaction; take a new copy of the original.`,
+    });
+  }
+});
+
+// Makes the new name durable. Windows cannot open a directory to sync it.
+const syncDirectory = Effect.fn("SchemaConverter.syncDirectory")(function* (directory: string) {
+  if ((yield* HostProcess.Platform) === "win32") return;
+  yield* Effect.tryPromise({
+    try: async () => {
+      const handle = await NodeFSP.open(directory, "r");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    },
+    catch: (cause) => new SchemaConversionError({ detail: String(cause) }),
+  }).pipe(
+    // The destination is already published and verified, so this cannot undo the conversion.
+    Effect.catch((error) => Effect.logWarning("Could not sync the destination's directory", error)),
+  );
+});
 
 const readPreflight = Effect.fn("SchemaConverter.readPreflight")(function* (
   source: string,
@@ -300,31 +397,36 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
 >(input: ConvertDatabaseInput<E, R>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const source = path.resolve(input.source);
-  const destination = path.resolve(input.destination);
+  // SQLite keeps a symlinked database's log beside the target, so that is where to look.
+  const source = yield* fs.realPath(input.source);
 
-  // Refused before opening: even a read-only open of a WAL database creates files beside it.
   const emptyFile = input.copiedWith === "empty-file" && (yield* isEmptyDatabaseFile(source));
   const untrusted = refuseCopy(input.copiedWith, { emptyFile });
   if (untrusted !== null) return yield* refused(untrusted);
+  const destination = yield* inRealDirectory(input.destination);
+  yield* refuseSourceSidecar(destination, [yield* inRealDirectory(input.source), source]);
   yield* refuseTakenNames(destination);
+  yield* refuseRollbackJournal(source);
   const sourceHash = yield* hashSource(source);
-  const preflight = yield* readPreflight(source, input.copiedWith, emptyFile);
-  if (preflight.classification !== "known-upgradable") return yield* refused(preflight);
-  const variant = preflight.variant as ConvertibleVariant;
-  if (!Object.hasOwn(CONVERTIBLE_TABLES, variant)) return yield* refused(preflight);
-
-  const sourceUrl = `${(yield* path.toFileUrl(source)).href}?mode=ro`;
 
   // A directory only this run knows, on the destination's filesystem so the result can be linked.
   // It is the only thing removed afterwards. A killed run leaves it, with no destination.
-  const workDirectory = yield* fs.makeTempDirectory({
+  const makeWorkDirectory = fs.makeTempDirectory({
     directory: path.dirname(destination),
     prefix: ".schema-convert-",
   });
-  return yield* Effect.gen(function* () {
+  const convertIn = Effect.fn("SchemaConverter.convertIn")(function* (workDirectory: string) {
+    const staged = path.join(workDirectory, "source.sqlite");
+    yield* stageSource(source, staged);
+    const preflight = yield* readPreflight(staged, input.copiedWith, emptyFile);
+    if (preflight.classification !== "known-upgradable") return yield* refused(preflight);
+    const variant = preflight.variant as ConvertibleVariant;
+    if (!Object.hasOwn(CONVERTIBLE_TABLES, variant)) return yield* refused(preflight);
+    const stagedUrl = `${(yield* path.toFileUrl(staged)).href}?mode=ro`;
+
     const working = path.join(workDirectory, "converted.sqlite");
-    yield* fs.writeFile(working, new Uint8Array(0), { flag: "wx" });
+    // Owner-only, and the published name is a link to this file.
+    yield* fs.writeFile(working, new Uint8Array(0), { flag: "wx", mode: 0o600 });
     const afterStep = (step: ConversionStep) => input.afterStep?.(step, working) ?? Effect.void;
     const converted = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -335,7 +437,7 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
 
       // Rows arrive table by table; foreign_key_check covers them all afterwards.
       yield* sql`PRAGMA foreign_keys = OFF`;
-      yield* sql`ATTACH DATABASE ${sourceUrl} AS source`;
+      yield* sql`ATTACH DATABASE ${stagedUrl} AS source`;
       const plan = yield* transferPlan(variant);
       yield* sql.withTransaction(transfer(plan, afterStep));
       yield* afterStep("transferred");
@@ -354,15 +456,16 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
     // replaces a destination created after this check.
     yield* refuseTakenNames(destination);
     yield* fs.link(working, destination);
+    yield* syncDirectory(path.dirname(destination));
     return {
       variant,
       history: preflight.reasons,
       schemaDigest: converted.schemaDigest,
       tables: converted.tables,
     } satisfies SchemaConversion;
-  }).pipe(
-    Effect.ensuring(
-      fs.remove(workDirectory, { recursive: true }).pipe(Effect.ignore({ log: true })),
-    ),
+  });
+
+  return yield* Effect.acquireUseRelease(makeWorkDirectory, convertIn, (workDirectory) =>
+    fs.remove(workDirectory, { recursive: true }).pipe(Effect.ignore({ log: true })),
   );
 });

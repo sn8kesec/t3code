@@ -1,6 +1,6 @@
 /**
- * Says which migration history an exported schema has, before anything converts it. Pure: it
- * reads the export and the recorded histories, and classifies anything it cannot place as unknown.
+ * Says which migration history an exported schema has, before anything converts it. It
+ * classifies anything it cannot place in the recorded histories as unknown.
  */
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

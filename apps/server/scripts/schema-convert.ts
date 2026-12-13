@@ -21,7 +21,7 @@ const command = Command.make(
     copiedWith: Flag.String("copied-with").pipe(
       Flag.optional,
       Flag.withDescription(
-        "How the source copy was taken from the original: sqlite-backup or vacuum-into.",
+        "How the source copy was taken from the original: sqlite-backup or vacuum-into. empty-file, which the preflight takes for a zero-byte database, is refused: there is nothing to convert.",
       ),
     ),
   },
@@ -33,7 +33,7 @@ const command = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Writes a new, verified database. Takes only a disposable copy, never a live database; creates -wal/-shm files beside a WAL one.",
+    "Writes a new, verified database. Takes only a disposable copy, never a live database. SQLite reads a private copy of it.",
   ),
 );
 

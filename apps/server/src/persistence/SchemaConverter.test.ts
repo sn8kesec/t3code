@@ -36,6 +36,9 @@ import oldChief126Json from "./SchemaManifest.old-chief-126.json" with { type: "
 import { inspectSchema, SchemaManifest, verifyAgainstManifest } from "./SchemaManifest.ts";
 
 const decodeManifest = Schema.decodeSync(SchemaManifest);
+const decodeReport = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ variant: Schema.String, schemaDigest: Schema.String })),
+);
 const candidate = decodeManifest(manifestJson);
 
 const isRefused = Schema.is(SchemaConversionRefusedError);
@@ -133,6 +136,20 @@ const TAKEN_SUFFIXES = [
   ".partial-journal",
 ];
 
+const CONVERT_SCRIPT = new URL("../../scripts/schema-convert.ts", import.meta.url).pathname;
+
+const convertCommand = (source: string, destination: string, copiedWith: string) =>
+  ChildProcess.make(
+    process.execPath,
+    [CONVERT_SCRIPT, source, destination, "--copied-with", copiedWith],
+    { stderr: "ignore" },
+  );
+
+const modeOf = Effect.fn("modeOf")(function* (filePath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  return (yield* fs.stat(filePath)).mode & 0o777;
+});
+
 const testLayer = Layer.merge(NodeServices.layer, NodeCrypto.layerDigest);
 
 it.layer(testLayer)("schema converter", (it) => {
@@ -191,6 +208,7 @@ it.layer(testLayer)("schema converter", (it) => {
       assert.strictEqual(report.schemaDigest, candidate.digest);
       assert.strictEqual(report.tables.length, Object.keys(CONVERTIBLE_TABLES[variant]).length + 1);
       assert.strictEqual(yield* bytesOf(source), before);
+      assert.strictEqual(yield* modeOf(destination), 0o600);
       assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
         "converted.sqlite",
         "source.sqlite",
@@ -281,6 +299,162 @@ it.layer(testLayer)("schema converter", (it) => {
     }),
   );
 
+  it.effect("converts from the command line into an owner-only database", () =>
+    Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const { source, destination, copiedWith } = yield* workspace("old-.23");
+
+      const stdout = yield* spawner.string(convertCommand(source, destination, copiedWith));
+
+      const report = yield* decodeReport(stdout);
+      assert.strictEqual(report.variant, "old-chief-126");
+      assert.strictEqual(report.schemaDigest, candidate.digest);
+      assert.strictEqual(yield* modeOf(destination), 0o600);
+      assert.deepStrictEqual(readRows(destination, "SELECT id FROM chief_inbox_entries"), [
+        { id: 101n },
+        { id: 102n },
+        { id: 103n },
+      ]);
+    }),
+  );
+
+  it.effect("never opens the source, so the files beside it stay as they are", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { directory, source, destination, copiedWith } = yield* workspace("old-.23");
+      const db = new NodeSqlite.DatabaseSync(source);
+      // A WAL database is the one SQLite would map -shm for.
+      db.exec("PRAGMA journal_mode = WAL");
+      db.close();
+      yield* fs.writeFileString(`${source}-shm`, "somebody else's bytes");
+      const before = [yield* bytesOf(source), yield* bytesOf(`${source}-shm`)];
+
+      yield* convertDatabase({ source, destination, copiedWith });
+
+      assert.deepStrictEqual([yield* bytesOf(source), yield* bytesOf(`${source}-shm`)], before);
+      assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
+        "converted.sqlite",
+        "source.sqlite",
+        "source.sqlite-shm",
+      ]);
+    }),
+  );
+
+  it.effect("finds the log of a symlinked source beside its target", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { directory, source, destination, copiedWith } = yield* workspace("old-.22");
+      const writer = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeSqlite.DatabaseSync(source)),
+        (db) => Effect.sync(() => db.close()),
+      );
+      writer.exec(
+        "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; SELECT 1 FROM sqlite_schema",
+      );
+      addEdgeRows(source);
+      const link = `${directory}/link.sqlite`;
+      yield* fs.symlink(source, link);
+
+      yield* convertDatabase({ source: link, destination, copiedWith });
+
+      assert.deepStrictEqual(
+        readRows(destination, "SELECT effect_id FROM orchestration_v2_effect_outbox"),
+        [{ effect_id: "effect:pending" }],
+      );
+    }),
+  );
+
+  it.effect.each(["-wal", "-shm", "-journal", "-WAL"])(
+    "refuses a destination at the source's %s name",
+    (suffix) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { directory, source, copiedWith } = yield* workspace("main-123");
+        // Reached through a symlinked directory, so the names differ as strings.
+        yield* fs.symlink(directory, `${directory}/alias`);
+        const destination = `${directory}/alias/source.sqlite${suffix}`;
+
+        const error = yield* Effect.flip(convertDatabase({ source, destination, copiedWith }));
+
+        assert.isTrue(isFailed(error), String(error));
+        assert.include(String(error), "source's own file names");
+        assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
+          "alias",
+          "source.sqlite",
+        ]);
+      }),
+  );
+
+  it.effect("refuses a source with an unfinished transaction beside it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { directory, source, destination, copiedWith } = yield* workspace("main-123");
+      yield* fs.writeFileString(`${source}-journal`, "half a transaction");
+
+      const error = yield* Effect.flip(convertDatabase({ source, destination, copiedWith }));
+
+      assert.isTrue(isFailed(error), String(error));
+      assert.strictEqual(yield* fs.readFileString(`${source}-journal`), "half a transaction");
+      yield* assertNothingWritten(directory);
+    }),
+  );
+
+  // More rows than a page in a WITHOUT ROWID table, and more bytes than a page in another.
+  it.effect.each([
+    ["none", undefined],
+    [
+      "orchestration_v2_projection_turn_item_counts",
+      "UPDATE orchestration_v2_projection_turn_item_counts SET item_count = 2 WHERE run_key = 'run-2499'",
+    ],
+    [
+      "orchestration_v2_effect_outbox",
+      "UPDATE orchestration_v2_effect_outbox SET last_error = 'x' WHERE effect_id = 'large-4'",
+    ],
+  ] as const)("compares every page, with a change in %s", ([table, change]) =>
+    Effect.gen(function* () {
+      const { source, destination, copiedWith } = yield* workspace("main-123");
+      const db = new NodeSqlite.DatabaseSync(source);
+      db.exec(`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
+        INSERT INTO orchestration_v2_projection_turn_item_counts (thread_id, run_key, item_count)
+        SELECT 'thread' || char(0) || 'nul', 'run-' || i, 1 FROM n;
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4)
+        INSERT INTO orchestration_v2_effect_outbox
+          (effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+           created_at, updated_at)
+        SELECT 'large-' || i, 'c', 't', 'x', printf('%.*c', 5000000, 'a'), 'pending', 'now',
+          'now', 'now' FROM n;
+      `);
+      db.close();
+
+      const result = yield* Effect.result(
+        convertDatabase({
+          source,
+          destination,
+          copiedWith,
+          afterStep: (step, working) =>
+            Effect.sync(() => {
+              if (step !== "transferred" || change === undefined) return;
+              const converted = new NodeSqlite.DatabaseSync(working);
+              converted.exec(change);
+              converted.close();
+            }),
+        }),
+      );
+
+      if (change === undefined) {
+        assert.strictEqual(result._tag, "Success");
+        if (result._tag !== "Success") return;
+        const rows = new Map(result.success.tables.map((entry) => [entry.table, entry.rows]));
+        assert.strictEqual(rows.get("orchestration_v2_projection_turn_item_counts"), 2500);
+        assert.strictEqual(rows.get("orchestration_v2_effect_outbox"), 4);
+      } else {
+        assert.strictEqual(result._tag, "Failure");
+        if (result._tag === "Failure") assert.include(String(result.failure), `${table} differs`);
+      }
+    }),
+  );
+
   it.effect.each([
     ["fresh", "fresh"],
     ["candidate-129", "current"],
@@ -342,19 +516,7 @@ it.layer(testLayer)("schema converter", (it) => {
         const sentinel = `${destination}${suffix}`;
         yield* fs.writeFileString(sentinel, "keep me");
 
-        const exitCode = yield* spawner.exitCode(
-          ChildProcess.make(
-            process.execPath,
-            [
-              new URL("../../scripts/schema-convert.ts", import.meta.url).pathname,
-              source,
-              destination,
-              "--copied-with",
-              copiedWith,
-            ],
-            { stdout: "ignore", stderr: "ignore" },
-          ),
-        );
+        const exitCode = yield* spawner.exitCode(convertCommand(source, destination, copiedWith));
 
         assert.notStrictEqual(Number(exitCode), 0);
         assert.strictEqual(yield* fs.readFileString(sentinel), "keep me");
@@ -435,6 +597,7 @@ it.layer(testLayer)("schema converter", (it) => {
     ],
     ["an invented value", "UPDATE chief_inbox_entries SET report_id = 'x'", "has data"],
     ["a changed schema", "CREATE TABLE stray (a TEXT)", "does not match the pinned candidate"],
+    ["a lost vacuum mode", "PRAGMA auto_vacuum = NONE; VACUUM", "auto_vacuum is not incremental"],
     [
       "a broken reference",
       "INSERT INTO chief_coordination_unrouted_requests VALUES ('gone')",
@@ -483,7 +646,7 @@ it.layer(testLayer)("schema converter", (it) => {
       assert.strictEqual(steps.length, Object.keys(CONVERTIBLE_TABLES["old-chief-126"]).length + 5);
 
       for (const [index, interruptAfter] of steps.entries()) {
-        // Alternate between a crash inside the conversion and an interrupt from outside it.
+        // Alternate between an interrupt and a defect, both raised inside the conversion.
         const stop = index % 2 === 0 ? Effect.interrupt : Effect.die("injected");
         const exit = yield* Effect.exit(
           convertDatabase({
