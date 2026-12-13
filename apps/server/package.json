@@ -33,6 +33,7 @@
     "record:muse-replay": "node scripts/record-muse-msp-replay-fixture.ts",
     "generate": "graphqlgen",
     "schema-manifest": "node scripts/schema-manifest.ts",
+    "schema-preflight": "node scripts/schema-preflight.ts",
     "generate:expo-schema": "node scripts/fetch-expo-schema.ts"
   },
   "dependencies": {

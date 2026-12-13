@@ -23,6 +23,7 @@ import {
 } from "../src/persistence/SchemaManifest.ts";
 import {
   classifySchema,
+  prefixIds,
   refuseCopy,
   SchemaPrefixes,
 } from "../src/persistence/SchemaManifestPreflight.ts";
@@ -61,7 +62,7 @@ export const recordHistories = Effect.fn("recordHistories")(function* (sourceCom
   // main stops at 123, and its migrations are the candidate's first 123.
   const main123 = yield* Effect.gen(function* () {
     let recorded: ObservedSchema | undefined;
-    for (let id = 1; id <= 128; id++) {
+    for (const id of prefixIds) {
       const observed = yield* through(id);
       digests.push({ id, digest: observed.digest });
       if (id === 123) recorded = observed;

@@ -13,7 +13,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import { inspectSchema, ObservedSchema } from "../src/persistence/SchemaManifest.ts";
-import { assertSourcesMatchCommit, exportSchema } from "./schema-manifest.ts";
+import { assertSourcesMatchCommit, exportSchema, recordVariant } from "./schema-manifest.ts";
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("schema export", (it) => {
   it.effect("prints what inspectSchema sees without writing to the file", () =>
@@ -122,6 +122,15 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("schema export
       const second = yield* commit;
       assert.strictEqual(yield* refusal(first), "SchemaManifestSourceError");
       yield* assertSourcesMatchCommit(root, second);
+    }),
+  );
+
+  it.effect("refuses a variant name that could reach another file", () =>
+    Effect.gen(function* () {
+      const error = yield* recordVariant("x/../Migrations.ts#", "0".repeat(40)).pipe(Effect.flip);
+
+      // Not the commit check's refusal: the name has to be rejected before anything else runs.
+      assert.strictEqual(error._tag, "SchemaVariantNameError");
     }),
   );
 

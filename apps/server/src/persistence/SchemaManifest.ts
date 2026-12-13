@@ -130,6 +130,10 @@ const repeated = <A>(values: ReadonlyArray<A>) => [
   ...new Set(values.filter((value, index) => values.indexOf(value) !== index)),
 ];
 
+/** What `observed.digest` should be for its ledger and objects, in the order listed. */
+export const digestObservedSchema = ({ ledger, objects }: Omit<ObservedSchema, "digest">) =>
+  NodeCrypto.createHash("sha256").update(digestInput(ledger, objects)).digest("hex");
+
 export function verifyAgainstManifest(observed: ObservedSchema, manifest: SchemaManifest) {
   const observedObjects = new Map(observed.objects.map((object) => [objectKey(object), object]));
   const expectedKeys = new Set(manifest.objects.map(objectKey));
@@ -169,9 +173,7 @@ export function verifyAgainstManifest(observed: ObservedSchema, manifest: Schema
     ledgerIds: repeated(observed.ledger.map((entry) => entry.id)),
   };
   // The observed digest is only a claim: it and the manifest's must both be what the content hashes to.
-  const contentDigest = NodeCrypto.createHash("sha256")
-    .update(digestInput(observed.ledger, observed.objects))
-    .digest("hex");
+  const contentDigest = digestObservedSchema(observed);
   const digestMismatch = contentDigest !== manifest.digest || contentDigest !== observed.digest;
 
   const matches =

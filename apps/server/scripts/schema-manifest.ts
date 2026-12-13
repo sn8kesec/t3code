@@ -82,8 +82,11 @@ export const exportSchema = Effect.fn("exportSchema")(function* (databasePath: s
   return yield* Schema.encodeEffect(fromJsonStringPretty(ObservedSchema))(observed);
 });
 
-// Rewrites src/persistence/SchemaManifest.json from a fresh in-memory database.
-const generate = Effect.fn("generateSchemaManifest")(function* (sourceCommit: string) {
+// Records this checkout's migrations, run on a fresh in-memory database.
+const writeManifest = Effect.fn("writeSchemaManifest")(function* (
+  fileName: string,
+  sourceCommit: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* assertSourcesMatchCommit(
@@ -98,23 +101,47 @@ const generate = Effect.fn("generateSchemaManifest")(function* (sourceCommit: st
     sourceCommit,
     ...observed,
   });
-  const file = yield* path.fromFileUrl(
-    new URL("../src/persistence/SchemaManifest.json", import.meta.url),
-  );
+  const file = yield* path.fromFileUrl(new URL(`../src/persistence/${fileName}`, import.meta.url));
   yield* fs.writeFileString(file, `${json}\n`);
 });
 
+export class SchemaVariantNameError extends Schema.TaggedError<SchemaVariantNameError>()(
+  "SchemaVariantNameError",
+  { variantName: Schema.String },
+) {
+  override get message(): string {
+    return `A variant name is lowercase words and numbers joined by hyphens, not ${this.variantName}`;
+  }
+}
+
+/**
+ * Writes `SchemaManifest.<name>.json` for an older build. To run it in that build's checkout, copy
+ * this file and src/persistence/SchemaManifest.ts into it; neither counts as a migration source.
+ */
+export const recordVariant = Effect.fn("recordSchemaVariant")(function* (
+  name: string,
+  sourceCommit: string,
+) {
+  // The name goes into a file URL, where "/", ".." or "#" would reach other files.
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))
+    return yield* new SchemaVariantNameError({ variantName: name });
+  yield* writeManifest(`SchemaManifest.${name}.json`, sourceCommit);
+});
+
+const sourceCommitFlag = Flag.String("source-commit").pipe(
+  Flag.withSchema(Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/))),
+  Flag.withDescription("Full commit hash whose migrations are being recorded."),
+);
+
 const command = Command.make("schema-manifest").pipe(
   Command.withSubcommands([
+    Command.make("generate", { sourceCommit: sourceCommitFlag }, ({ sourceCommit }) =>
+      writeManifest("SchemaManifest.json", sourceCommit),
+    ),
     Command.make(
-      "generate",
-      {
-        sourceCommit: Flag.String("source-commit").pipe(
-          Flag.withSchema(Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/))),
-          Flag.withDescription("Full commit hash whose migrations are being recorded."),
-        ),
-      },
-      ({ sourceCommit }) => generate(sourceCommit),
+      "variant",
+      { name: Argument.String("name"), sourceCommit: sourceCommitFlag },
+      ({ name, sourceCommit }) => recordVariant(name, sourceCommit),
     ),
     Command.make("export", { database: Argument.String("database") }, ({ database }) =>
       exportSchema(database).pipe(Effect.flatMap(Console.log)),

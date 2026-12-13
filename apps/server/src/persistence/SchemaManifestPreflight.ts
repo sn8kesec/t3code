@@ -8,7 +8,12 @@ import manifestJson from "./SchemaManifest.json" with { type: "json" };
 import main123Json from "./SchemaManifest.main-123.json" with { type: "json" };
 import oldChief126Json from "./SchemaManifest.old-chief-126.json" with { type: "json" };
 import prefixesJson from "./SchemaManifest.prefixes.json" with { type: "json" };
-import { type ObservedSchema, SchemaManifest, verifyAgainstManifest } from "./SchemaManifest.ts";
+import {
+  digestObservedSchema,
+  type ObservedSchema,
+  SchemaManifest,
+  verifyAgainstManifest,
+} from "./SchemaManifest.ts";
 
 /** What `SchemaManifest.prefixes.json` records: the export digest after each earlier migration. */
 export const SchemaPrefixes = Schema.Struct({
@@ -19,6 +24,8 @@ export const SchemaPrefixes = Schema.Struct({
 const decodeManifest = Schema.decodeSync(SchemaManifest);
 const candidate = decodeManifest(manifestJson);
 const candidateHead = Math.max(...candidate.ledger.map((entry) => entry.id));
+/** Every point an upgrade to the candidate can have stopped at. */
+export const prefixIds = candidate.ledger.map(({ id }) => id).filter((id) => id < candidateHead);
 const prefixDigests = new Map(
   Schema.decodeSync(SchemaPrefixes)(prefixesJson).digests.map(({ id, digest }) => [id, digest]),
 );
@@ -58,7 +65,7 @@ export function refuseCopy(copiedWith: string | undefined): SchemaPreflight | nu
     classification: "untrusted-copy",
     variant: null,
     reasons: [
-      `State that the copy was taken from the original with ${COPY_METHODS.join(" or ")}; got ${copiedWith ?? "nothing"}.`,
+      `State that the copy was taken from the original with ${COPY_METHODS.join(" or ")}; got ${copiedWith || "nothing"}.`,
     ],
     differences: null,
   };
@@ -77,6 +84,8 @@ const describeDifferences = (differences: ReturnType<typeof verifyAgainstManifes
   ...differences.extra.map((object) => `extra ${object}`),
   ...differences.differing.map(({ object, parts }) => `different ${parts.join(", ")}: ${object}`),
   ...differences.duplicates.objects.map((object) => `repeated ${object}`),
+  // Alone when only the order differs.
+  ...(differences.digestMismatch ? ["digest mismatch between the export and the candidate"] : []),
 ];
 
 /** Migrations an older build ran under other ids, and what that leaves the candidate to run. */
@@ -118,8 +127,7 @@ export function classifySchema(
     differences,
   });
 
-  // Held against its own claimed digest, a mismatch means only that the export was altered.
-  if (verifyAgainstManifest(observed, { ...candidate, digest: observed.digest }).digestMismatch) {
+  if (digestObservedSchema(observed) !== observed.digest) {
     return result("unknown", "The export's digest is not the digest of its content.");
   }
   if (observed.ledger.length === 0 && observed.objects.length === 0) {

@@ -18,7 +18,12 @@ import { runMigrations } from "../src/persistence/Migrations.ts";
 import main123Json from "../src/persistence/SchemaManifest.main-123.json" with { type: "json" };
 import oldChief126Json from "../src/persistence/SchemaManifest.old-chief-126.json" with { type: "json" };
 import prefixesJson from "../src/persistence/SchemaManifest.prefixes.json" with { type: "json" };
-import { inspectSchema, ObservedSchema } from "../src/persistence/SchemaManifest.ts";
+import manifestJson from "../src/persistence/SchemaManifest.json" with { type: "json" };
+import {
+  digestObservedSchema,
+  inspectSchema,
+  ObservedSchema,
+} from "../src/persistence/SchemaManifest.ts";
 import { classifySchema } from "../src/persistence/SchemaManifestPreflight.ts";
 import { preflightFile, recordHistories } from "./schema-preflight.ts";
 
@@ -183,6 +188,24 @@ it.layer(testLayer)("schema preflight", (it) => {
     }),
   );
 
+  it.effect("gives a reason when only the order differs from the candidate", () =>
+    Effect.gen(function* () {
+      const observed = yield* synthetic(undefined);
+      const objects = observed.objects.toReversed();
+      const reordered = { ...observed, objects };
+
+      const result = classifySchema(
+        { ...reordered, digest: digestObservedSchema(reordered) },
+        trusted,
+      );
+
+      assert.strictEqual(result.classification, "unknown");
+      assert.deepStrictEqual(result.reasons.slice(1), [
+        "digest mismatch between the export and the candidate",
+      ]);
+    }),
+  );
+
   it.effect("refuses a copy without a consistent copy method", () =>
     Effect.gen(function* () {
       const observed = yield* synthetic(undefined);
@@ -250,7 +273,12 @@ it.layer(testLayer)("schema preflight", (it) => {
 
       assert.deepStrictEqual(main123, main123Json);
       assert.deepStrictEqual(prefixes, prefixesJson);
-      // Needs that build to recreate: schema-variant.ts old-chief-126 --source-commit <this sha>.
+      const head = Math.max(...manifestJson.ledger.map((entry) => entry.id));
+      assert.deepStrictEqual(
+        prefixes.digests.map((entry) => entry.id),
+        Array.from({ length: head - 1 }, (_, index) => index + 1),
+      );
+      // Needs that build to recreate: schema-manifest.ts variant old-chief-126 --source-commit <sha>.
       assert.strictEqual(oldChief126Json.sourceCommit, "622c6d48e9e818a7d3d3c84f814010c0c13ff328");
     }),
   );
