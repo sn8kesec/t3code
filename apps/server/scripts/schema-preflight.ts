@@ -23,6 +23,7 @@ import {
 } from "../src/persistence/SchemaManifest.ts";
 import {
   classifySchema,
+  isEmptyDatabaseFile,
   prefixIds,
   refuseCopy,
   SchemaPrefixes,
@@ -44,14 +45,17 @@ export const preflightFile = Effect.fn("preflightFile")(function* (
   copiedWith: string | undefined,
 ) {
   // Refused before opening: even a read-only open of a WAL database creates files beside it.
-  const refusal = refuseCopy(copiedWith);
+  const emptyFile = copiedWith === "empty-file" && (yield* isEmptyDatabaseFile(input));
+  const refusal = refuseCopy(copiedWith, { emptyFile });
   if (refusal !== null) return refusal;
   const fs = yield* FileSystem.FileSystem;
-  const json = (yield* isSqliteFile(input))
-    ? yield* exportSchema(input)
-    : yield* fs.readFileString(input);
+  // A zero-byte database has no SQLite header.
+  const json =
+    emptyFile || (yield* isSqliteFile(input))
+      ? yield* exportSchema(input)
+      : yield* fs.readFileString(input);
   const observed = yield* Schema.decodeEffect(fromJsonStringPretty(ObservedSchema))(json);
-  return classifySchema(observed, { copiedWith });
+  return classifySchema(observed, { copiedWith, emptyFile });
 });
 
 /** The recorded histories, built by running the real migrations in memory. */
@@ -109,7 +113,7 @@ const command = Command.make("schema-preflight").pipe(
         copiedWith: Flag.String("copied-with").pipe(
           Flag.optional,
           Flag.withDescription(
-            "How the copy was taken from the original: sqlite-backup or vacuum-into.",
+            "How the copy was taken from the original: sqlite-backup or vacuum-into, or empty-file for a zero-byte database.",
           ),
         ),
       },

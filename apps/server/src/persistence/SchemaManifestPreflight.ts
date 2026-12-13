@@ -2,6 +2,8 @@
  * Says which migration history an exported schema has, before anything converts it. Pure: it
  * reads the export and the recorded histories, and classifies anything it cannot place as unknown.
  */
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import manifestJson from "./SchemaManifest.json" with { type: "json" };
@@ -34,7 +36,12 @@ const prefixDigests = new Map(
 const knownVariants = [
   { name: "main-123", manifest: decodeManifest(main123Json) },
   // The .22 and .23 Chief builds, which numbered Chief's migrations 123 to 126.
-  { name: "old-chief-126", manifest: decodeManifest(oldChief126Json) },
+  {
+    name: "old-chief-126",
+    manifest: decodeManifest(oldChief126Json),
+    caveat:
+      "Recorded from the .22 source. The .23 build is source-commit-unverified: its commit 775705b8a9a9 is missing here, and its ledger and schema were read from the installed app.",
+  },
 ];
 
 // A file copy of the database alone can miss committed changes that are still in its WAL.
@@ -58,18 +65,38 @@ export interface SchemaPreflight {
   readonly differences: ReturnType<typeof verifyAgainstManifest> | null;
 }
 
-/** The refusal for a copy the caller cannot vouch for, or null when `copiedWith` is one we take. */
-export function refuseCopy(copiedWith: string | undefined): SchemaPreflight | null {
-  if (copiedWith !== undefined && COPY_METHODS.includes(copiedWith)) return null;
+/**
+ * The refusal for a copy the caller cannot vouch for, or null when `copiedWith` is one we take.
+ * `empty-file` is taken only with `emptyFile`, from `isEmptyDatabaseFile`.
+ */
+export function refuseCopy(
+  copiedWith: string | undefined,
+  { emptyFile = false }: { readonly emptyFile?: boolean } = {},
+): SchemaPreflight | null {
+  if (copiedWith === "empty-file" ? emptyFile : COPY_METHODS.includes(copiedWith ?? ""))
+    return null;
   return {
     classification: "untrusted-copy",
     variant: null,
     reasons: [
-      `State that the copy was taken from the original with ${COPY_METHODS.join(" or ")}; got ${copiedWith || "nothing"}.`,
+      `State that the copy was taken from the original with ${COPY_METHODS.join(" or ")}, or empty-file for a zero-byte database with nothing beside it; got ${copiedWith || "nothing"}.`,
     ],
     differences: null,
   };
 }
+
+/** Zero bytes, with no sidecar holding data: there is nothing a copy could have left behind. */
+export const isEmptyDatabaseFile = Effect.fn("SchemaPreflight.isEmptyDatabaseFile")(function* (
+  filePath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  if (Number((yield* fs.stat(filePath)).size) !== 0) return false;
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecar = `${filePath}${suffix}`;
+    if ((yield* fs.exists(sidecar)) && Number((yield* fs.stat(sidecar)).size) !== 0) return false;
+  }
+  return true;
+});
 
 const entryName = ({ id, name }: { readonly id: number; readonly name: string }) => `${id}_${name}`;
 
@@ -106,9 +133,13 @@ function describeRenumbering(ledger: ObservedSchema["ledger"]) {
 
 export function classifySchema(
   observed: ObservedSchema,
-  { copiedWith }: { readonly copiedWith: string | undefined },
+  {
+    copiedWith,
+    emptyFile = false,
+  }: { readonly copiedWith: string | undefined; readonly emptyFile?: boolean },
 ): SchemaPreflight {
-  const refusal = refuseCopy(copiedWith);
+  const empty = observed.ledger.length === 0 && observed.objects.length === 0;
+  const refusal = refuseCopy(copiedWith, { emptyFile: emptyFile && empty });
   if (refusal !== null) return refusal;
 
   const differences = verifyAgainstManifest(observed, candidate);
@@ -130,7 +161,7 @@ export function classifySchema(
   if (digestObservedSchema(observed) !== observed.digest) {
     return result("unknown", "The export's digest is not the digest of its content.");
   }
-  if (observed.ledger.length === 0 && observed.objects.length === 0) {
+  if (empty) {
     return result("fresh", "No ledger and no schema objects.");
   }
   if (differences.matches) return result("current", "Matches the pinned candidate exactly.");
@@ -142,7 +173,8 @@ export function classifySchema(
     ({ manifest }) => verifyAgainstManifest(observed, manifest).matches,
   );
   if (known !== undefined) {
-    return result("known-upgradable", `Matches ${known.name} exactly.`, known.name);
+    const caveat = "caveat" in known ? ` ${known.caveat}` : "";
+    return result("known-upgradable", `Matches ${known.name} exactly.${caveat}`, known.name);
   }
 
   const head = observed.ledger.at(-1)?.id;
