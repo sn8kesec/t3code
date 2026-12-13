@@ -53,6 +53,10 @@ export const assertSourcesMatchCommit = Effect.fn("assertSourcesMatchCommit")(fu
     ChildProcess.make("git", args, { cwd: repositoryRoot });
   const fail = (detail: string) => new SchemaManifestSourceError({ sourceCommit, detail });
 
+  // `git diff` also accepts a tree, which the manifest must not record as a commit.
+  const type = yield* spawner.string(git("--no-replace-objects", "cat-file", "-t", sourceCommit));
+  if (type.trim() !== "commit") return yield* fail("it is not a commit here.");
+
   // 1 means they differ; anything above means git could not compare, as with an unknown commit.
   const diff = Number(
     yield* spawner.exitCode(git("diff", "--quiet", sourceCommit, "--", ...MIGRATION_SOURCES)),
@@ -114,6 +118,10 @@ const command = Command.make("schema-manifest").pipe(
     ),
     Command.make("export", { database: Argument.String("database") }, ({ database }) =>
       exportSchema(database).pipe(Effect.flatMap(Console.log)),
+    ).pipe(
+      Command.withDescription(
+        "Takes only a disposable copy, made from the original with the SQLite backup API or VACUUM INTO (a copy of the main file alone is unsafe). Creates -wal/-shm files beside a WAL database.",
+      ),
     ),
   ]),
 );

@@ -107,6 +107,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("schema export
       const first = yield* commit;
 
       yield* assertSourcesMatchCommit(root, first);
+      const tree = (yield* git("rev-parse", `${first}^{tree}`)).trim();
+      assert.strictEqual(yield* refusal(tree), "SchemaManifestSourceError");
       assert.strictEqual(yield* refusal("0".repeat(40)), "SchemaManifestSourceError");
 
       const untracked = path.join(folder, "002_Second.ts");
