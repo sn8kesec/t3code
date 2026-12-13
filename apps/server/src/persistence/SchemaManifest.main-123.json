@@ -1,0 +1,7494 @@
+{
+  "sourceCommit": "76377abaca8157fe2cf79d7dccdd0c6f0664b8fe",
+  "digest": "4876c09b399e5a1f67da5f764c558c18de5eeaa807e8c6084283814fe951a770",
+  "ledger": [
+    {
+      "id": 1,
+      "name": "OrchestrationEvents"
+    },
+    {
+      "id": 2,
+      "name": "OrchestrationCommandReceipts"
+    },
+    {
+      "id": 3,
+      "name": "CheckpointDiffBlobs"
+    },
+    {
+      "id": 4,
+      "name": "ProviderSessionRuntime"
+    },
+    {
+      "id": 5,
+      "name": "Projections"
+    },
+    {
+      "id": 6,
+      "name": "ProjectionThreadSessionRuntimeModeColumns"
+    },
+    {
+      "id": 7,
+      "name": "ProjectionThreadMessageAttachments"
+    },
+    {
+      "id": 8,
+      "name": "ProjectionThreadActivitySequence"
+    },
+    {
+      "id": 9,
+      "name": "ProviderSessionRuntimeMode"
+    },
+    {
+      "id": 10,
+      "name": "ProjectionThreadsRuntimeMode"
+    },
+    {
+      "id": 11,
+      "name": "OrchestrationThreadCreatedRuntimeMode"
+    },
+    {
+      "id": 12,
+      "name": "ProjectionThreadsInteractionMode"
+    },
+    {
+      "id": 13,
+      "name": "ProjectionThreadProposedPlans"
+    },
+    {
+      "id": 14,
+      "name": "ProjectionThreadProposedPlanImplementation"
+    },
+    {
+      "id": 15,
+      "name": "ProjectionTurnsSourceProposedPlan"
+    },
+    {
+      "id": 16,
+      "name": "CanonicalizeModelSelections"
+    },
+    {
+      "id": 17,
+      "name": "ProjectionThreadsArchivedAt"
+    },
+    {
+      "id": 18,
+      "name": "ProjectionThreadsArchivedAtIndex"
+    },
+    {
+      "id": 19,
+      "name": "ProjectionSnapshotLookupIndexes"
+    },
+    {
+      "id": 20,
+      "name": "AuthAccessManagement"
+    },
+    {
+      "id": 21,
+      "name": "AuthSessionClientMetadata"
+    },
+    {
+      "id": 22,
+      "name": "AuthSessionLastConnectedAt"
+    },
+    {
+      "id": 23,
+      "name": "ProjectionThreadShellSummary"
+    },
+    {
+      "id": 24,
+      "name": "BackfillProjectionThreadShellSummary"
+    },
+    {
+      "id": 25,
+      "name": "CleanupInvalidProjectionPendingApprovals"
+    },
+    {
+      "id": 26,
+      "name": "CanonicalizeModelSelectionOptions"
+    },
+    {
+      "id": 27,
+      "name": "ProviderSessionRuntimeInstanceId"
+    },
+    {
+      "id": 28,
+      "name": "ProjectionThreadSessionInstanceId"
+    },
+    {
+      "id": 29,
+      "name": "ProjectionThreadDetailOrderingIndexes"
+    },
+    {
+      "id": 30,
+      "name": "ProjectionThreadShellArchiveIndexes"
+    },
+    {
+      "id": 31,
+      "name": "AuthAuthorizationScopes"
+    },
+    {
+      "id": 32,
+      "name": "AuthPairingProofKeyThumbprint"
+    },
+    {
+      "id": 33,
+      "name": "ProjectionThreadsSettled"
+    },
+    {
+      "id": 34,
+      "name": "ProjectionThreadsSnoozed"
+    },
+    {
+      "id": 35,
+      "name": "ProjectionThreadTitleRegeneration"
+    },
+    {
+      "id": 36,
+      "name": "ProjectionThreadsPinned"
+    },
+    {
+      "id": 37,
+      "name": "ProjectionTurnsKeysetIndex"
+    },
+    {
+      "id": 38,
+      "name": "ProjectionThreadsPinOrderKey"
+    },
+    {
+      "id": 39,
+      "name": "ProjectionProjectsDefaultThreadEnvMode"
+    },
+    {
+      "id": 40,
+      "name": "ProjectionProjectFaviconPath"
+    },
+    {
+      "id": 41,
+      "name": "AuthSessionClientConnection"
+    },
+    {
+      "id": 42,
+      "name": "ProjectionThreadLinkedPullRequest"
+    },
+    {
+      "id": 43,
+      "name": "ProjectionThreadsUnsettledAt"
+    },
+    {
+      "id": 44,
+      "name": "ClearAutomaticProjectModelDefaults"
+    },
+    {
+      "id": 45,
+      "name": "ProjectionProjectsAutoPull"
+    },
+    {
+      "id": 46,
+      "name": "RepairAutomaticSettlementTimestamps"
+    },
+    {
+      "id": 47,
+      "name": "ProjectionProjectIcon"
+    },
+    {
+      "id": 48,
+      "name": "ProjectionThreadBranchPullRequest"
+    },
+    {
+      "id": 49,
+      "name": "ProjectionThreadsActiveOrderKey"
+    },
+    {
+      "id": 50,
+      "name": "ProjectionThreadPullRequests"
+    },
+    {
+      "id": 51,
+      "name": "ProjectionThreadMessageContext"
+    },
+    {
+      "id": 52,
+      "name": "ProjectionThreadTitleState"
+    },
+    {
+      "id": 53,
+      "name": "PullRequestFilesViewed"
+    },
+    {
+      "id": 54,
+      "name": "ProjectionThreadsAutoSettleDisabledAt"
+    },
+    {
+      "id": 55,
+      "name": "OrchestrationV2"
+    },
+    {
+      "id": 56,
+      "name": "RemoveRedundantProjectionIndexes"
+    },
+    {
+      "id": 57,
+      "name": "ScheduledTaskWebhooks"
+    },
+    {
+      "id": 58,
+      "name": "WebhookRelayDeliveries"
+    },
+    {
+      "id": 59,
+      "name": "McpAppModelContext"
+    },
+    {
+      "id": 60,
+      "name": "ThreadSnapshotWindowIndexes"
+    },
+    {
+      "id": 61,
+      "name": "PullRequestReviewGuides"
+    },
+    {
+      "id": 62,
+      "name": "ThreadFailureLookupIndex"
+    },
+    {
+      "id": 63,
+      "name": "DropUnusedV1Projections"
+    },
+    {
+      "id": 64,
+      "name": "CanonicalizeThreadPullRequestLinks"
+    },
+    {
+      "id": 65,
+      "name": "CodexUsageNativeTurnIndex"
+    },
+    {
+      "id": 66,
+      "name": "RepairClientSettlementTimestamps"
+    },
+    {
+      "id": 67,
+      "name": "WebhookDedupe"
+    },
+    {
+      "id": 68,
+      "name": "ShellStopRequestIndex"
+    },
+    {
+      "id": 69,
+      "name": "ThreadMessageSearch"
+    },
+    {
+      "id": 70,
+      "name": "PeerLinks"
+    },
+    {
+      "id": 71,
+      "name": "PeerLinkFence"
+    },
+    {
+      "id": 72,
+      "name": "WaitingLinkRequestIndex"
+    },
+    {
+      "id": 73,
+      "name": "ActiveTurnItemIndexes"
+    },
+    {
+      "id": 74,
+      "name": "ExcludeAttachmentPlaceholdersFromSearch"
+    },
+    {
+      "id": 75,
+      "name": "SubagentDeliveryState"
+    },
+    {
+      "id": 76,
+      "name": "ProjectionProjectsPinArchive"
+    },
+    {
+      "id": 77,
+      "name": "RepairBooleanSettledOverride"
+    },
+    {
+      "id": 78,
+      "name": "DropOrchestrationEventCorrelationIndex"
+    },
+    {
+      "id": 79,
+      "name": "DelegatedRecoveryIndexes"
+    },
+    {
+      "id": 80,
+      "name": "ScheduledTaskThreadMode"
+    },
+    {
+      "id": 81,
+      "name": "ProjectionMessageSearchText"
+    },
+    {
+      "id": 82,
+      "name": "TurnItemConversationIndex"
+    },
+    {
+      "id": 83,
+      "name": "CommandReadIndexes"
+    },
+    {
+      "id": 84,
+      "name": "LastExecutedRunIndex"
+    },
+    {
+      "id": 85,
+      "name": "TurnItemCounts"
+    },
+    {
+      "id": 86,
+      "name": "QueuedTurnInputIndex"
+    },
+    {
+      "id": 87,
+      "name": "ProjectionProjectsCustomTitle"
+    },
+    {
+      "id": 88,
+      "name": "TurnItemTypeStatusIndex"
+    },
+    {
+      "id": 89,
+      "name": "ShellThreadReadIndexes"
+    },
+    {
+      "id": 90,
+      "name": "AuthConnectDevices"
+    },
+    {
+      "id": 91,
+      "name": "AuthConnectDeniedRequests"
+    },
+    {
+      "id": 92,
+      "name": "QueuedTurnInputIndexJsonValid"
+    },
+    {
+      "id": 93,
+      "name": "ProviderTurnAttemptIndex"
+    },
+    {
+      "id": 94,
+      "name": "TurnItemMessageOrdinalIndex"
+    },
+    {
+      "id": 95,
+      "name": "TurnItemInlineWorkOutput"
+    },
+    {
+      "id": 96,
+      "name": "RepairStaleTitleRegeneration"
+    },
+    {
+      "id": 97,
+      "name": "IssueTrackerBindings"
+    },
+    {
+      "id": 98,
+      "name": "ActiveShellIndexIndexes"
+    },
+    {
+      "id": 99,
+      "name": "BackgroundRecoveryIndexes"
+    },
+    {
+      "id": 100,
+      "name": "TurnStartReadIndexes"
+    },
+    {
+      "id": 101,
+      "name": "DelegatedTaskReadIndexes"
+    },
+    {
+      "id": 102,
+      "name": "ThreadItemCounts"
+    },
+    {
+      "id": 103,
+      "name": "IssueTrackerAdditionalScopes"
+    },
+    {
+      "id": 104,
+      "name": "ProjectionProjectsTrackedFolders"
+    },
+    {
+      "id": 105,
+      "name": "TaskFolders"
+    },
+    {
+      "id": 106,
+      "name": "WorktreePathKeyIndex"
+    },
+    {
+      "id": 107,
+      "name": "DeferredSlashCommandIndex"
+    },
+    {
+      "id": 108,
+      "name": "AgentFeedback"
+    },
+    {
+      "id": 109,
+      "name": "IssueTrackerAccounts"
+    },
+    {
+      "id": 110,
+      "name": "Workflows"
+    },
+    {
+      "id": 111,
+      "name": "SupersededRunAttemptIndex"
+    },
+    {
+      "id": 112,
+      "name": "LayoutCommandApprovals"
+    },
+    {
+      "id": 113,
+      "name": "WorkflowSkippedRuns"
+    },
+    {
+      "id": 114,
+      "name": "WorkflowRunIndexes"
+    },
+    {
+      "id": 115,
+      "name": "WorkflowRunTags"
+    },
+    {
+      "id": 116,
+      "name": "ForkHistoryMembership"
+    },
+    {
+      "id": 117,
+      "name": "WorkflowMailSender"
+    },
+    {
+      "id": 118,
+      "name": "WorkflowPools"
+    },
+    {
+      "id": 119,
+      "name": "WorkflowRunSubject"
+    },
+    {
+      "id": 120,
+      "name": "PeerLinkReachabilityErrors"
+    },
+    {
+      "id": 121,
+      "name": "ProjectLeads"
+    },
+    {
+      "id": 122,
+      "name": "ChiefInbox"
+    },
+    {
+      "id": 123,
+      "name": "ProjectAssociations"
+    }
+  ],
+  "objects": [
+    {
+      "type": "index",
+      "name": "agent_feedback_run_idx",
+      "table": "agent_feedback",
+      "sha256": "7328da7d2e63d708447c65f71d8ec2ced9d8a3142d69ffeb103ea830a19622ea"
+    },
+    {
+      "type": "index",
+      "name": "chief_inbox_entries_by_thread",
+      "table": "chief_inbox_entries",
+      "sha256": "37d38bfbce08694934420370dc3a4bdd1b6b5481b80f2050238965752412ac67"
+    },
+    {
+      "type": "index",
+      "name": "chief_inbox_read_expiry",
+      "table": "chief_inbox_entries",
+      "sha256": "9bd48cfb6df032164e8ab2d722052732221ec8c201dd808e19d00f911ed08415"
+    },
+    {
+      "type": "index",
+      "name": "chief_inbox_unread_by_thread",
+      "table": "chief_inbox_entries",
+      "sha256": "69408a94c31a855fb7ce1310954732ecdc9b7ed8b86a0e9a61f1d1a1529acf51"
+    },
+    {
+      "type": "index",
+      "name": "idx_auth_pairing_links_active",
+      "table": "auth_pairing_links",
+      "sha256": "37072e305f5e95689bfa3353bb02c796b2a35608d489efd4c4004517f59f7d38"
+    },
+    {
+      "type": "index",
+      "name": "idx_auth_sessions_active",
+      "table": "auth_sessions",
+      "sha256": "ae53a1b634d9781b9ec180d04c63c12c9e3989c42bdcee70901bd84b7c389038"
+    },
+    {
+      "type": "index",
+      "name": "idx_orch_command_receipts_aggregate",
+      "table": "orchestration_command_receipts",
+      "sha256": "96108b98e02a8d56139fd98b0c7501d54c7f6e0ea138bfeb19061d4ccc66feb9"
+    },
+    {
+      "type": "index",
+      "name": "idx_orch_command_receipts_sequence",
+      "table": "orchestration_command_receipts",
+      "sha256": "64326669953c01f25a907a1284b98602e211a148dddb797bff80444fcd1e889b"
+    },
+    {
+      "type": "index",
+      "name": "idx_orch_events_command_id",
+      "table": "orchestration_events",
+      "sha256": "e49348981e3b8e777dada024e6ee539a9c35e0399193ca4a9d7fb6e37210fe31"
+    },
+    {
+      "type": "index",
+      "name": "idx_orch_events_stream_sequence",
+      "table": "orchestration_events",
+      "sha256": "50f43b15e78055e53d85a9cc94c76f3d4ffb5d8c6634146b320e55526d8da9dc"
+    },
+    {
+      "type": "index",
+      "name": "idx_orch_events_stream_version",
+      "table": "orchestration_events",
+      "sha256": "76762a6d8122cf015b46ee146e7c3fa286caaf8e92a368d05987c24a90a51b83"
+    },
+    {
+      "type": "index",
+      "name": "idx_orchestration_events_agent_stream_sequence",
+      "table": "orchestration_events",
+      "sha256": "37d79f77ba42dd383fdd42b0370bb03fc84b40a9a25e373da53866469078fd0e"
+    },
+    {
+      "type": "index",
+      "name": "idx_orchestration_events_application_high_water",
+      "table": "orchestration_events",
+      "sha256": "a1231c5008187baa4dcece78bdd81bbc56137687538241a5a09a84abd78cbc24"
+    },
+    {
+      "type": "index",
+      "name": "idx_orchestration_events_application_sequence",
+      "table": "orchestration_events",
+      "sha256": "587525ca8ed023a0f8ca0c97bcacdbdb745fa4fd815df5333056e862e990eaba"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_projects_updated_at",
+      "table": "projection_projects",
+      "sha256": "3c1075fc0e6497e4766a12dc6b59dedbe8222d5ad2c3aff8728539ec30b831b6"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_projects_workspace_root_deleted_at",
+      "table": "projection_projects",
+      "sha256": "b266af603562f7e7f7f04a89b47d504945a8531e6e2d1544527b372687b4a1a2"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_thread_messages_thread_created_id",
+      "table": "projection_thread_messages",
+      "sha256": "9a83ef44893cb92f17fdbc668150efdda29dfa7133111f73858e8adf1241acdf"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_thread_pull_requests_pr",
+      "table": "projection_thread_pull_requests",
+      "sha256": "bbd2e53823bd454fe480c61cb4c300f24945045291fadb3ded5e48d8b8015a96"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_thread_sessions_instance",
+      "table": "projection_thread_sessions",
+      "sha256": "f5652d1d0f2aa50f40441bfd777b35dfe0dc3262124e75de13e4de8dda9e0d9c"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_thread_sessions_provider_session",
+      "table": "projection_thread_sessions",
+      "sha256": "785735be9c2dd07659e0dd5bfc77647aa5f656f8b1e9158598c18f365206fac8"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_threads_project_archived_at",
+      "table": "projection_threads",
+      "sha256": "61b5cab2e1d41536ae98b3b80a44d837384406bb01c6247a7b56cf3b8bea261a"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_threads_project_deleted_created",
+      "table": "projection_threads",
+      "sha256": "fedba5511e615b2f40f604e2a439e31e1dc1e9e8cac0853489d6d261a454cb2b"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_threads_shell_active",
+      "table": "projection_threads",
+      "sha256": "b371572897c60ae0946294a98bf0dac0d3b0e925eb98b231ffc9d7dd756b3277"
+    },
+    {
+      "type": "index",
+      "name": "idx_projection_threads_shell_archived",
+      "table": "projection_threads",
+      "sha256": "f26e4cb627f2e672c805b670ec77b0985a71bad2544bf687dd1f4d19d364a8ec"
+    },
+    {
+      "type": "index",
+      "name": "idx_provider_session_runtime_instance",
+      "table": "provider_session_runtime",
+      "sha256": "5f4cd71d8403d2f7e0a28a9cc8ca5292be31d7225508cb2789a01db8179eb75f"
+    },
+    {
+      "type": "index",
+      "name": "idx_provider_session_runtime_provider",
+      "table": "provider_session_runtime",
+      "sha256": "1ea47cc6eccaac4646938ab3a935e3ae6dd39c0a116569e2cc9fc70c66137dd0"
+    },
+    {
+      "type": "index",
+      "name": "idx_provider_session_runtime_status",
+      "table": "provider_session_runtime",
+      "sha256": "edded411dcdc0e8b65a48ae7699d5deab832286eb56922d80b0a1ae6506ef62a"
+    },
+    {
+      "type": "index",
+      "name": "idx_scheduled_task_webhook_deliveries_task",
+      "table": "scheduled_task_webhook_deliveries",
+      "sha256": "781296844d79d2da5386c0e4656b4e3a4644cdeefe03e2dfa5e59e083ffb1f33"
+    },
+    {
+      "type": "index",
+      "name": "idx_scheduled_task_webhook_relay_deliveries_seen",
+      "table": "scheduled_task_webhook_relay_deliveries",
+      "sha256": "cb6be9582106311dca697c9cf4c1fddc017ba71c04f5b200b399b264e89d05ab"
+    },
+    {
+      "type": "index",
+      "name": "idx_scheduled_tasks_due",
+      "table": "scheduled_tasks",
+      "sha256": "5d30f9e7afd9a2c639318e6255c85c2e409f59077b9e15315a5258b38998cbd8"
+    },
+    {
+      "type": "index",
+      "name": "idx_scheduled_tasks_project",
+      "table": "scheduled_tasks",
+      "sha256": "3fd06100cdd5a3906090c0c27e4db6d6b872d268bc06ad380a9b7ed2ee6c243d"
+    },
+    {
+      "type": "index",
+      "name": "idx_task_folders_real_root",
+      "table": "task_folders",
+      "sha256": "0076906b6aecebbd67532f05f278e30f707404d09ed7e2386bf31a08ef6341fa"
+    },
+    {
+      "type": "index",
+      "name": "idx_webhook_pending_due",
+      "table": "scheduled_task_webhook_pending",
+      "sha256": "357b3266e58a81fa17882ea10ed45a87f76b2bbd18495a7c3c2cb88c716ab064"
+    },
+    {
+      "type": "index",
+      "name": "idx_webhook_pending_key",
+      "table": "scheduled_task_webhook_pending",
+      "sha256": "ed5cb02f97eb215cf0f144d9c3510291716ad28d35eec986b5be4afc512227ac"
+    },
+    {
+      "type": "index",
+      "name": "idx_webhook_replay_delivery",
+      "table": "scheduled_task_webhook_replay_keys",
+      "sha256": "04737bbf9858a424b87477a15407cde92929bbad03758cbaf63327fa0ea83f38"
+    },
+    {
+      "type": "index",
+      "name": "idx_webhook_replay_expiry",
+      "table": "scheduled_task_webhook_replay_keys",
+      "sha256": "6eafc8bee95bd7cfbf944ae18c5aa8e2273d37a8b8602ef0805028c54a44dff9"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_events_v2_created_threads_idx",
+      "table": "orchestration_events",
+      "sha256": "3bd1f18d76d4774bd6ca80ea20a065dbb53b39401c656ed0bcd7b10eb8555183"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_command_receipts_thread_sequence_idx",
+      "table": "orchestration_v2_command_receipts",
+      "sha256": "38498c48ed89199d4b0d058ee606c26fa5eb47f96c3540cf728330c04add869a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_effect_outbox_claim_idx",
+      "table": "orchestration_v2_effect_outbox",
+      "sha256": "23879345fe11e6f3119e390f12c91c7dcfd22eae4996688c50acfe663c69a1ae"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_effect_outbox_command_idx",
+      "table": "orchestration_v2_effect_outbox",
+      "sha256": "3a3b5d251724efe0e916be49dff1ed7b321d645f57949f42cd9f6e480529d768"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_effect_outbox_thread_status_idx",
+      "table": "orchestration_v2_effect_outbox",
+      "sha256": "175affc80a9eee606528fd19b89cc6eef4080889c6c5d005337e1e648a96ced3"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_command_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "d19c272e13c431eb80b4b8c5ede7db1d256047664b444dae1fbc78831245fadc"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_instance_sequence_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "53c9e8a512c19f7667cc6da5a72eeab09cb810db86039b8bc27f0c8d21ab7c43"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_node_sequence_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "826c4ec14fc877ce1ea72eb594dcba1bf63d8c011d1d5118ce50ebde4ad03967"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_raw_event_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "1b0174ebec252e35b33af713f50712a6cdddf72b3de1c096895b1fb8cb0c9a6b"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_run_sequence_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "dcf37816cad19f46d067a0a58fc214f598498ecd2ae900559d9e25734b13fc03"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_thread_sequence_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "d0b8b87b7ab2e6ddc08e6499dec53c9116fd442e850d6028047aa6a43fef6997"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_events_thread_type_sequence_idx",
+      "table": "orchestration_v2_events",
+      "sha256": "aac8d80336fd8c35b0f22559e4174c02a40bc1122d184e8e5ed81bd0e8609a56"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_legacy_imports_pending_transcript_idx",
+      "table": "orchestration_v2_legacy_imports",
+      "sha256": "b544312a1789fd866fcfd55242c295b853ade578cfd8383027d63224de2c6a9e"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_checkpoint_scopes_parent_idx",
+      "table": "orchestration_v2_projection_checkpoint_scopes",
+      "sha256": "5ab4503167ce639d0fa0627af63898cbd179c3613f8035055dc0bbbf304c211a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_checkpoint_scopes_thread_idx",
+      "table": "orchestration_v2_projection_checkpoint_scopes",
+      "sha256": "18d7e56ab72a0b2f5eb25f82909154c288b206a386a399a14ae5ab28147d300d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_checkpoints_parent_idx",
+      "table": "orchestration_v2_projection_checkpoints",
+      "sha256": "20e834ede608d60d2dee3af3189adf215c017221fba4594686b0312c6bf2f2a2"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_checkpoints_scope_ordinal_idx",
+      "table": "orchestration_v2_projection_checkpoints",
+      "sha256": "e4f8343b2ca024e9dabbb400371ceb7ba093548d57ec3fff049ad4e8f139e6c6"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_checkpoints_thread_idx",
+      "table": "orchestration_v2_projection_checkpoints",
+      "sha256": "681a0d7856b0fa4bdd96a5a017d382abde141bbda164ac72b9d681e1be8ae320"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_context_handoffs_target_run_idx",
+      "table": "orchestration_v2_projection_context_handoffs",
+      "sha256": "8af2c77e3c4ad3678ec15789b7a024f1126e7f6f7b49c69d6839ff486b53b665"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_context_handoffs_thread_idx",
+      "table": "orchestration_v2_projection_context_handoffs",
+      "sha256": "8ee497f27d957062a5985931cbe3d174ae0bc37aa13a367ce68d9f62eedba426"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_context_transfers_fork_idx",
+      "table": "orchestration_v2_projection_context_transfers",
+      "sha256": "a3ceb3636f4d9f3d51d3317a55ce810a0c368e79b6b440b98849ad236647fc78"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_context_transfers_source_thread_status_idx",
+      "table": "orchestration_v2_projection_context_transfers",
+      "sha256": "e8875d2ff6c26bd42408a4c3dd68d77aedff81eb21d242b2b33c9460be0b4e1f"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_context_transfers_target_run_idx",
+      "table": "orchestration_v2_projection_context_transfers",
+      "sha256": "91e684f6424e9d22d3468c84bd0d1ebf3351aa6daee57bbeb311da6b999a935e"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_context_transfers_target_thread_idx",
+      "table": "orchestration_v2_projection_context_transfers",
+      "sha256": "c28efb96219f6286b60320137ba054d41f1dc219b8c4b32fa28a0be2c74a742e"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_messages_deferred_command_idx",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "01669791f11f29fa3d643520970cb9d2e06484d613c46ff91bf43331a6db91bb"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_messages_delegated_task_idx",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "dca84a2a834f0085962a324a77bd57e881be38bada0ade9b53d9b76e3e4696f1"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_messages_latest_user_idx",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "89968b9da8e36a2d361bff60fb4693d9b6127015bdbc8514794d3cab4afac4d1"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_messages_node_idx",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "95f27f24ad2d5a82830e509c86f6076151b67f29a3025c2b69fe5d4fb915a066"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_messages_run_idx",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "72c6d36e103f5b5587f445037701b998e0bdc607817c11f89243d35c206aeb23"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_messages_thread_created_idx",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "2f30d6cec5683664210e34aec8a7b89a90c5b6b621195cb29fc4163f3c983627"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_nodes_live_idx",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": "7e5f6f8e02ef4cd43bca9bf01ddd573f7db775e0dd7d08e5664b2ac197b63a26"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_nodes_parent_idx",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": "ce16a9c77d84aa1a3fa85e5fe15ff557cf9a6ddf019b413c830ca86609a3d0d3"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_nodes_provider_turn_idx",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": "d00b3d323410b109e310ee7666cad86c17db077152081949c8ac521ba55f280a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_nodes_settled_leaf_idx",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": "472ed82f5128a547206f4f227226a8844c577a970d645c1bc0d9da51e4c9fc55"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_nodes_thread_run_idx",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": "fccf6b981d01c9b5fd5f899d2e4a4d369323e1c853ea15a7e5a7ac2a14707501"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_plans_run_idx",
+      "table": "orchestration_v2_projection_plans",
+      "sha256": "bd8851d34cd36d7c5b11b1ecdc3bfb7eaba9de43299cee62d5628118dbc5f13a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_plans_thread_idx",
+      "table": "orchestration_v2_projection_plans",
+      "sha256": "59e7d4d684f2d9cc6ce32ac6d67fb3a44d761857d33e4351f4c8c721ac699d3a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_session_bindings_thread_idx",
+      "table": "orchestration_v2_projection_provider_session_bindings",
+      "sha256": "597ab7bea7b3c90cd9462a17c35b4188d296644dccdfb49df5b56c767c28df7e"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_sessions_instance_status_idx",
+      "table": "orchestration_v2_projection_provider_sessions",
+      "sha256": "bff7cda69e9e2e886579a6d65fd0742ab23f4433cb9acc643f6d3f06688a5b76"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_sessions_provider_status_idx",
+      "table": "orchestration_v2_projection_provider_sessions",
+      "sha256": "564552b4e5d419be80078c0a569883b5a89640ae9dcd0cd597d327c12f32300d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_sessions_thread_idx",
+      "table": "orchestration_v2_projection_provider_sessions",
+      "sha256": "1eea329d4a16c85f6f87b9516179a08f08f15e8470df9532d000a3f5f2a7fb7f"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_threads_instance_status_idx",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": "279a7994dab80881ca902e3fee9e4f9955f087f1551d8b7543291bbb2d02fbf5"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_threads_owner_idx",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": "a3547c7626643ed141c66351cde9b5c0bd5382d816c90378ddd4e95b99d63e0d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_threads_pending_tasks_idx",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": "17c4f12dc48d0448fbd9b62dde43156154f7e83803495a25988254833bc8e8ca"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_threads_session_idx",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": "dcbd17be30e6fc001d2ac30727c83641a4b5001b6487a9eb7c7c081ad5809138"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_threads_thread_idx",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": "61e29b9b5035ac181a8b07f45f82f3f47bdb5147499d055f551f3ba04fa017a5"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_turns_attempt_idx",
+      "table": "orchestration_v2_projection_provider_turns",
+      "sha256": "5557fe5762a306082c8307325f1af72ed02ac137364070b44fdb384e7de6c5fc"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_turns_thread_idx",
+      "table": "orchestration_v2_projection_provider_turns",
+      "sha256": "3e585b97961f55618108bf4cd1b74a6bb0201214f228cbaf8f9f6cfe73c5fd96"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_turns_thread_ordinal_idx",
+      "table": "orchestration_v2_projection_provider_turns",
+      "sha256": "3fa41c661776bd8d44e69a7e35241fe8da9b5944360cdb9429ffe3ec0f5358fd"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_requests_recovery_idx",
+      "table": "orchestration_v2_projection_runtime_requests",
+      "sha256": "e61741caf7350d4c35bb94d239b6f9321a022359736f911750ce5d75000c759a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_run_attempts_run_ordinal_idx",
+      "table": "orchestration_v2_projection_run_attempts",
+      "sha256": "fc53be19944f86725ef18e9975a7a218284dc9d5f528a99158610cc7f13cd085"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_run_attempts_superseded_idx",
+      "table": "orchestration_v2_projection_run_attempts",
+      "sha256": "dd919dedf04d27598fde53c791d1346f1289a68debaf2d42fec51130e82442d6"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_run_attempts_thread_idx",
+      "table": "orchestration_v2_projection_run_attempts",
+      "sha256": "5aa71477036f05f1620fa83880afb0d4c95da78c709f7adff1827e5e29ae768d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_delegated_delivery_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "8f9e696aa72baaf07e278ea0f657aa7eaaa84378776cc8dbebd3c520b5d0f07a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_delegated_task_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "2441b07957f7f33d3695a03eae7e67993b4101c8602e860cd508792fe0fd43c5"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_hidden_items_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "7b32edf1a83fc9f7aa9c48f85c78c7b84adbaf5f65220175364302ff99ecf95e"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_last_executed_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "db7acb7a4b7d25b4a0ea003e8dcec29251b23ed069159a01d0659a6cea11c971"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_provider_thread_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "27871ecc4ba499188b7452e302c647a12872ed74ce83a7ecd6762325999624cc"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_recovery_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "c67d39d9a6ef8489457f35ff6ddfe883b74805393d8089e6fdbd1ea86bc26df7"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_run_status_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "21ff59720556ac8c30b8fd2bc34859974b0bb28921453d9551952a802688ba83"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_thread_ordinal_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "3b51d7cbbf70b6f1cc21cc6ff1320ec4ced0343f99d279762a293d56c0334db4"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runs_thread_status_idx",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "eb98a030cf119a664562453f871299564c73cdc2c2232240607eb6ad96917d99"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runtime_requests_provider_turn_idx",
+      "table": "orchestration_v2_projection_runtime_requests",
+      "sha256": "7622702303323d3db72dc09314fbce672241d270e700c40585d894cb01e8e1ba"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_runtime_requests_thread_status_idx",
+      "table": "orchestration_v2_projection_runtime_requests",
+      "sha256": "6b9c7192f15e651321218c8172750a80d6457438564de57b231c6d4979308215"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_subagents_child_thread_idx",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "2e57771be03a044ab0d88baaafe0965dab1bec81216e278684ada23bc22f5894"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_subagents_parent_node_idx",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "c13396a8f78680fbd46d56f94f397dfb0e1fd61385256b013f7c515a16505c2d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_subagents_provider_thread_idx",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "e029720c14c69559883e3fa972b7660fcdc1cda8bf4e8e7d8c9c49d836b2511d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_subagents_routable_idx",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "b46e325294435e73e4034180bf17b1d3d4222fd0db56139c71bcbefa3fe4b81e"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_subagents_settled_idx",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "4113b31ada50d5fd5ab05de45c978d9738c7008515b2d9543580a02659824482"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_subagents_thread_idx",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "55afccf0f4e6c9cf6f87a8222a12126cf6e4eba9c7133b722c2addd3c066a126"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_threads_active_shell_idx",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "2d123e832d15e605c10112e449733e0c36a06c707e5c8aa0748c6e3a4c450c69"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_threads_project_updated_idx",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "128b322696fb766f0fbd6b65ed1af353044baa6e13443950a1526e138be1515a"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_threads_root_thread_idx",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "d80d29444c097ac1635bc8969fb0d625860b112e2413885930516331edf7b0a2"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_threads_subagent_result_idx",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "7cf4539d0443a38b3d4790353724b83d97a5f9ff2138f558a3a81e3beda64652"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_threads_worktree_path_idx",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "ffaf277779cef03badc19943449b56718aeb384a8ed34aa86c3528aafa4219c2"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_threads_worktree_path_key_idx",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "773b40aed9d563069212a051bca4ea7e25179e2fe79db7341e1ac0a0f17a4d96"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_active_ordinal_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "09df020bae90c997b8116c021dc53dd26d85f3dbe5f99f48965e474523cd0e04"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_active_run_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "4ec4252c491b24a56e4e7e6ba6612061825fafa3740939269b251e52f52f9766"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_conversation_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "e9e4e7ac7ef155e6665bf080cd80788fa14ad8a95945f58d54ab7ca805946ad9"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_failed_error_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "28aca6685ac2ade8d38353141a5ec4508ca5f63d484a035fdfac9fa29bc09087"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_message_ordinal_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "eae45a4f65e9675c0a3034c6d8f6d29000e16ae538e762199088aae445b8fabe"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_node_ordinal_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "000f940903c4fd2b5f23f76701c43c5a6bb030b7b82b46ad6d39f9654eac3191"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_provider_turn_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "70c912ff50759782c914779d374a5812916a5d6312c09a8c89c35fcb0fc4269d"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_queued_input_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "7d2d12e12c3654fd6b322aa9c8d5f284d90164e3083930b242401a494e92ffeb"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_recovery_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "6046386ec97a152f8e2875b8c5a7aae56b77ade7e591c36e35f64738bf781323"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_run_ordinal_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "1063ebde1f2a11aedc399fc26e21cb108be8291525a2ca02a1f296b6d9a4d846"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_shell_pending_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "cb3bc493dc5ac9cc50b3799e2541412f2a68009d511763831b36c89bd1dc0509"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_stop_request_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "f54ec3683f9943692a982d40626d7562031f8265b44fd0ccac7179c0e03dd262"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_thread_ordinal_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "897fbcafdfb8c06a64df178dc8331a231cb6fc95c479aa31a98c75c6d18ad899"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_thread_run_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "4fd0862dfd63e2c39105efafd23f0db3e8ef0c18c0efdab3c4ab916d56665758"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_thread_type_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "bbcb937c681b5bbf9fd278bd79fab84b4b8dcce912342f2037974cce8635f836"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_usage_limit_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "c9b3713882e9da140d6b3bdfe8d3a4e1f367103d5544f3c911c8157de6842470"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_user_message_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "c3d93fa4be854830bb7deedcb58deb1a95b30bf8140ab6fd28761d2ff3b7eedd"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_turn_items_waiting_link_idx",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "6dbfb69528d20d25301d75092add30852cf1c54668416eec22cd619b4fd99e18"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_provider_turns_codex_native_id_idx",
+      "table": "orchestration_v2_projection_provider_turns",
+      "sha256": "95ad6c5cb74459d1ccd1a2bc94807d22ca4aa4267c416c710479992807f1edf3"
+    },
+    {
+      "type": "index",
+      "name": "project_association_requests_active_member",
+      "table": "project_association_requests",
+      "sha256": "d9e1ed5e47fefb1a5800a1968f1c59ee1c5d04ba1ad7e158f408f0313a480827"
+    },
+    {
+      "type": "index",
+      "name": "project_association_requests_active_pair",
+      "table": "project_association_requests",
+      "sha256": "037360fcb1339ef66625f1bb495c574cdc16f41cb3051ebf7e1ee7241ebbbeb7"
+    },
+    {
+      "type": "index",
+      "name": "project_association_requests_by_project",
+      "table": "project_association_requests",
+      "sha256": "c5429f5cf9fa49b82dc046e64b5eae1ac356530928674b6ff7d88da7e72b6ca8"
+    },
+    {
+      "type": "index",
+      "name": "project_lead_workers_project_position",
+      "table": "project_lead_workers",
+      "sha256": "c7688c848873dd89e2ddf572c385d1bf97e0bfb8094fe318b83fd2557232400a"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_agent_feedback_1",
+      "table": "agent_feedback",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_auth_connect_devices_1",
+      "table": "auth_connect_devices",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_auth_pairing_links_1",
+      "table": "auth_pairing_links",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_auth_pairing_links_2",
+      "table": "auth_pairing_links",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_auth_sessions_1",
+      "table": "auth_sessions",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_layout_command_approvals_1",
+      "table": "layout_command_approvals",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_mcp_app_model_context_1",
+      "table": "mcp_app_model_context",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_command_receipts_1",
+      "table": "orchestration_command_receipts",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_events_1",
+      "table": "orchestration_events",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_command_receipts_1",
+      "table": "orchestration_v2_command_receipts",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_effect_outbox_1",
+      "table": "orchestration_v2_effect_outbox",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_events_1",
+      "table": "orchestration_v2_events",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_legacy_imports_1",
+      "table": "orchestration_v2_legacy_imports",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_checkpoint_scopes_1",
+      "table": "orchestration_v2_projection_checkpoint_scopes",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_checkpoints_1",
+      "table": "orchestration_v2_projection_checkpoints",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_context_handoffs_1",
+      "table": "orchestration_v2_projection_context_handoffs",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_context_transfers_1",
+      "table": "orchestration_v2_projection_context_transfers",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_messages_1",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_metadata_1",
+      "table": "orchestration_v2_projection_metadata",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_nodes_1",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_plans_1",
+      "table": "orchestration_v2_projection_plans",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_provider_session_bindings_1",
+      "table": "orchestration_v2_projection_provider_session_bindings",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_provider_sessions_1",
+      "table": "orchestration_v2_projection_provider_sessions",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_provider_threads_1",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_provider_turns_1",
+      "table": "orchestration_v2_projection_provider_turns",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_run_attempts_1",
+      "table": "orchestration_v2_projection_run_attempts",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_runs_1",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_runtime_requests_1",
+      "table": "orchestration_v2_projection_runtime_requests",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_subagents_1",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_threads_1",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_projection_turn_items_1",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_thread_launch_workflows_1",
+      "table": "orchestration_v2_thread_launch_workflows",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_turn_item_positions_1",
+      "table": "orchestration_v2_turn_item_positions",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_orchestration_v2_turn_item_positions_2",
+      "table": "orchestration_v2_turn_item_positions",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_peer_environment_links_1",
+      "table": "peer_environment_links",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_project_association_requests_1",
+      "table": "project_association_requests",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_project_lead_adoption_backups_1",
+      "table": "project_lead_adoption_backups",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_project_lead_workers_1",
+      "table": "project_lead_workers",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_project_leads_1",
+      "table": "project_leads",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_project_leads_2",
+      "table": "project_leads",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_projection_projects_1",
+      "table": "projection_projects",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_projection_thread_messages_1",
+      "table": "projection_thread_messages",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_projection_thread_pull_requests_1",
+      "table": "projection_thread_pull_requests",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_projection_thread_sessions_1",
+      "table": "projection_thread_sessions",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_projection_threads_1",
+      "table": "projection_threads",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_provider_session_runtime_1",
+      "table": "provider_session_runtime",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_webhook_deliveries_1",
+      "table": "scheduled_task_webhook_deliveries",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_webhook_pending_1",
+      "table": "scheduled_task_webhook_pending",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_webhook_relay_deliveries_1",
+      "table": "scheduled_task_webhook_relay_deliveries",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_task_webhook_replay_keys_1",
+      "table": "scheduled_task_webhook_replay_keys",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_scheduled_tasks_1",
+      "table": "scheduled_tasks",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_task_folders_1",
+      "table": "task_folders",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_hooks_1",
+      "table": "workflow_hooks",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_mail_1",
+      "table": "workflow_mail",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_marks_1",
+      "table": "workflow_marks",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_pool_places_1",
+      "table": "workflow_pool_places",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_run_references_1",
+      "table": "workflow_run_references",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_runs_1",
+      "table": "workflow_runs",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_signals_1",
+      "table": "workflow_signals",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_steps_1",
+      "table": "workflow_steps",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_store_1",
+      "table": "workflow_store",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_triggers_1",
+      "table": "workflow_triggers",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_workflow_waits_1",
+      "table": "workflow_waits",
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "workflow_mail_address",
+      "table": "workflow_mail",
+      "sha256": "3c856ad0dcf8f2947a3bf1cbaec3dc830ad9327a54b7c52331e8d53fb2615577"
+    },
+    {
+      "type": "index",
+      "name": "workflow_pool_places_pool",
+      "table": "workflow_pool_places",
+      "sha256": "c4cb6415ad61c81bf8c875eba0bc4ce7ab39473dbc2521860fa53fe7bcdb7758"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_key",
+      "table": "workflow_runs",
+      "sha256": "3566f2af1ea95a2b5f93824849549f430ad0799d7b32800d147c1d484e5356d1"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_listed",
+      "table": "workflow_runs",
+      "sha256": "ef6bcb094d8940127887970617ad3e6cbea52024fe2c819870dc0c992b62831b"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_parent",
+      "table": "workflow_runs",
+      "sha256": "0bd59f9a44dc410bbe9c35676b28107214d3fa68b9c9febab879b0057f392d04"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_skipped",
+      "table": "workflow_runs",
+      "sha256": "0d605efda2a7eceadb0848cc779bff31ddfa91f9def115ea007fb960a43593e0"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_status_started",
+      "table": "workflow_runs",
+      "sha256": "82bd1f18c7a72411904bf9150791afdda37eae8199349aac4c060a224a3be0bf"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_subject",
+      "table": "workflow_runs",
+      "sha256": "9daf6e386853ce378738e7176e0b89d0b9c00bc2afe7684fc20e820c3ac5b71b"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_subject_url",
+      "table": "workflow_runs",
+      "sha256": "79f1bb92e29d431e298e06a927ade962d56e55b7b1e3d48b3d63a2a59f471a8c"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_unfinished",
+      "table": "workflow_runs",
+      "sha256": "8a9bc362b1bf15da3cd9d4c14993a342dc4159166024e73fe35d2a2b5eb42e61"
+    },
+    {
+      "type": "index",
+      "name": "workflow_runs_unpruned",
+      "table": "workflow_runs",
+      "sha256": "598dfd87b15070fd17afd77a3dfee7c273b7eb9cd866b40eec8d021e43539e33"
+    },
+    {
+      "type": "index",
+      "name": "workflow_waits_key",
+      "table": "workflow_waits",
+      "sha256": "3138d47d6164fbb9cb05cdb6726a2190e185a67234fdde7e41fdb0d7417a3543"
+    },
+    {
+      "type": "table",
+      "name": "agent_feedback",
+      "table": "agent_feedback",
+      "sha256": "071f96eb435f9236a812fade486e0000bab55fbb3961771bc6ebc2070938b18d",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "subject",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "expected",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "actual",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "workaround",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "user_requested",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "trace",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "source",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "sent",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "auth_connect_devices",
+      "table": "auth_connect_devices",
+      "sha256": "fa0a7455bfc502fa4dfc63e806adb4db9a01c9fb1359213112b67512ca0863bf",
+      "columns": [
+        {
+          "name": "proof_key_thumbprint",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "client_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "approved_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "auth_pairing_links",
+      "table": "auth_pairing_links",
+      "sha256": "07b9c96053043d7352cd249b8cc225d0833eb82ebffb5bbdc6af1c0e33531f3a",
+      "columns": [
+        {
+          "name": "id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "credential",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "method",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "scopes",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "subject",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "label",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "expires_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "consumed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "revoked_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "proof_key_thumbprint",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "requires_connect_approval",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "requested_client_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "connect_denied",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "auth_sessions",
+      "table": "auth_sessions",
+      "sha256": "4decb40fcd4fe6ebb0190993900cbc6a1f970c3bb43a96700f1458b0691afd09",
+      "columns": [
+        {
+          "name": "session_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "subject",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "scopes",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "method",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_label",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_ip_address",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_user_agent",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_device_type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'unknown'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_os",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_browser",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "issued_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "expires_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_connected_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "revoked_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_surface",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "client_app_version",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "proof_key_thumbprint",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "chief_inbox_designation",
+      "table": "chief_inbox_designation",
+      "sha256": "78c5bff7d992306a3f60c988d9709ffb0d5f17b8368e46c610d32ab7f39089c4",
+      "columns": [
+        {
+          "name": "singleton",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "chief_inbox_entries",
+      "table": "chief_inbox_entries",
+      "sha256": "cb37e62cff751591393300296d8712fd6878f817a4dcd366d60cf58603932c32",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "chief_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "sender_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "sender_title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "posted_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "text",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "read_at_ms",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "effect_sql_migrations",
+      "table": "effect_sql_migrations",
+      "sha256": "656ae3dd3e3b12016ead3d61077d5f459ec7eefeaa7ff5fe26c7d7dc5bd4dfbd",
+      "columns": [
+        {
+          "name": "migration_id",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "datetime",
+          "notNull": 1,
+          "defaultValue": "current_timestamp",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(255)",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "issue_tracker_accounts",
+      "table": "issue_tracker_accounts",
+      "sha256": "d4716849f3380d40beb69a7cd967d32efcbccb459a915f99cf9f257edc5dd446",
+      "columns": [
+        {
+          "name": "tracker",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "account_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "issue_tracker_bindings",
+      "table": "issue_tracker_bindings",
+      "sha256": "07ef892f9b4878d4505933bdabe7295527f769f0e62d20bce629dee29251db49",
+      "columns": [
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "tracker",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "scope",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "additional_scopes",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'[]'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "account_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "layout_command_approvals",
+      "table": "layout_command_approvals",
+      "sha256": "34373e20f2411b24454531fb2e65062a5304e8690ee1b04a68af5a737c6370b5",
+      "columns": [
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "command_hash",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "approved_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "mcp_app_model_context",
+      "table": "mcp_app_model_context",
+      "sha256": "8a5cb231ae7a3ce9975ff6f1b293b8889688323b6b411ac0c1ff5b71e89167a4",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "item_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "server",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "tool",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "text",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_command_receipts",
+      "table": "orchestration_command_receipts",
+      "sha256": "97e31c1c6d6b65d0d6389b2b01b388e39205629e7003312577b971d405331025",
+      "columns": [
+        {
+          "name": "command_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "aggregate_kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "aggregate_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "accepted_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "result_sequence",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "command_type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'legacy'",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_events",
+      "table": "orchestration_events",
+      "sha256": "e72ee5d128adaf598de3c6c1a82b6e212464b53e9f963b9d739cb3f671eca47a",
+      "columns": [
+        {
+          "name": "sequence",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "event_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "aggregate_kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "stream_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "stream_version",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "event_type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "occurred_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "command_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "causation_event_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "correlation_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "actor_kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "metadata_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "application_event_version",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "1",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_command_receipts",
+      "table": "orchestration_v2_command_receipts",
+      "sha256": "496ab4065bcbb2dd8ffb5ef5e966ab2ad5508452f2282171609dca0985ec8963",
+      "columns": [
+        {
+          "name": "command_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "command_type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "accepted_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "result_sequence",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_effect_outbox",
+      "table": "orchestration_v2_effect_outbox",
+      "sha256": "0393e3797f92375d7538cfa71cba004e0b9464bda34480a60d28c6aab46250a0",
+      "columns": [
+        {
+          "name": "effect_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "command_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "effect_type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "attempt_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "available_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "lease_owner",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "lease_expires_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "completed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_events",
+      "table": "orchestration_v2_events",
+      "sha256": "baf7f57e055a28c68a2c67620700117f2e6c359c7aaa410b5342e8f0811574f8",
+      "columns": [
+        {
+          "name": "sequence",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "event_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "command_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "raw_event_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "event_type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "occurred_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "driver",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_legacy_imports",
+      "table": "orchestration_v2_legacy_imports",
+      "sha256": "ed24f5849f003513852edf5b22657efa875dceee04cd01ab806848f3957d0672",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "source_updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "shell_imported_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "transcript_imported_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "imported_message_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_message_search",
+      "table": "orchestration_v2_message_search",
+      "sha256": "54deb387bfaa50cd52c2a97a28d4454fe25f7e64391f73f935ea6c38581a3315",
+      "columns": [
+        {
+          "name": "text",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "orchestration_v2_message_search",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 1
+        },
+        {
+          "name": "rank",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 1
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_message_search_config",
+      "table": "orchestration_v2_message_search_config",
+      "sha256": "df9556c60dd56d8c09c7889d0da2c2e76fcfd761b2fe4771f8243c0c911718c4",
+      "columns": [
+        {
+          "name": "k",
+          "type": "",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "v",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_message_search_data",
+      "table": "orchestration_v2_message_search_data",
+      "sha256": "54d669d46fbc1799b612aa6c72a9c173c24597eb08e425d9d7351e9968ecf4c0",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "block",
+          "type": "BLOB",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_message_search_docsize",
+      "table": "orchestration_v2_message_search_docsize",
+      "sha256": "f5c3c7ad4c4c2175bd20477f35a6b20d5d67a24951539aef9da1b61bbbadb5d9",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "sz",
+          "type": "BLOB",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "origin",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_message_search_idx",
+      "table": "orchestration_v2_message_search_idx",
+      "sha256": "3b65a64a7719d2fb75dc16bb759afdc9e43bda9290574a1aff5d42cba0d5a8a3",
+      "columns": [
+        {
+          "name": "segid",
+          "type": "",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "term",
+          "type": "",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "pgno",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_checkpoint_scopes",
+      "table": "orchestration_v2_projection_checkpoint_scopes",
+      "sha256": "562e6721cc5e4a3615c9a93ef5d692c9bb82285a5b6a02a84dfd1ddc0e58f559",
+      "columns": [
+        {
+          "name": "scope_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_scope_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ordinal_within_parent",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "advances_app_run_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_checkpoints",
+      "table": "orchestration_v2_projection_checkpoints",
+      "sha256": "445517806148099d724df0815a6fa8762d4e92b633bff654d92e58fef0f1ec09",
+      "columns": [
+        {
+          "name": "checkpoint_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "scope_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_checkpoint_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ordinal_within_scope",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "app_run_ordinal",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "captured_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_context_handoffs",
+      "table": "orchestration_v2_projection_context_handoffs",
+      "sha256": "4a38193ce85c2b0a6ddc4e79c6f5cbb6e24469eedbab1eb9d77e5051166ac906",
+      "columns": [
+        {
+          "name": "context_handoff_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "target_run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "to_provider_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "strategy",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_context_transfers",
+      "table": "orchestration_v2_projection_context_transfers",
+      "sha256": "9c4ea40d4cf013b91bfa9a22ade66a400ac464c9dca41fd9b5b922e08fc06283",
+      "columns": [
+        {
+          "name": "context_transfer_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "source_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "target_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "target_run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "source_provider",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "target_provider",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "source_provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "target_provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_messages",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "c96c76f543d0e7a7572af40d61496523164421d76c85d14f79859408682f3e82",
+      "columns": [
+        {
+          "name": "message_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "role",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "streaming",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "search_text",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_metadata",
+      "table": "orchestration_v2_projection_metadata",
+      "sha256": "8c75467801643a369eee1b28ec0e8ce0c07afc0a67cf87a0150bc0867d32f711",
+      "columns": [
+        {
+          "name": "projection_name",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "schema_version",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_sequence",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_nodes",
+      "table": "orchestration_v2_projection_nodes",
+      "sha256": "7ba1d50b7060c033ce24ad10bdc6c8bde36c3664428574ae4978cefc50aa8556",
+      "columns": [
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_node_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "root_node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_request_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "checkpoint_scope_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "started_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "completed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_plans",
+      "table": "orchestration_v2_projection_plans",
+      "sha256": "efaf00cc179297d451fb4fa600c7d75e35bf007b018ba5a8d3b57192084638c8",
+      "columns": [
+        {
+          "name": "plan_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_provider_session_bindings",
+      "table": "orchestration_v2_projection_provider_session_bindings",
+      "sha256": "05e9a65b8f726cc4724aaa987194d3c76658cd3b09fdaf62670efaec0e5cbb4b",
+      "columns": [
+        {
+          "name": "provider_session_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_provider_sessions",
+      "table": "orchestration_v2_projection_provider_sessions",
+      "sha256": "5cb5f829378b577c9b166c30ae0c325f77f762100d359756bb2afe24c050463d",
+      "columns": [
+        {
+          "name": "provider_session_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "model",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "driver",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_provider_threads",
+      "table": "orchestration_v2_projection_provider_threads",
+      "sha256": "82be3430fe2c4e8cb74070375fb6275daf5c038b3c4467541c34b4dc74405838",
+      "columns": [
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "owner_node_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_session_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "first_run_ordinal",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_run_ordinal",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "driver",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_provider_turns",
+      "table": "orchestration_v2_projection_provider_turns",
+      "sha256": "705e702af025aa9aa801f773cfadbf2904dedc148bee37b8b9c1ccbafe9af244",
+      "columns": [
+        {
+          "name": "provider_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_attempt_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ordinal",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "started_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "completed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_run_attempts",
+      "table": "orchestration_v2_projection_run_attempts",
+      "sha256": "1fe2581e8af30f61e7cc4cd7a17165c3dee88c63e97754b8fae8f268631d77bf",
+      "columns": [
+        {
+          "name": "attempt_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "attempt_ordinal",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "root_node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_runs",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "692ff9fa154f52e8b12dd16d276d5348b6624cc2f531859aad5fa0dea068269d",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ordinal",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "requested_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "completed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_runtime_requests",
+      "table": "orchestration_v2_projection_runtime_requests",
+      "sha256": "5dd5c507b7906daafe3ea4cf4c024f74b765d79f5e92bea81a460efc4c02df22",
+      "columns": [
+        {
+          "name": "runtime_request_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "resolved_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_subagents",
+      "table": "orchestration_v2_projection_subagents",
+      "sha256": "dc740b6d3905d270daa6f36b5748c1fe8c6b480e02dde85d35c3d1ff38ac0f81",
+      "columns": [
+        {
+          "name": "subagent_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_node_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "child_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "origin",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "started_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "completed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "driver",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "completion_delivery_state",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_thread_item_counts",
+      "table": "orchestration_v2_projection_thread_item_counts",
+      "sha256": "3f279693fc4776e2d6ac36f367ec9f04c724e5cdcd3135254e28bbb2617a4bc6",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "item_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_threads",
+      "table": "orchestration_v2_projection_threads",
+      "sha256": "3bbb635eb96dec68434d898b48592a38b22653f5b10cd7909c60f427ece60ebc",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "default_provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "interaction_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "active_provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "archived_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "fork_run_ids_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_turn_item_counts",
+      "table": "orchestration_v2_projection_turn_item_counts",
+      "sha256": "859142583d2055b5270f83d0ff1c10bfb7b60360c61d89c497c4a56942ba3821",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "run_key",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "item_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_projection_turn_items",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "0aa09bec203a5f280b5b981fe3ed1482fbc182f623bd495f225f990fc2ea428c",
+      "columns": [
+        {
+          "name": "turn_item_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "node_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_item_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ordinal",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "type",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "payload_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "inline_work_output",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_thread_launch_workflows",
+      "table": "orchestration_v2_thread_launch_workflows",
+      "sha256": "1811c421fca60d13d79764e97447ec1bae0ad305a5a3f8a47f9c996b39969dd0",
+      "columns": [
+        {
+          "name": "command_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "worktree_path",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "branch",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "setup_committed",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_committed",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "message_committed",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "orchestration_v2_turn_item_positions",
+      "table": "orchestration_v2_turn_item_positions",
+      "sha256": "c3e681c3d869292659fc78ed377549cb16e0ce30231322e0ad5f3002a61eaa6c",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "turn_item_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "ordinal",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "peer_environment_links",
+      "table": "peer_environment_links",
+      "sha256": "44927a44dfa87d4d489cb383bd53556ca09827061c17a104a862c108e043f309",
+      "columns": [
+        {
+          "name": "environment_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "secret_name",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "label",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "urls_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "access",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "linked_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "expires_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_reached_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "fenced",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "project_association_requests",
+      "table": "project_association_requests",
+      "sha256": "caa1089edca9445981b74fc3298df808d9869c463fe3205bb3450df5b1effad8",
+      "columns": [
+        {
+          "name": "request_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "home_environment_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "home_project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "member_environment_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "member_project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "side",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "state",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "local_project_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 3
+        },
+        {
+          "name": "former_lead_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "project_lead_adoption_backups",
+      "table": "project_lead_adoption_backups",
+      "sha256": "d7e860fb4a63259c96741fc29f4a0c0dbcc4b83cd895d0a99e1b2eb26799e7e8",
+      "columns": [
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "previous_state",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "previous_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "candidate_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "candidate_title",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "project_lead_workers",
+      "table": "project_lead_workers",
+      "sha256": "eec6a643188c2946c7803530ed7607996cbb1cfb9a2b36d5039c4ed058b29959",
+      "columns": [
+        {
+          "name": "position",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "launched_by_thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "project_leads",
+      "table": "project_leads",
+      "sha256": "ea08457247a701c2882bdd7f352789ec191b4d9744c6905d432b85ed84d42ac0",
+      "columns": [
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "lead_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "state",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "revision",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "projection_projects",
+      "table": "projection_projects",
+      "sha256": "d4e21e460ae1276c857ae625cc9c98419f18b97d12cc7cb2bca21d29f92f1b83",
+      "columns": [
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "workspace_root",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "scripts_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "default_model_selection_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "default_thread_env_mode",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "favicon_path",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "auto_pull",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_icon_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "pinned_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "archived_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "has_custom_title",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "tracked_folders_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'[]'",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "projection_thread_messages",
+      "table": "projection_thread_messages",
+      "sha256": "0549ff0d020d05c61d37fa9fdac396192195901be866d916eea31c18f7796bf4",
+      "columns": [
+        {
+          "name": "message_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "role",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "text",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "is_streaming",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "attachments_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "context_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "projection_thread_pull_requests",
+      "table": "projection_thread_pull_requests",
+      "sha256": "6f338912df09d489a5aef037d166ac198d6fef10bde8332343a14c44df128680",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "host",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "repository",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 3,
+          "hidden": 0
+        },
+        {
+          "name": "number",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 4,
+          "hidden": 0
+        },
+        {
+          "name": "url",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "source",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "linked_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "snapshot_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "stack_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "projection_thread_sessions",
+      "table": "projection_thread_sessions",
+      "sha256": "6776394f116b31ec4ccd40845df2c127a37850b71d7065de079cb8b57d3084d6",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_name",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_session_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "active_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'full-access'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "projection_threads",
+      "table": "projection_threads",
+      "sha256": "eac86f01e5ebf64428101724e8abd2a0fc2a8471618ae5135798fee1d89938b6",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "branch",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "worktree_path",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "latest_turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "deleted_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'full-access'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "interaction_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'default'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "model_selection_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "archived_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "latest_user_message_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "pending_approval_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "pending_user_input_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "has_actionable_proposed_plan",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "settled_override",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "settled_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "snoozed_until",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "snoozed_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title_regeneration_request_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title_regeneration_started_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "pinned_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "pin_order_key",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "linked_pull_request_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "unsettled_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "branch_pull_request_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "active_order_key",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title_state_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "auto_settle_disabled_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "provider_session_runtime",
+      "table": "provider_session_runtime",
+      "sha256": "fbf96225fab67c3e98d7df700b6b422324e87e60ec10688b4c0829bf397c0095",
+      "columns": [
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "provider_name",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "adapter_key",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'full-access'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_seen_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "resume_cursor_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_payload_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "provider_instance_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "pull_request_files_viewed",
+      "table": "pull_request_files_viewed",
+      "sha256": "f20d40c99df939520a834774c185c5953b1869b9003546c3901b05f200300ef0",
+      "columns": [
+        {
+          "name": "provider",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "host",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "repository",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 3,
+          "hidden": 0
+        },
+        {
+          "name": "number",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 4,
+          "hidden": 0
+        },
+        {
+          "name": "viewer",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 5,
+          "hidden": 0
+        },
+        {
+          "name": "path",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 6,
+          "hidden": 0
+        },
+        {
+          "name": "revision",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "viewed_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "pull_request_review_guides",
+      "table": "pull_request_review_guides",
+      "sha256": "fcd1c7b6ac383ed9f813775b1daee126ca10f57b8032a1c3740a9679c8a480fc",
+      "columns": [
+        {
+          "name": "host",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "repository",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "number",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 3,
+          "hidden": 0
+        },
+        {
+          "name": "guide_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "scheduled_task_webhook_deliveries",
+      "table": "scheduled_task_webhook_deliveries",
+      "sha256": "5b9a19ba7fe9733d29d5f6ffaad7bde172bbe9da37173d2c98e22eeb492f131d",
+      "columns": [
+        {
+          "name": "delivery_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "task_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "received_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "method",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "query",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "headers_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "body",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "body_bytes",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "body_truncated",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "outcome",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "signature_verified",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "missing_fields_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "rendered_prompt",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "scheduled_task_webhook_pending",
+      "table": "scheduled_task_webhook_pending",
+      "sha256": "b678ed39ae5a263a431a55042c71cce60dbab1a56497230461e8d2d14e526f5e",
+      "columns": [
+        {
+          "name": "delivery_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "task_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "coalesce_key",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "due_at",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "state",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'pending'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "task_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "request_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "delivery_ids_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "scheduled_task_webhook_relay_deliveries",
+      "table": "scheduled_task_webhook_relay_deliveries",
+      "sha256": "3f12a4e7d31f42283fcee66ed325b75d9af0071e74c8e22890e277d562b88dad",
+      "columns": [
+        {
+          "name": "relay_delivery_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "task_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "seen_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "scheduled_task_webhook_replay_keys",
+      "table": "scheduled_task_webhook_replay_keys",
+      "sha256": "478899c493b8c755f23ac1181f10dd2e3a528c94dc8bee9f3ef51e929dd18de1",
+      "columns": [
+        {
+          "name": "task_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "replay_key",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "delivery_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "expires_at",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "scheduled_tasks",
+      "table": "scheduled_tasks",
+      "sha256": "668578dcbc74c1b8832b749a7cb952905538a7b57fcae3803c6ad8f6de20910c",
+      "columns": [
+        {
+          "name": "task_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "prompt",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "enabled",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "schedule_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "workspace_strategy_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "model_selection_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "runtime_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "interaction_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_by",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "creation_source",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "next_run_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_run_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_run_status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_run_error",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "webhook_token",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "webhook_secret",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "last_run_webhook_delivery_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_mode",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'new_thread'",
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "sqlite_sequence",
+      "table": "sqlite_sequence",
+      "sha256": "4cb1eaf14467f226196148cb5688569660cb290d414bae4c1c450b149b62befd",
+      "columns": [
+        {
+          "name": "name",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "seq",
+          "type": "",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "task_folders",
+      "table": "task_folders",
+      "sha256": "886a252e436b73340820c529796ce8026cb88b4fa1d7768e2264fcc7a74e5b7b",
+      "columns": [
+        {
+          "name": "root",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "real_root",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_root",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "anchor",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_path",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "project_is_worktree",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "repositories_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'[]'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "created_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_hooks",
+      "table": "workflow_hooks",
+      "sha256": "02db98ad2dbc4e8c4de77f1f1ba5d3b38d3283308566630944b71787ec374e87",
+      "columns": [
+        {
+          "name": "hook_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "token",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_mail",
+      "table": "workflow_mail",
+      "sha256": "b7790e4af3e035a4faf7ea717914af4d792ca7fb3e41a600d11918999211696a",
+      "columns": [
+        {
+          "name": "signal_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "address",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "value_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "expires_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "sender_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_marks",
+      "table": "workflow_marks",
+      "sha256": "36ade1e40bb4405aa664677b9accb4e4d2ca32cff12f18a34e2fe0ce94de4e7c",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "count",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_pool_places",
+      "table": "workflow_pool_places",
+      "sha256": "3329763e90f750ff611e4315183adf0323d9e8be46bd64ee3992e8d5da095814",
+      "columns": [
+        {
+          "name": "seq",
+          "type": "INTEGER",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "pool",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "size",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "state",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_run_references",
+      "table": "workflow_run_references",
+      "sha256": "9e041ed4469e21a78546084b2ffbfa4767db53cd079564d3e9401b999a59ee6f",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "key",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 3,
+          "hidden": 0
+        },
+        {
+          "name": "address_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "url",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "state",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "steps_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "origin",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "noted_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_runs",
+      "table": "workflow_runs",
+      "sha256": "d5b73559ac3555bd875f77bcb184877b55685dad8e4c8a91e1e236b65af15872",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "workflow",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "version",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "engine_tag",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "idempotency_key",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "title",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "detail",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "result_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "pauses",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "started_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ended_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "input_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_run_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "parent_wait",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "held",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "engine_pruned_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "tags_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": "'[]'",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "subject_kind",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "subject_key",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "subject_url",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "subject_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_signals",
+      "table": "workflow_signals",
+      "sha256": "1c411183e09e3f2809be90c02976728493d0a819270a7b933ce881e325ba42c0",
+      "columns": [
+        {
+          "name": "signal_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "kept_until",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_steps",
+      "table": "workflow_steps",
+      "sha256": "887612c5d941569a5dbbea22687637ee5ebb6a90ab3a1e714e5cd2791004b8a2",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "kind",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "attempts",
+          "type": "INTEGER",
+          "notNull": 1,
+          "defaultValue": "0",
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "detail",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "thread_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "started_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "ended_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "environment_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "result_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "said",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "turn_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_store",
+      "table": "workflow_store",
+      "sha256": "20fdec3c87c072dab4e9cbfc82f734179556078f5b6f8d72f52c573c8a28376c",
+      "columns": [
+        {
+          "name": "key",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "value_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "updated_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_triggers",
+      "table": "workflow_triggers",
+      "sha256": "131b5df9f57704b7c7bf1570f3039853959398b74f3a7f8aff0c2bfeb8bf6093",
+      "columns": [
+        {
+          "name": "trigger_id",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "next_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "name": "workflow_waits",
+      "table": "workflow_waits",
+      "sha256": "9fe4ae8866384cfe2312ca52262e6e96b1e92737e852f21ffbfd5f591c03726f",
+      "columns": [
+        {
+          "name": "run_id",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 1,
+          "hidden": 0
+        },
+        {
+          "name": "name",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 2,
+          "hidden": 0
+        },
+        {
+          "name": "workflow",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "token",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "key",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "schema_json",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "request_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "deadline",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "opened_at",
+          "type": "TEXT",
+          "notNull": 1,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "signalled_at",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "watch_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        },
+        {
+          "name": "woke_json",
+          "type": "TEXT",
+          "notNull": 0,
+          "defaultValue": null,
+          "primaryKey": 0,
+          "hidden": 0
+        }
+      ]
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_message_search_delete",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "467bf7cd20eeecc42ccc27a5a24699f1e67fe3c18f5b60ccd4d3137ea9e1307c"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_message_search_insert",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "94c439c4ce7f2c23c203ff12ce5feefd52bd0094f62d19b5925747ae76681f2d"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_message_search_update",
+      "table": "orchestration_v2_projection_messages",
+      "sha256": "ab3aea2ee0e7ee661c19c084b368e5275ab7879685e6dcf85d8f04e9ba1ca7fa"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_thread_item_counts_count_delete",
+      "table": "orchestration_v2_projection_turn_item_counts",
+      "sha256": "546fb2ca9e06e32072b5886aa3febae64f65b8aabc0354c7fc1ea2614b931618"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_thread_item_counts_count_insert",
+      "table": "orchestration_v2_projection_turn_item_counts",
+      "sha256": "c20bc899a5edfe976a37c2c2f7c40d5722a58a86f6dd70c9ac2130a294de7e3f"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_thread_item_counts_count_update",
+      "table": "orchestration_v2_projection_turn_item_counts",
+      "sha256": "2484318ca252d1086734d5d63f524a67c31a5c17d41047012de2f0a2b73937d6"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_thread_item_counts_run_delete",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "e448275cf6f94782a608b019754dd2995ac199cac969ae2b2713834c73ef495e"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_thread_item_counts_run_insert",
+      "table": "orchestration_v2_projection_runs",
+      "sha256": "d8372a93dda0d92d89c7fe1ff9c2880d3ce175792547527a2e9ffddb85ea0e07"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_turn_item_counts_delete",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "61bf7c528b903152fade600f409bd10af3613934447d4451cd9c40826376e49b"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_turn_item_counts_insert",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "1a93002968f736cdb2cfccf786bc3a8fcbeae5cbe4c10327e4ef5f0d15b04fb8"
+    },
+    {
+      "type": "trigger",
+      "name": "orchestration_v2_turn_item_counts_update",
+      "table": "orchestration_v2_projection_turn_items",
+      "sha256": "be80d70bf8f12d553d7d0a6d53e2f5c89435bf12346e54514ba03996c0c5106e"
+    },
+    {
+      "type": "trigger",
+      "name": "project_association_member_lead_insert",
+      "table": "project_leads",
+      "sha256": "5375db723859ae97826fa50f6909db1d971926c050e965eeec05812d1e9d12d7"
+    },
+    {
+      "type": "trigger",
+      "name": "project_association_member_lead_update",
+      "table": "project_leads",
+      "sha256": "004b9b695149c9d45465966e3fac565073731f900a1d8a883278085daee07604"
+    }
+  ]
+}
