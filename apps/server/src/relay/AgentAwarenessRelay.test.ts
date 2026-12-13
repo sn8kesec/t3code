@@ -1465,7 +1465,11 @@ describe("agent activity filter", () => {
   );
 
   it.effect.each([
-    { name: "a selected parent", filter: select(THREAD_ID), expected: ["waiting_for_approval"] },
+    {
+      name: "a selected parent",
+      filter: select(THREAD_ID),
+      expected: ["waiting_for_approval" as const],
+    },
     { name: "an excluded parent", filter: select(SECOND_THREAD_ID), expected: [] },
   ])("attributes a waiting subagent to $name", ({ filter, expected }) =>
     Effect.gen(function* () {
