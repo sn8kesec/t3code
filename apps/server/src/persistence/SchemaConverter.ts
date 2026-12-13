@@ -3,8 +3,9 @@
  * candidate schema. It builds a new database with the candidate's migrations and copies the data
  * into it, so no old migration runs over a populated table. Nothing at startup calls this.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Digest has no incremental hashing.
+// @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental hashing and no lstat.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -74,6 +75,13 @@ export interface SchemaConversion {
 }
 
 const PAGE_ROWS = 1000;
+
+// Anything at one of these beside the destination is somebody else's: SQLite would read a sidecar
+// as part of the new database, and earlier builds of this converter wrote the .partial names.
+const DESTINATION_SUFFIXES = ["", "-wal", "-shm", "-journal"].flatMap((sidecar) => [
+  sidecar,
+  `.partial${sidecar}`,
+]);
 
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -250,13 +258,40 @@ const readPreflight = Effect.fn("SchemaConverter.readPreflight")(function* (
 const refused = ({ classification, reasons }: SchemaPreflight) =>
   new SchemaConversionRefusedError({ classification, reasons: [...reasons] });
 
+// lstat, so a dangling symlink counts as taken.
+const isTaken = (file: string) =>
+  Effect.tryPromise({
+    try: () =>
+      NodeFSP.lstat(file).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === "ENOENT") return false;
+          throw error;
+        },
+      ),
+    catch: () => new SchemaConversionError({ detail: `${file} could not be checked.` }),
+  });
+
+/** Only looks: nothing found here is opened or removed. */
+const refuseTakenNames = Effect.fn("SchemaConverter.refuseTakenNames")(function* (
+  destination: string,
+) {
+  for (const suffix of DESTINATION_SUFFIXES) {
+    const file = `${destination}${suffix}`;
+    if (yield* isTaken(file)) {
+      return yield* new SchemaConversionError({ detail: `${file} already exists.` });
+    }
+  }
+});
+
 export interface ConvertDatabaseInput<E, R> {
   /** A disposable copy, never a live database. */
   readonly source: string;
-  /** Must not exist. It appears only once everything has been verified. */
+  /** Neither it nor its sidecars may exist. It appears only once everything has been verified. */
   readonly destination: string;
   readonly copiedWith: string | undefined;
-  readonly afterStep?: (step: ConversionStep) => Effect.Effect<void, E, R>;
+  /** `working` is the unpublished database. */
+  readonly afterStep?: (step: ConversionStep, working: string) => Effect.Effect<void, E, R>;
 }
 
 export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(function* <
@@ -265,31 +300,32 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
 >(input: ConvertDatabaseInput<E, R>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const afterStep = input.afterStep ?? (() => Effect.void);
   const source = path.resolve(input.source);
   const destination = path.resolve(input.destination);
-  const partial = `${destination}.partial`;
 
   // Refused before opening: even a read-only open of a WAL database creates files beside it.
   const emptyFile = input.copiedWith === "empty-file" && (yield* isEmptyDatabaseFile(source));
   const untrusted = refuseCopy(input.copiedWith, { emptyFile });
   if (untrusted !== null) return yield* refused(untrusted);
-  for (const file of [destination, `${destination}-wal`, `${destination}-journal`, partial]) {
-    if (yield* fs.exists(file)) {
-      return yield* new SchemaConversionError({ detail: `${file} already exists.` });
-    }
-  }
+  yield* refuseTakenNames(destination);
   const sourceHash = yield* hashSource(source);
   const preflight = yield* readPreflight(source, input.copiedWith, emptyFile);
   if (preflight.classification !== "known-upgradable") return yield* refused(preflight);
   const variant = preflight.variant as ConvertibleVariant;
   if (!Object.hasOwn(CONVERTIBLE_TABLES, variant)) return yield* refused(preflight);
 
-  // Claims the name exclusively, so the cleanup below only ever removes our own file.
-  yield* fs.writeFile(partial, new Uint8Array(0), { flag: "wx" });
   const sourceUrl = `${(yield* path.toFileUrl(source)).href}?mode=ro`;
 
+  // A directory only this run knows, on the destination's filesystem so the result can be linked.
+  // It is the only thing removed afterwards. A killed run leaves it, with no destination.
+  const workDirectory = yield* fs.makeTempDirectory({
+    directory: path.dirname(destination),
+    prefix: ".schema-convert-",
+  });
   return yield* Effect.gen(function* () {
+    const working = path.join(workDirectory, "converted.sqlite");
+    yield* fs.writeFile(working, new Uint8Array(0), { flag: "wx" });
+    const afterStep = (step: ConversionStep) => input.afterStep?.(step, working) ?? Effect.void;
     const converted = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       // As the server sets up a new database; it only takes effect before the first table.
@@ -304,7 +340,7 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
       yield* sql.withTransaction(transfer(plan, afterStep));
       yield* afterStep("transferred");
       return yield* sql.withTransaction(verify(plan));
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: partial })));
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: working })));
 
     const sourceAfter = yield* hashSource(source);
     if (sourceAfter.join() !== sourceHash.join()) {
@@ -314,8 +350,10 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
       return yield* new SchemaConversionError({ detail: converted.problems.join("; ") });
     }
     yield* afterStep("verified");
-    // Unlike a rename, a link fails if something took the name meanwhile.
-    yield* fs.link(partial, destination);
+    // Checked again for what arrived during the conversion. Unlike a rename, a link never
+    // replaces a destination created after this check.
+    yield* refuseTakenNames(destination);
+    yield* fs.link(working, destination);
     return {
       variant,
       history: preflight.reasons,
@@ -324,9 +362,7 @@ export const convertDatabase = Effect.fn("SchemaConverter.convertDatabase")(func
     } satisfies SchemaConversion;
   }).pipe(
     Effect.ensuring(
-      Effect.forEach(["", "-journal", "-wal", "-shm"], (suffix) =>
-        fs.remove(`${partial}${suffix}`, { force: true }),
-      ).pipe(Effect.ignore({ log: true })),
+      fs.remove(workDirectory, { recursive: true }).pipe(Effect.ignore({ log: true })),
     ),
   );
 });

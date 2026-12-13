@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { layer as chiefInboxLayer, ChiefInbox } from "../chiefInbox/ChiefInbox.ts";
 import { readProjectLead } from "../orchestration-v2/ProjectLeads.ts";
@@ -115,9 +116,22 @@ const bytesOf = Effect.fn("bytesOf")(function* (filePath: string) {
 /** Neither a destination nor any part of one is left behind. */
 const assertNothingWritten = Effect.fn("assertNothingWritten")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem;
-  const left = (yield* fs.readDirectory(directory)).filter((name) => name.startsWith("converted"));
+  const left = (yield* fs.readDirectory(directory)).filter(
+    (name) => name.startsWith("converted") || name.startsWith(".schema-convert-"),
+  );
   assert.deepStrictEqual(left, []);
 });
+
+const TAKEN_SUFFIXES = [
+  "",
+  "-wal",
+  "-shm",
+  "-journal",
+  ".partial",
+  ".partial-wal",
+  ".partial-shm",
+  ".partial-journal",
+];
 
 const testLayer = Layer.merge(NodeServices.layer, NodeCrypto.layerDigest);
 
@@ -177,10 +191,10 @@ it.layer(testLayer)("schema converter", (it) => {
       assert.strictEqual(report.schemaDigest, candidate.digest);
       assert.strictEqual(report.tables.length, Object.keys(CONVERTIBLE_TABLES[variant]).length + 1);
       assert.strictEqual(yield* bytesOf(source), before);
-      assert.deepStrictEqual(
-        (yield* fs.readDirectory(directory)).filter((name) => name.startsWith("converted")),
-        ["converted.sqlite"],
-      );
+      assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
+        "converted.sqlite",
+        "source.sqlite",
+      ]);
       assert.deepStrictEqual(
         queries.map((query) => readRows(destination, query)),
         expected,
@@ -318,20 +332,98 @@ it.layer(testLayer)("schema converter", (it) => {
       }),
   );
 
-  it.effect("never overwrites a destination or a leftover partial file", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { source, destination, copiedWith } = yield* workspace("main-123");
-      for (const taken of [destination, `${destination}.partial`]) {
-        yield* fs.writeFileString(taken, "keep me");
+  it.effect.each(TAKEN_SUFFIXES)(
+    "exits non-zero and touches nothing when the destination%s already exists",
+    (suffix) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const { directory, source, destination, copiedWith } = yield* workspace("main-123");
+        const sentinel = `${destination}${suffix}`;
+        yield* fs.writeFileString(sentinel, "keep me");
 
-        const error = yield* Effect.flip(convertDatabase({ source, destination, copiedWith }));
+        const exitCode = yield* spawner.exitCode(
+          ChildProcess.make(
+            process.execPath,
+            [
+              new URL("../../scripts/schema-convert.ts", import.meta.url).pathname,
+              source,
+              destination,
+              "--copied-with",
+              copiedWith,
+            ],
+            { stdout: "ignore", stderr: "ignore" },
+          ),
+        );
+
+        assert.notStrictEqual(Number(exitCode), 0);
+        assert.strictEqual(yield* fs.readFileString(sentinel), "keep me");
+        assert.deepStrictEqual(
+          (yield* fs.readDirectory(directory)).toSorted(),
+          [sentinel.slice(directory.length + 1), "source.sqlite"].toSorted(),
+        );
+      }),
+  );
+
+  // Another writer takes a name once everything is verified, just before publication.
+  it.effect.each([...TAKEN_SUFFIXES.map((suffix) => [suffix]), ["", "-wal"]])(
+    "publishes nothing when destination%s arrives late",
+    (suffixes) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { directory, source, destination, copiedWith } = yield* workspace("main-123");
+        const arrived = suffixes.map((suffix) => `${destination}${suffix}`);
+
+        const error = yield* Effect.flip(
+          convertDatabase({
+            source,
+            destination,
+            copiedWith,
+            afterStep: (step) =>
+              step === "verified"
+                ? Effect.forEach(arrived, (file) => fs.writeFileString(file, "theirs"))
+                : Effect.void,
+          }),
+        );
 
         assert.isTrue(isFailed(error), String(error));
-        assert.strictEqual(yield* fs.readFileString(taken), "keep me");
-        yield* fs.remove(taken);
-      }
-    }),
+        for (const file of arrived) {
+          assert.strictEqual(yield* fs.readFileString(file), "theirs");
+        }
+        assert.deepStrictEqual(
+          (yield* fs.readDirectory(directory)).toSorted(),
+          [...arrived.map((file) => file.slice(directory.length + 1)), "source.sqlite"].toSorted(),
+        );
+      }),
+  );
+
+  it.effect.each(["before", "late"])(
+    "treats a dangling symlink at the destination as taken, arriving %s",
+    (arrival) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { directory, source, destination, copiedWith } = yield* workspace("main-123");
+        const target = `${directory}/nowhere`;
+        const link = fs.symlink(target, destination);
+        if (arrival === "before") yield* link;
+
+        const error = yield* Effect.flip(
+          convertDatabase({
+            source,
+            destination,
+            copiedWith,
+            afterStep: (step) => (step === "verified" && arrival === "late" ? link : Effect.void),
+          }),
+        );
+
+        assert.isTrue(isFailed(error), String(error));
+        assert.strictEqual(yield* fs.readLink(destination), target);
+        assert.isFalse(yield* fs.exists(target));
+        assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
+          "converted.sqlite",
+          "source.sqlite",
+        ]);
+      }),
   );
 
   it.effect.each([
@@ -357,10 +449,10 @@ it.layer(testLayer)("schema converter", (it) => {
           source,
           destination,
           copiedWith,
-          afterStep: (step) =>
+          afterStep: (step, working) =>
             Effect.sync(() => {
               if (step !== "transferred") return;
-              const db = new NodeSqlite.DatabaseSync(`${destination}.partial`, {
+              const db = new NodeSqlite.DatabaseSync(working, {
                 enableForeignKeyConstraints: false,
               });
               db.exec(statement);
