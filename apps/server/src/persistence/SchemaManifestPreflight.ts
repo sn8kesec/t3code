@@ -141,7 +141,15 @@ export function classifySchema(
   const empty = observed.ledger.length === 0 && observed.objects.length === 0;
   const refusal = refuseCopy(copiedWith, { emptyFile: emptyFile && empty });
   if (refusal !== null) return refusal;
+  return classifyInspectedSchema(observed);
+}
 
+/**
+ * For a schema the caller read itself, through a private snapshot of the database and its WAL, so
+ * no copy provenance applies.
+ */
+export function classifyInspectedSchema(observed: ObservedSchema): SchemaPreflight {
+  const empty = observed.ledger.length === 0 && observed.objects.length === 0;
   const differences = verifyAgainstManifest(observed, candidate);
   const result = (
     classification: SchemaClassification,
