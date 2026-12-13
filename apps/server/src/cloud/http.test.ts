@@ -104,7 +104,10 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
       withLinkStateLock: (effect) => effect,
     }),
     Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
+    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({
+      validateActivityFilter: Effect.succeed,
+      requestCatchUp: () => Effect.void,
+    }),
     Layer.mock(HttpServer.HttpServer)({
       address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
     }),
@@ -161,6 +164,14 @@ const linkProofClient = Effect.gen(function* () {
     const payload = (yield* responseJson(response)) as { access_token: string };
     return payload.access_token;
   });
+  const get = (path: string, token: string) =>
+    Effect.promise(() =>
+      handler(
+        new Request(`${NON_LOOPBACK_ORIGIN}${path}`, {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+      ),
+    );
   const linkableHere = (token: string) =>
     Effect.promise(() =>
       handler(
@@ -172,7 +183,7 @@ const linkProofClient = Effect.gen(function* () {
       Effect.flatMap(responseJson),
       Effect.map((state) => (state as { linkableHere?: boolean }).linkableHere),
     );
-  return { post, exchange, linkableHere };
+  return { get, post, exchange, linkableHere };
 });
 
 describe("link proof over a non-loopback transport", () => {
@@ -265,6 +276,40 @@ describe("link proof over a non-loopback transport", () => {
       expect(unlinked.status).toBe(200);
       expect(yield* responseJson(unlinked)).toEqual({ ok: false });
     }),
+  );
+
+  it.effect(
+    "shows the activity filter to relay readers and lets only relay writers change it",
+    () =>
+      Effect.gen(function* () {
+        const { get, post, exchange } = yield* linkProofClient;
+        const filterOf = (token: string) =>
+          get("/api/connect/link-state", token).pipe(
+            Effect.flatMap(responseJson),
+            Effect.map((state) => (state as { agentActivityFilter?: unknown }).agentActivityFilter),
+          );
+        const payload = { agentActivityFilter: { mode: "none" } };
+
+        const noRelayRead = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "orchestration:read");
+        expect((yield* get("/api/connect/link-state", noRelayRead)).status).toBe(403);
+
+        const reader = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:read");
+        expect(yield* filterOf(reader)).toEqual({ mode: "all" });
+        const denied = yield* post("/api/connect/preferences", payload, {
+          authorization: `Bearer ${reader}`,
+        });
+        expect(denied.status).toBe(403);
+        expect(yield* filterOf(reader)).toEqual({ mode: "all" });
+
+        const writer = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:write");
+        const saved = yield* post("/api/connect/preferences", payload, {
+          authorization: `Bearer ${writer}`,
+        });
+        expect(saved.status).toBe(200);
+        // Each desktop bootstrap exchange replaces the previous desktop session.
+        const nextReader = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN, "relay:read");
+        expect(yield* filterOf(nextReader)).toEqual({ mode: "none" });
+      }),
   );
 
   it.effect("requires explicit permission to configure the relay", () =>

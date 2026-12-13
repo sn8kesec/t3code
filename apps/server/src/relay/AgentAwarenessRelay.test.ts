@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  type AgentActivityFilter,
   EnvironmentId,
   EventId,
   MessageId,
@@ -32,6 +33,10 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  AGENT_ACTIVITY_FILTER_SECRET,
+  AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET,
+  decodeStoredPublishedThreads,
+  encodeStoredAgentActivityFilter,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -172,18 +177,29 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly readCatchUpThreads?: Effect.Effect<ReadonlyArray<OrchestrationV2ThreadShell>>;
+    /** Shared storage, so a second relay can stand in for a restarted server. */
+    readonly values?: Map<string, Uint8Array>;
+    readonly filter?: AgentActivityFilter;
+    /** Runs while the payload is signed, after it is built and before it is sent. */
+    readonly onSign?: () => Effect.Effect<void>;
   } = {},
 ) {
-  const values = new Map<string, Uint8Array>(
-    options.linked === false
-      ? []
-      : [
-          [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
-          [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
-          [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
-          [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],
-        ],
-  );
+  const values =
+    options.values ??
+    new Map<string, Uint8Array>(
+      options.linked === false
+        ? []
+        : [
+            [PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true")],
+            [RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test")],
+            [RELAY_ISSUER_SECRET, new TextEncoder().encode("https://relay.example.test")],
+            [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("credential-1")],
+          ],
+    );
+  if (options.filter !== undefined) {
+    values.set(AGENT_ACTIVITY_FILTER_SECRET, encodeStoredAgentActivityFilter(options.filter));
+  }
   const secretReads: string[] = [];
   const secrets = ServerSecretStore.ServerSecretStore.of({
     get: (name) =>
@@ -214,8 +230,12 @@ const makeTestRelay = Effect.fnUntraced(function* (
       threadId === undefined
         ? Effect.sync(() => {
             catchUp.activitySnapshotReads += 1;
-            return { snapshotSequence: 1, threads: options.catchUpThreads ?? [] };
-          })
+          }).pipe(
+            Effect.andThen(
+              options.readCatchUpThreads ?? Effect.succeed(options.catchUpThreads ?? []),
+            ),
+            Effect.map((threads) => ({ snapshotSequence: 1, threads })),
+          )
         : Effect.sync(() => shellReads.push(threadId)).pipe(
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
             Effect.map((thread) => ({
@@ -312,8 +332,14 @@ const makeTestRelay = Effect.fnUntraced(function* (
     updatedAt: NOW,
     deletedAt: null,
   };
+  const onSign = options.onSign;
   const relay = yield* AgentAwarenessRelay.make.pipe(
-    Effect.provide(EnvironmentKeys.layer),
+    onSign === undefined
+      ? Effect.provide(EnvironmentKeys.layer)
+      : Effect.provideService(EnvironmentKeys.EnvironmentSigningKey, {
+          publicKey: "",
+          sign: () => onSign().pipe(Effect.as("signed-proof")),
+        }),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
     Effect.provideService(ServerEnvironment.ServerEnvironment, {
@@ -343,7 +369,16 @@ const makeTestRelay = Effect.fnUntraced(function* (
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    shellReads,
+    publications,
+    catchUp,
+    values,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
@@ -1259,3 +1294,524 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
 );
+
+describe("agent activity filter", () => {
+  const ENVIRONMENT_ID = EnvironmentId.make("relay-environment");
+  const OTHER_THREAD_ID = ThreadId.make("relay-thread-3");
+  const select = (...threadIds: ReadonlyArray<ThreadId>): AgentActivityFilter => ({
+    mode: "selected",
+    threads: threadIds.map((threadId) => ({ environmentId: ENVIRONMENT_ID, threadId })),
+  });
+  const threadOf = (publication: { readonly url: string }) =>
+    publication.url.match(/\/threads\/([^/]+)\//)?.[1];
+  const liveThreads = (
+    publications: ReadonlyArray<{
+      readonly url: string;
+      readonly state: RelayAgentActivityState | null;
+    }>,
+  ) => publications.filter((p) => p.state !== null).map(threadOf);
+  const trackedThreads = (values: Map<string, Uint8Array>) => {
+    const stored = values.get(AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET);
+    if (stored === undefined) return [];
+    const decoded = decodeStoredPublishedThreads(new TextDecoder().decode(stored));
+    return Option.isSome(decoded) ? [...decoded.value.threadIds].toSorted() : ["<corrupt>"];
+  };
+  const setFilter = (
+    secrets: ServerSecretStore.ServerSecretStore["Service"],
+    filter: AgentActivityFilter,
+  ) => secrets.set(AGENT_ACTIVITY_FILTER_SECRET, encodeStoredAgentActivityFilter(filter));
+
+  const makeShells = Effect.fnUntraced(function* (
+    initial: ReadonlyArray<OrchestrationV2ThreadShell>,
+  ) {
+    const shells = yield* Ref.make(new Map(initial.map((thread) => [thread.id, thread])));
+    return {
+      set: (next: OrchestrationV2ThreadShell) =>
+        Ref.update(shells, (current) => new Map(current).set(next.id, next)),
+      remove: (threadId: ThreadId) =>
+        Ref.update(shells, (current) => {
+          const next = new Map(current);
+          next.delete(threadId);
+          return next;
+        }),
+      readShell: (threadId: ThreadId) =>
+        Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+      all: Ref.get(shells).pipe(Effect.map((current) => [...current.values()])),
+    };
+  });
+  const twoRunningThreads = () =>
+    makeShells([shell(), shell({ id: SECOND_THREAD_ID, title: "Second" })]);
+
+  it.effect.each([
+    { name: "all", filter: { mode: "all" } as const, expected: [THREAD_ID, SECOND_THREAD_ID] },
+    { name: "one selected thread", filter: select(THREAD_ID), expected: [THREAD_ID] },
+    {
+      name: "several selected threads",
+      filter: select(THREAD_ID, SECOND_THREAD_ID),
+      expected: [THREAD_ID, SECOND_THREAD_ID],
+    },
+    { name: "none", filter: { mode: "none" } as const, expected: [] },
+    { name: "an empty selection", filter: select(), expected: [] },
+  ])("publishes only what $name allows", ({ filter, expected }) =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const { relay, publications, values } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.deepEqual(liveThreads(publications), expected);
+      assert.deepEqual(trackedThreads(values), [...expected].toSorted());
+    }),
+  );
+
+  it.effect("publishes nothing while the master switch is off, whatever the filter", () =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const { relay, publications, values } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter: select(THREAD_ID),
+      });
+      values.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("false"));
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.deepEqual(publications, []);
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "an unparseable stored filter",
+      setup: (values: Map<string, Uint8Array>) =>
+        values.set(AGENT_ACTIVITY_FILTER_SECRET, new TextEncoder().encode("{not json")),
+      failRead: false,
+    },
+    {
+      name: "a stored filter of an unknown version",
+      setup: (values: Map<string, Uint8Array>) =>
+        values.set(
+          AGENT_ACTIVITY_FILTER_SECRET,
+          new TextEncoder().encode(JSON.stringify({ version: 2, filter: { mode: "all" } })),
+        ),
+      failRead: false,
+    },
+    {
+      name: "an unreadable stored filter",
+      setup: (_values: Map<string, Uint8Array>) => undefined,
+      failRead: true,
+    },
+  ])("fails closed on $name", ({ setup, failRead }) =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const { relay, publications, values } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        failSecretRead: (name) => failRead && name === AGENT_ACTIVITY_FILTER_SECRET,
+      });
+      setup(values);
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      assert.deepEqual(liveThreads(publications), []);
+    }),
+  );
+
+  it.effect.each(["archived", "deleted"] as const)(
+    "only removes a selected thread that was later %s",
+    (change) =>
+      Effect.gen(function* () {
+        const shells = yield* makeShells([shell()]);
+        const { relay, publications, values } = yield* makeTestRelay({
+          readShell: shells.readShell,
+          filter: select(THREAD_ID),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        if (change === "archived") yield* shells.set(shell({ archivedAt: yield* DateTime.now }));
+        else yield* shells.remove(THREAD_ID);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+        assert.deepEqual(
+          publications.map((p) => p.state?.phase ?? null),
+          ["running", null],
+        );
+        assert.deepEqual(trackedThreads(values), []);
+      }),
+  );
+
+  it.effect("matches by environment and thread ID, never by title", () =>
+    Effect.gen(function* () {
+      const shells = yield* makeShells([
+        shell(),
+        // Same title on the excluded thread, as on another host.
+        shell({ id: SECOND_THREAD_ID }),
+      ]);
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter: {
+          mode: "selected",
+          threads: [
+            { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID },
+            { environmentId: EnvironmentId.make("other-host"), threadId: SECOND_THREAD_ID },
+          ],
+        },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      yield* shells.set(shell({ title: "Renamed thread" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(liveThreads(publications), [THREAD_ID, THREAD_ID]);
+      assert.equal(publications[1]?.state?.threadTitle, "Renamed thread");
+    }),
+  );
+
+  it.effect.each([
+    { name: "a selected parent", filter: select(THREAD_ID), expected: ["waiting_for_approval"] },
+    { name: "an excluded parent", filter: select(SECOND_THREAD_ID), expected: [] },
+  ])("attributes a waiting subagent to $name", ({ filter, expected }) =>
+    Effect.gen(function* () {
+      const shells = yield* makeShells([shell({ status: "completed" }), waitingChild()]);
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter,
+      });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.filter((p) => p.state !== null).map((p) => p.state?.phase),
+        expected,
+      );
+      assert.isTrue(publications.every((p) => threadOf(p) !== CHILD_THREAD_ID));
+    }),
+  );
+
+  it.effect("drops a waiting subagent whose top-level thread cannot be resolved", () =>
+    Effect.gen(function* () {
+      const shells = yield* makeShells([waitingChild()]);
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter: select(THREAD_ID),
+      });
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* relay.drain;
+      assert.deepEqual(publications, []);
+    }),
+  );
+
+  it.effect.each([
+    { name: "completion", next: shell({ status: "completed" }), phase: "completed" },
+    { name: "failure", next: shell({ status: "failed" }), phase: "failed" },
+    {
+      name: "approval wait",
+      next: shell({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("approval"),
+          kind: "command",
+          createdAt: DateTime.makeUnsafe(NOW),
+        },
+      }),
+      phase: "waiting_for_approval",
+    },
+  ])("publishes a $name only for the selected thread", ({ next, phase }) =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter: select(THREAD_ID),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      yield* shells.set(next);
+      yield* shells.set({ ...next, id: SECOND_THREAD_ID, title: "Second" });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(SECOND_THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((p) => [threadOf(p), p.state?.phase ?? null]),
+        [
+          [THREAD_ID, "running"],
+          [THREAD_ID, phase],
+        ],
+      );
+    }),
+  );
+
+  it.effect("rechecks the filter after building the payload and before sending it", () =>
+    Effect.gen(function* () {
+      const signing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { relay, secrets, publications, values } = yield* makeTestRelay({
+        onSign: () =>
+          Deferred.succeed(signing, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      const publishing = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
+      yield* Deferred.await(signing);
+      yield* setFilter(secrets, { mode: "none" });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(publishing);
+      assert.deepEqual(publications, []);
+      assert.deepEqual(trackedThreads(values), []);
+
+      // The next pass sees nothing to remove either.
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(publications, []);
+    }),
+  );
+
+  it.effect("rechecks the filter before alerting a completion held through settlement", () =>
+    Effect.gen(function* () {
+      let pauseNextSign = false;
+      const signing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { relay, currentShell, secrets, publications, values } = yield* makeTestRelay({
+        onSign: () =>
+          pauseNextSign
+            ? Effect.sync(() => void (pauseNextSign = false)).pipe(
+                Effect.andThen(Deferred.succeed(signing, undefined)),
+                Effect.andThen(Deferred.await(release)),
+              )
+            : Effect.void,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      const completed = shell({ status: "completed" });
+      yield* Ref.set(currentShell, completed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, {
+        ...completed,
+        settledOverride: "settled",
+        settledAt: yield* DateTime.now,
+        lastVisitedAt: null,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      pauseNextSign = true;
+      const confirming = yield* TestClock.adjust("5 seconds").pipe(
+        Effect.andThen(relay.drain),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(signing);
+      yield* setFilter(secrets, { mode: "none" });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(confirming);
+      assert.notInclude(
+        publications.map((p) => p.state?.phase ?? null),
+        "completed",
+      );
+
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(
+        publications.map((p) => p.state?.phase ?? null),
+        ["running", null],
+      );
+      assert.deepEqual(trackedThreads(values), []);
+    }),
+  );
+
+  it.effect("never sends excluded content from a pending retry", () =>
+    Effect.gen(function* () {
+      const { relay, secrets, publications, values } = yield* makeTestRelay({
+        respond: (attempt) =>
+          attempt === 1
+            ? new Response("unavailable", { status: 503 })
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      // The failed send may still have reached the relay, so the thread is tracked.
+      assert.deepEqual(trackedThreads(values), [THREAD_ID]);
+      yield* setFilter(secrets, { mode: "none" });
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((p) => p.state?.phase ?? null),
+        ["running", null],
+      );
+      assert.deepEqual(trackedThreads(values), []);
+    }),
+  );
+
+  it.effect("never sends an excluded completion from a pending confirmation", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, secrets, publications, values } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* setFilter(secrets, { mode: "none" });
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map((p) => p.state?.phase ?? null),
+        ["running", null],
+      );
+      assert.deepEqual(trackedThreads(values), []);
+    }),
+  );
+
+  it.effect("clears excluded rows when the filter narrows and republishes when it widens", () =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const { relay, secrets, publications, values } = yield* makeTestRelay({
+        readShell: shells.readShell,
+        readCatchUpThreads: shells.all,
+      });
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(liveThreads(publications), [THREAD_ID, SECOND_THREAD_ID]);
+
+      // The second thread goes idle while still holding a relay row.
+      yield* shells.set(shell({ id: SECOND_THREAD_ID, title: "Second", status: "idle" }));
+      yield* setFilter(secrets, { mode: "none" });
+      yield* relay.requestCatchUp();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.slice(2).map((p) => [threadOf(p), p.state]),
+        [
+          [THREAD_ID, null],
+          [SECOND_THREAD_ID, null],
+        ],
+      );
+      assert.deepEqual(trackedThreads(values), []);
+
+      yield* setFilter(secrets, { mode: "all" });
+      yield* relay.requestCatchUp();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.deepEqual(liveThreads(publications.slice(4)), [THREAD_ID]);
+    }),
+  );
+
+  it.effect("clears excluded rows left from before a restart, retrying a failed removal", () =>
+    Effect.gen(function* () {
+      const shells = yield* makeShells([
+        shell(),
+        shell({ id: SECOND_THREAD_ID, title: "Second" }),
+        shell({ id: OTHER_THREAD_ID, title: "Third" }),
+      ]);
+      let networkUp = true;
+      const first = yield* makeTestRelay({
+        readShell: shells.readShell,
+        respond: (attempt) => {
+          // The second thread's send times out after leaving this host.
+          if (!networkUp || attempt === 2) throw new TypeError("fetch failed: timeout");
+          return Response.json({ ok: true, deliveries: [] });
+        },
+      });
+      yield* first.relay.publishThread(THREAD_ID);
+      yield* first.relay.publishThread(SECOND_THREAD_ID);
+      yield* first.relay.publishThread(OTHER_THREAD_ID);
+      networkUp = false;
+      assert.deepEqual(trackedThreads(first.values), [
+        THREAD_ID,
+        SECOND_THREAD_ID,
+        OTHER_THREAD_ID,
+      ]);
+
+      // Before the restart: one thread goes idle, one is deleted, and the host is restricted.
+      yield* shells.set(shell({ status: "idle" }));
+      yield* shells.remove(OTHER_THREAD_ID);
+      yield* setFilter(first.secrets, select(ThreadId.make("chief")));
+
+      let removalAttempts = 0;
+      const restarted = yield* makeTestRelay({
+        values: first.values,
+        readShell: shells.readShell,
+        readCatchUpThreads: shells.all,
+        respond: () => {
+          removalAttempts += 1;
+          return removalAttempts === 1
+            ? new Response("unavailable", { status: 503 })
+            : Response.json({ ok: true, deliveries: [] });
+        },
+      });
+      yield* restarted.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* restarted.relay.drain;
+      yield* TestClock.adjust("1 second");
+      yield* restarted.relay.drain;
+      assert.deepEqual(liveThreads(restarted.publications), []);
+      const removed = restarted.publications.map(threadOf);
+      assert.sameMembers([...new Set(removed)], [THREAD_ID, SECOND_THREAD_ID, OTHER_THREAD_ID]);
+      assert.equal(removed.length, 4);
+      assert.deepEqual(trackedThreads(first.values), []);
+    }),
+  );
+
+  it.effect("publishes no excluded content while a running host links with a filter", () =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        linked: false,
+        readShell: shells.readShell,
+        readCatchUpThreads: shells.all,
+      });
+      // Onboarding saves the filter before it links or enables anything.
+      yield* setFilter(secrets, select(SECOND_THREAD_ID));
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("true"));
+      yield* relay.start();
+      yield* relay.publishThread(THREAD_ID);
+      yield* secrets.set(RELAY_URL_SECRET, new TextEncoder().encode("https://relay.example.test"));
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-1"),
+      );
+      yield* relay.requestCatchUp();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      yield* relay.publishThread(THREAD_ID);
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-2"),
+      );
+      yield* relay.requestCatchUp();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.isTrue(publications.every((p) => threadOf(p) === SECOND_THREAD_ID));
+      assert.deepEqual(liveThreads(publications), [SECOND_THREAD_ID, SECOND_THREAD_ID]);
+    }),
+  );
+
+  it.effect("accepts only live top-level threads on this host and deduplicates them", () =>
+    Effect.gen(function* () {
+      const archived = ThreadId.make("archived");
+      const sideChat = ThreadId.make("side-chat");
+      const shells = yield* makeShells([
+        shell(),
+        shell({ id: archived, archivedAt: DateTime.makeUnsafe(NOW) }),
+        waitingChild(),
+        shell({
+          id: sideChat,
+          lineage: {
+            rootThreadId: THREAD_ID,
+            parentThreadId: THREAD_ID,
+            relationshipToParent: null,
+            sideChat: true,
+          },
+        }),
+      ]);
+      const { relay } = yield* makeTestRelay({ readShell: shells.readShell });
+      const rejection = (filter: AgentActivityFilter) =>
+        relay.validateActivityFilter(filter).pipe(
+          Effect.flip,
+          Effect.map((error) =>
+            error._tag === "AgentActivityFilterInvalidError" ? error.reason : error._tag,
+          ),
+        );
+      assert.equal(
+        yield* rejection({
+          mode: "selected",
+          threads: [{ environmentId: EnvironmentId.make("other-host"), threadId: THREAD_ID }],
+        }),
+        "other-environment",
+      );
+      assert.equal(yield* rejection(select(ThreadId.make("unknown"))), "not-found");
+      assert.equal(yield* rejection(select(archived)), "archived");
+      assert.equal(yield* rejection(select(CHILD_THREAD_ID)), "not-top-level");
+      assert.equal(yield* rejection(select(sideChat)), "not-top-level");
+      assert.deepEqual(
+        yield* relay.validateActivityFilter(select(THREAD_ID, THREAD_ID)),
+        select(THREAD_ID),
+      );
+      assert.deepEqual(yield* relay.validateActivityFilter({ mode: "none" }), { mode: "none" });
+    }),
+  );
+});

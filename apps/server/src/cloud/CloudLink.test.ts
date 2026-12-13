@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +25,7 @@ import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
+  AGENT_ACTIVITY_FILTER_SECRET,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
@@ -49,6 +50,8 @@ const withService = <A, E>(
     readonly relayFails?: boolean;
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
+    readonly failFilterWrite?: boolean;
+    readonly validateActivityFilter?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["validateActivityFilter"];
     readonly holdFirstRelayCall?: {
       readonly started: () => void;
       readonly released: Promise<void>;
@@ -57,7 +60,10 @@ const withService = <A, E>(
   body: (input: {
     readonly preferences: { readonly update: CloudLink.CloudLink["Service"]["updatePreferences"] };
     readonly mintCredential: CloudLink.CloudLink["Service"]["mintCredential"];
+    readonly link: CloudLink.CloudLink["Service"];
     readonly stored: Map<string, Uint8Array>;
+    readonly writes: Array<string>;
+    readonly catchUps: { count: number };
     readonly relayCalls: Array<boolean>;
     readonly connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
@@ -74,6 +80,8 @@ const withService = <A, E>(
       [CLOUD_LINKED_USER_ID, encode("cloud-user-1")],
     ]);
     const relayCalls: Array<boolean> = [];
+    const writes: Array<string> = [];
+    const catchUps = { count: 0 };
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     > = [];
@@ -106,21 +114,32 @@ const withService = <A, E>(
             : Effect.succeed(Option.fromNullishOr(stored.get(name))),
         set: (name, value) =>
           (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
-          (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET)
+          (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
+          (options.failFilterWrite && name === AGENT_ACTIVITY_FILTER_SECRET)
             ? Effect.fail(
                 new ServerSecretStore.SecretStorePersistError({
                   resource: name,
                   cause: new Error("read-only"),
                 }),
               )
-            : Effect.sync(() => void stored.set(name, value)),
+            : Effect.sync(() => {
+                writes.push(name);
+                stored.set(name, value);
+              }),
         create: (name, value) => Effect.sync(() => void stored.set(name, value)),
+        remove: (name) => Effect.sync(() => void stored.delete(name)),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
       }),
-      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({}),
+      Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({
+        requestCatchUp: () => Effect.sync(() => void (catchUps.count += 1)),
+        validateActivityFilter: options.validateActivityFilter ?? Effect.succeed,
+      }),
+      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+        withLinkStateLock: (effect) => effect,
+        applyConfig: () => Effect.succeed({ status: "disabled" }),
+      }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
         latest: Effect.succeedNone,
@@ -149,7 +168,10 @@ const withService = <A, E>(
       return yield* body({
         preferences: { update: link.updatePreferences },
         mintCredential: link.mintCredential,
+        link,
         stored,
+        writes,
+        catchUps,
         relayCalls,
         connectCredentialRequests,
       });
@@ -170,6 +192,92 @@ const withService = <A, E>(
     );
   });
 
+const decode = (value: Uint8Array | undefined) =>
+  value === undefined ? undefined : new TextDecoder().decode(value);
+const chiefOnly = {
+  mode: "selected" as const,
+  threads: [
+    { environmentId: EnvironmentId.make("environment-1"), threadId: ThreadId.make("chief") },
+  ],
+};
+
+it.effect("saves the activity filter before the publish switch and then catches up", () =>
+  withService({}, ({ preferences, stored, writes, catchUps }) =>
+    Effect.gen(function* () {
+      const state = yield* preferences.update({
+        publishAgentActivity: true,
+        agentActivityFilter: chiefOnly,
+      });
+      assert.deepEqual(writes, [AGENT_ACTIVITY_FILTER_SECRET, PUBLISH_AGENT_ACTIVITY_SECRET]);
+      assert.deepEqual(state.agentActivityFilter, chiefOnly);
+      assert.equal(decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
+      assert.equal(catchUps.count, 1);
+
+      // A filter-only save leaves the switch alone.
+      yield* preferences.update({ agentActivityFilter: { mode: "none" } });
+      assert.equal(decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "true");
+      assert.deepEqual((yield* preferences.update({})).agentActivityFilter, { mode: "none" });
+    }),
+  ),
+);
+
+it.effect("writes neither the filter nor the switch when the filter is invalid", () =>
+  withService(
+    {
+      validateActivityFilter: () =>
+        Effect.fail(
+          new AgentAwarenessRelay.AgentActivityFilterInvalidError({
+            threadId: "chief",
+            reason: "archived",
+          }),
+        ),
+    },
+    ({ preferences, stored, writes, catchUps }) =>
+      Effect.gen(function* () {
+        const error = yield* preferences
+          .update({ publishAgentActivity: true, agentActivityFilter: chiefOnly })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "AgentActivityFilterInvalidError");
+        assert.deepEqual(writes, []);
+        assert.isFalse(stored.has(AGENT_ACTIVITY_FILTER_SECRET));
+        assert.equal(decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "false");
+        assert.equal(catchUps.count, 0);
+      }),
+  ),
+);
+
+it.effect("leaves the switch off when the filter cannot be saved", () =>
+  withService({ failFilterWrite: true }, ({ preferences, stored, writes, catchUps }) =>
+    Effect.gen(function* () {
+      const error = yield* preferences
+        .update({ publishAgentActivity: true, agentActivityFilter: chiefOnly })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "CloudLinkInternalError",
+        operation: "persist-preferences",
+      });
+      assert.deepEqual(writes, []);
+      assert.equal(decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)), "false");
+      assert.equal(catchUps.count, 0);
+    }),
+  ),
+);
+
+it.effect("keeps a restricted filter through unlink, and reads a corrupt one as none", () =>
+  withService({}, ({ preferences, link, stored }) =>
+    Effect.gen(function* () {
+      assert.deepEqual((yield* link.linkState()).agentActivityFilter, { mode: "all" });
+      yield* preferences.update({ publishAgentActivity: true, agentActivityFilter: chiefOnly });
+      yield* link.unlink();
+      assert.isFalse(stored.has(PUBLISH_AGENT_ACTIVITY_SECRET));
+      assert.deepEqual((yield* link.linkState()).agentActivityFilter, chiefOnly);
+
+      stored.set(AGENT_ACTIVITY_FILTER_SECRET, encode("{not json"));
+      assert.deepEqual((yield* link.linkState()).agentActivityFilter, { mode: "none" });
+    }),
+  ),
+);
+
 it.effect("tells the relay before saving the hold setting locally", () =>
   withService({}, ({ preferences, stored, relayCalls }) =>
     Effect.gen(function* () {
@@ -187,12 +295,17 @@ it.effect("puts the relay back when the local save fails", () =>
   withService({ failHoldWrite: true }, ({ preferences, stored, relayCalls }) =>
     Effect.gen(function* () {
       const error = yield* preferences
-        .update({ publishAgentActivity: true, holdWebhooksWhileOffline: true })
+        .update({
+          publishAgentActivity: true,
+          holdWebhooksWhileOffline: true,
+          agentActivityFilter: chiefOnly,
+        })
         .pipe(Effect.flip);
       assert.deepInclude(error, {
         _tag: "CloudLinkInternalError",
         operation: "persist-preferences",
       });
+      assert.isFalse(stored.has(AGENT_ACTIVITY_FILTER_SECRET));
       assert.deepEqual(relayCalls, [true, false]);
       assert.equal(
         new TextDecoder().decode(stored.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET)),
