@@ -1,0 +1,145 @@
+/**
+ * Says which migration history an exported schema has, before anything converts it. Pure: it
+ * reads the export and the recorded histories, and classifies anything it cannot place as unknown.
+ */
+import * as Schema from "effect/Schema";
+
+import manifestJson from "./SchemaManifest.json" with { type: "json" };
+import main123Json from "./SchemaManifest.main-123.json" with { type: "json" };
+import oldChief126Json from "./SchemaManifest.old-chief-126.json" with { type: "json" };
+import prefixesJson from "./SchemaManifest.prefixes.json" with { type: "json" };
+import { type ObservedSchema, SchemaManifest, verifyAgainstManifest } from "./SchemaManifest.ts";
+
+/** What `SchemaManifest.prefixes.json` records: the export digest after each earlier migration. */
+export const SchemaPrefixes = Schema.Struct({
+  sourceCommit: Schema.String,
+  digests: Schema.Array(Schema.Struct({ id: Schema.Number, digest: Schema.String })),
+});
+
+const decodeManifest = Schema.decodeSync(SchemaManifest);
+const candidate = decodeManifest(manifestJson);
+const candidateHead = Math.max(...candidate.ledger.map((entry) => entry.id));
+const prefixDigests = new Map(
+  Schema.decodeSync(SchemaPrefixes)(prefixesJson).digests.map(({ id, digest }) => [id, digest]),
+);
+
+// Older histories with their own upgrade path. Each is data recorded from the build that wrote it.
+const knownVariants = [
+  { name: "main-123", manifest: decodeManifest(main123Json) },
+  // The .22 and .23 Chief builds, which numbered Chief's migrations 123 to 126.
+  { name: "old-chief-126", manifest: decodeManifest(oldChief126Json) },
+];
+
+// A file copy of the database alone can miss committed changes that are still in its WAL.
+const COPY_METHODS = ["sqlite-backup", "vacuum-into"];
+
+export type SchemaClassification =
+  | "fresh"
+  | "current"
+  | "known-upgradable"
+  | "partial"
+  | "future"
+  | "unknown"
+  | "untrusted-copy";
+
+export interface SchemaPreflight {
+  readonly classification: SchemaClassification;
+  /** The matched history's name, for `known-upgradable` only. */
+  readonly variant: string | null;
+  readonly reasons: ReadonlyArray<string>;
+  /** Against the pinned candidate; null when the export was never looked at. */
+  readonly differences: ReturnType<typeof verifyAgainstManifest> | null;
+}
+
+/** The refusal for a copy the caller cannot vouch for, or null when `copiedWith` is one we take. */
+export function refuseCopy(copiedWith: string | undefined): SchemaPreflight | null {
+  if (copiedWith !== undefined && COPY_METHODS.includes(copiedWith)) return null;
+  return {
+    classification: "untrusted-copy",
+    variant: null,
+    reasons: [
+      `State that the copy was taken from the original with ${COPY_METHODS.join(" or ")}; got ${copiedWith ?? "nothing"}.`,
+    ],
+    differences: null,
+  };
+}
+
+const entryName = ({ id, name }: { readonly id: number; readonly name: string }) => `${id}_${name}`;
+
+const describeDifferences = (differences: ReturnType<typeof verifyAgainstManifest>) => [
+  ...differences.ledger.missing.map((entry) => `ledger is missing ${entryName(entry)}`),
+  ...differences.ledger.extra.map((entry) => `ledger has extra ${entryName(entry)}`),
+  ...differences.ledger.renamed.map(
+    ({ id, expected, actual }) => `ledger id ${id} is ${actual}, expected ${expected}`,
+  ),
+  ...differences.duplicates.ledgerIds.map((id) => `ledger id ${id} is repeated`),
+  ...differences.missing.map((object) => `missing ${object}`),
+  ...differences.extra.map((object) => `extra ${object}`),
+  ...differences.differing.map(({ object, parts }) => `different ${parts.join(", ")}: ${object}`),
+  ...differences.duplicates.objects.map((object) => `repeated ${object}`),
+];
+
+/** Migrations an older build ran under other ids, and what that leaves the candidate to run. */
+function describeRenumbering(ledger: ObservedSchema["ledger"]) {
+  const renumbered = ledger.flatMap((entry) => {
+    const now = candidate.ledger.find(({ name }) => name === entry.name);
+    return now === undefined || now.id === entry.id
+      ? []
+      : [`${entryName(entry)} is the candidate's ${entryName(now)}`];
+  });
+  if (renumbered.length === 0) return [];
+  const ran = new Set(ledger.map(({ name }) => name));
+  const notRun = candidate.ledger
+    .filter(({ name }) => !ran.has(name))
+    .map((entry) => `candidate migration ${entryName(entry)} has not run`);
+  return [...renumbered, ...notRun];
+}
+
+export function classifySchema(
+  observed: ObservedSchema,
+  { copiedWith }: { readonly copiedWith: string | undefined },
+): SchemaPreflight {
+  const refusal = refuseCopy(copiedWith);
+  if (refusal !== null) return refusal;
+
+  const differences = verifyAgainstManifest(observed, candidate);
+  const result = (
+    classification: SchemaClassification,
+    summary: string,
+    variant: string | null = null,
+  ): SchemaPreflight => ({
+    classification,
+    variant,
+    reasons: [
+      summary,
+      ...(variant === null ? [] : describeRenumbering(observed.ledger)),
+      ...describeDifferences(differences),
+    ],
+    differences,
+  });
+
+  // Held against its own claimed digest, a mismatch means only that the export was altered.
+  if (verifyAgainstManifest(observed, { ...candidate, digest: observed.digest }).digestMismatch) {
+    return result("unknown", "The export's digest is not the digest of its content.");
+  }
+  if (observed.ledger.length === 0 && observed.objects.length === 0) {
+    return result("fresh", "No ledger and no schema objects.");
+  }
+  if (differences.matches) return result("current", "Matches the pinned candidate exactly.");
+  if (observed.ledger.some((entry) => entry.id > candidateHead)) {
+    return result("future", `The ledger has ids past ${candidateHead}.`);
+  }
+
+  const known = knownVariants.find(
+    ({ manifest }) => verifyAgainstManifest(observed, manifest).matches,
+  );
+  if (known !== undefined) {
+    return result("known-upgradable", `Matches ${known.name} exactly.`, known.name);
+  }
+
+  const head = observed.ledger.at(-1)?.id;
+  if (head !== undefined && observed.digest === prefixDigests.get(head)) {
+    return result("partial", `Matches the candidate's migrations through ${head} exactly.`);
+  }
+  return result("unknown", "Matches no recorded history; classify it by hand.");
+}
