@@ -17,6 +17,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Argument, Command, Flag } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import {
@@ -25,10 +26,52 @@ import {
   SchemaManifest,
 } from "../src/persistence/SchemaManifest.ts";
 
+export class SchemaManifestSourceError extends Schema.TaggedError<SchemaManifestSourceError>()(
+  "SchemaManifestSourceError",
+  { sourceCommit: Schema.String, detail: Schema.String },
+) {
+  override get message(): string {
+    return `This checkout's migration sources are not commit ${this.sourceCommit}: ${this.detail}`;
+  }
+}
+
+// Migrations import from outside their folder, so everything they can reach has to match.
+const MIGRATION_SOURCES = [
+  "apps/server/src",
+  "packages",
+  "pnpm-lock.yaml",
+  ":(exclude)apps/server/src/persistence/SchemaManifest*",
+];
+
+/** Fails unless the checkout's migration sources are exactly those of `sourceCommit`. */
+export const assertSourcesMatchCommit = Effect.fn("assertSourcesMatchCommit")(function* (
+  repositoryRoot: string,
+  sourceCommit: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const git = (...args: ReadonlyArray<string>) =>
+    ChildProcess.make("git", args, { cwd: repositoryRoot });
+  const fail = (detail: string) => new SchemaManifestSourceError({ sourceCommit, detail });
+
+  // 1 means they differ; anything above means git could not compare, as with an unknown commit.
+  const diff = Number(
+    yield* spawner.exitCode(git("diff", "--quiet", sourceCommit, "--", ...MIGRATION_SOURCES)),
+  );
+  if (diff === 1) return yield* fail("they differ from it.");
+  if (diff !== 0) return yield* fail("git could not compare with it. Is it a commit here?");
+  const uncommitted = yield* spawner.string(
+    git("status", "--porcelain", "--untracked-files=all", "--", ...MIGRATION_SOURCES),
+  );
+  if (uncommitted.trim() !== "") return yield* fail(`uncommitted changes:\n${uncommitted}`);
+});
+
+// A WAL database gets -shm and -wal files beside it even read-only, so export disposable copies only.
+// Copy with a SQLite backup: the main file alone misses whatever has not been checkpointed.
 /** The JSON `export` prints. The connection is read-only, so a missing file fails. */
 export const exportSchema = Effect.fn("exportSchema")(function* (databasePath: string) {
   const observed = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`PRAGMA busy_timeout = 5000`;
     // One snapshot, so a concurrent writer cannot split the objects from the ledger.
     return yield* sql.withTransaction(inspectSchema());
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath, readonly: true })));
@@ -39,6 +82,10 @@ export const exportSchema = Effect.fn("exportSchema")(function* (databasePath: s
 const generate = Effect.fn("generateSchemaManifest")(function* (sourceCommit: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  yield* assertSourcesMatchCommit(
+    yield* path.fromFileUrl(new URL("../../../", import.meta.url)),
+    sourceCommit,
+  );
   const observed = yield* Effect.gen(function* () {
     yield* runMigrations();
     return yield* inspectSchema();

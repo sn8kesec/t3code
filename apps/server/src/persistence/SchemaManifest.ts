@@ -2,6 +2,8 @@
  * Fingerprints a database's schema and migration ledger, so a preflight can tell which migration
  * history it has before anything writes to it. `SchemaManifest.json` records the destination.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Digest is effectful; verify stays a plain function.
+import * as NodeCrypto from "node:crypto";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -67,7 +69,12 @@ const digestInput = (ledger: ObservedSchema["ledger"], objects: ObservedSchema["
     ]),
   ]);
 
-/** Reads only. SQL text is hashed as stored: trimming or collapsing it would hide real variants. */
+// Migration 69's FTS5 tables stay in, with the shadow-table DDL SQLite writes. Another SQLite build,
+// or one without FTS5 trigram, is refused; refusing is safe, and the preflight classifies it.
+/**
+ * Reads only. SQL text is hashed as stored: trimming or collapsing it would hide real variants.
+ * Against a live database, call inside one deferred read transaction or on a snapshot.
+ */
 export const inspectSchema = Effect.fn("SchemaManifest.inspectSchema")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const digest = yield* Digest.Digest;
@@ -97,14 +104,16 @@ export const inspectSchema = Effect.fn("SchemaManifest.inspectSchema")(function*
       const columns = yield* sql<typeof SchemaColumn.Type>`
         SELECT name, type, "notnull" AS "notNull", dflt_value AS "defaultValue",
           pk AS "primaryKey", hidden
-        FROM pragma_table_xinfo(${row.name})
+        FROM pragma_table_xinfo(${row.name}, 'main')
         ORDER BY cid
       `;
       return { ...object, columns };
     }),
   );
 
-  const hasLedger = rows.some((row) => row.name === "effect_sql_migrations");
+  const hasLedger = rows.some(
+    (row) => row.type === "table" && row.name === "effect_sql_migrations",
+  );
   const ledger = hasLedger
     ? yield* sql<typeof LedgerEntry.Type>`
         SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
@@ -116,6 +125,10 @@ export const inspectSchema = Effect.fn("SchemaManifest.inspectSchema")(function*
 });
 
 const objectKey = (object: SchemaObject) => `${object.type} ${object.name}`;
+
+const repeated = <A>(values: ReadonlyArray<A>) => [
+  ...new Set(values.filter((value, index) => values.indexOf(value) !== index)),
+];
 
 export function verifyAgainstManifest(observed: ObservedSchema, manifest: SchemaManifest) {
   const observedObjects = new Map(observed.objects.map((object) => [objectKey(object), object]));
@@ -150,8 +163,28 @@ export function verifyAgainstManifest(observed: ObservedSchema, manifest: Schema
     }),
   };
 
-  const matches = [missing, extra, differing, ledger.missing, ledger.extra, ledger.renamed].every(
-    (differences) => differences.length === 0,
-  );
-  return { matches, missing, extra, differing, ledger };
+  // The maps above keep one entry per key, so repeats have to be reported on their own.
+  const duplicates = {
+    objects: repeated(observed.objects.map(objectKey)),
+    ledgerIds: repeated(observed.ledger.map((entry) => entry.id)),
+  };
+  // The observed digest is only a claim: it and the manifest's must both be what the content hashes to.
+  const contentDigest = NodeCrypto.createHash("sha256")
+    .update(digestInput(observed.ledger, observed.objects))
+    .digest("hex");
+  const digestMismatch = contentDigest !== manifest.digest || contentDigest !== observed.digest;
+
+  const matches =
+    !digestMismatch &&
+    [
+      missing,
+      extra,
+      differing,
+      ledger.missing,
+      ledger.extra,
+      ledger.renamed,
+      duplicates.objects,
+      duplicates.ledgerIds,
+    ].every((differences) => differences.length === 0);
+  return { matches, digestMismatch, missing, extra, differing, duplicates, ledger };
 }

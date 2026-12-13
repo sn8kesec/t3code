@@ -137,6 +137,7 @@ describe("schema manifest", () => {
          WHERE delivered_at_ms IS NULL AND cancelled_at_ms IS NULL`,
       );
 
+      assert.isFalse(result.matches);
       assert.deepStrictEqual(result.differing, [
         { object: "index chief_coordination_outbox_pending", parts: ["sql"] },
       ]);
@@ -164,6 +165,94 @@ describe("schema manifest", () => {
       assert.deepStrictEqual(result.differing, [
         { object: "table project_association_requests", parts: ["columns"] },
       ]);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("refuses a database without the message search index", () =>
+    Effect.gen(function* () {
+      // What migration 69 leaves behind on a SQLite without FTS5 trigram.
+      const result = yield* migratedThenChanged(
+        "DROP TRIGGER orchestration_v2_message_search_insert",
+        "DROP TRIGGER orchestration_v2_message_search_update",
+        "DROP TRIGGER orchestration_v2_message_search_delete",
+        "DROP TABLE orchestration_v2_message_search",
+      );
+
+      assert.isFalse(result.matches);
+      assert.deepStrictEqual(result.missing, [
+        "table orchestration_v2_message_search",
+        "table orchestration_v2_message_search_config",
+        "table orchestration_v2_message_search_data",
+        "table orchestration_v2_message_search_docsize",
+        "table orchestration_v2_message_search_idx",
+        "trigger orchestration_v2_message_search_delete",
+        "trigger orchestration_v2_message_search_insert",
+        "trigger orchestration_v2_message_search_update",
+      ]);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("ignores the statistics tables ANALYZE adds", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`ANALYZE`;
+      assert.isNotEmpty(yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`);
+
+      const observed = yield* inspectSchema();
+
+      assert.strictEqual(observed.digest, manifest.digest);
+      assert.isTrue(verifyAgainstManifest(observed, manifest).matches);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("does not take the observed digest's word for the content", () =>
+    Effect.gen(function* () {
+      const observed = yield* migratedThrough();
+
+      const claimed = verifyAgainstManifest({ ...observed, digest: "0".repeat(64) }, manifest);
+      assert.isFalse(claimed.matches);
+      assert.isTrue(claimed.digestMismatch);
+
+      // Same objects under the manifest's digest, in an order that does not hash to it.
+      const reordered = verifyAgainstManifest(
+        { ...observed, objects: observed.objects.toReversed() },
+        manifest,
+      );
+      assert.isFalse(reordered.matches);
+      assert.isTrue(reordered.digestMismatch);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("reports a repeated object instead of keeping one of them", () =>
+    Effect.gen(function* () {
+      const observed = yield* migratedThrough();
+      const repeated = observed.objects.find(
+        (object) => object.name === "chief_coordination_outbox",
+      )!;
+
+      const result = verifyAgainstManifest(
+        // The genuine entry comes last, so it is the one a by-key lookup keeps.
+        { ...observed, objects: [{ ...repeated, sha256: null }, ...observed.objects] },
+        manifest,
+      );
+
+      assert.isFalse(result.matches);
+      assert.deepStrictEqual(result.duplicates.objects, ["table chief_coordination_outbox"]);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("reports a repeated ledger id instead of keeping one of them", () =>
+    Effect.gen(function* () {
+      const observed = yield* migratedThrough();
+
+      const result = verifyAgainstManifest(
+        { ...observed, ledger: [{ id: 123, name: "ChiefCoordination" }, ...observed.ledger] },
+        manifest,
+      );
+
+      assert.isFalse(result.matches);
+      assert.deepStrictEqual(result.duplicates.ledgerIds, [123]);
     }).pipe(Effect.provide(testLayer())),
   );
 
