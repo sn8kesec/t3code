@@ -208,6 +208,10 @@ const SHARED_PREFIX_LEDGER: ReadonlyArray<MigrationLedgerEntry> = migrationManif
   ([id]) => id <= 122,
 );
 
+const CANDIDATE_129_LEDGER: ReadonlyArray<MigrationLedgerEntry> = migrationManifest.filter(
+  ([id]) => id <= 129,
+);
+
 const OLD_CHIEF_TAIL_LEDGER: ReadonlyArray<MigrationLedgerEntry> = [
   [123, "ChiefCoordination"],
   [124, "SupervisorInterventions"],
@@ -270,8 +274,9 @@ export const MIGRATION_HISTORY_FIXTURE_SPECS: Readonly<
       "Migrated through the 76377aba candidate sequence (1..129: 123 ProjectAssociations, 124..127 Chief, 128..129 Supervisor).",
     sourceCommit: "76377abaca8157fe2cf79d7dccdd0c6f0664b8fe",
     verification: "verified",
-    verificationNote: "Uses the repository's real runMigrations() sequence at 76377aba.",
-    expectedLedger: migrationManifest,
+    verificationNote:
+      "Uses the repository's real runMigrations({ toMigrationInclusive: 129 }) sequence at 76377aba.",
+    expectedLedger: CANDIDATE_129_LEDGER,
   },
   "old-.22": {
     kind: "old-.22",
@@ -309,7 +314,7 @@ export const MIGRATION_HISTORY_FIXTURE_SPECS: Readonly<
     verification: "verified",
     verificationNote:
       "Synthetic future history built on candidate 1..129 with migration 130_FutureSyntheticMigration.",
-    expectedLedger: [...migrationManifest, FUTURE_MIGRATION_ENTRY],
+    expectedLedger: [...CANDIDATE_129_LEDGER, FUTURE_MIGRATION_ENTRY],
   },
   unknown: {
     kind: "unknown",
@@ -329,7 +334,7 @@ export const MIGRATION_HISTORY_FIXTURE_SPECS: Readonly<
     verification: "verified",
     verificationNote:
       "Reproduces Coordination Lead's uncheckpointed WAL Supervisor row and column-change regression, captured through SQLite's backup API.",
-    expectedLedger: migrationManifest,
+    expectedLedger: CANDIDATE_129_LEDGER,
   },
 };
 
@@ -539,7 +544,7 @@ const applyHistoryMigrations = Effect.fn("migrationHistory.applyHistoryMigration
       yield* runMigrations({ toMigrationInclusive: 123 });
       break;
     case "candidate-129":
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 129 });
       break;
     case "old-.22":
     case "old-.23":
@@ -550,7 +555,7 @@ const applyHistoryMigrations = Effect.fn("migrationHistory.applyHistoryMigration
       yield* runMigrations({ toMigrationInclusive: 125 });
       break;
     case "future":
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 129 });
       yield* runMigrator({ loader: futureMigrationLoader });
       break;
     case "unknown":
@@ -1106,23 +1111,54 @@ const resolveCanonicalPath = Effect.fn("migrationHistory.resolveCanonicalPath")(
   return parentReal === null ? absolute : path.join(parentReal, path.basename(absolute));
 });
 
-const assertDestinationUnused = Effect.fn("migrationHistory.assertDestinationUnused")(function* (
+const reserveDestinationFile = Effect.fn("migrationHistory.reserveDestinationFile")(function* (
   operation: FixtureBackupError["operation"],
   sourcePath: string,
   destinationPath: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-    const candidate = `${destinationPath}${suffix}`;
-    if (yield* fs.exists(candidate)) {
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(path.dirname(destinationPath), { recursive: true });
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecar = `${destinationPath}${suffix}`;
+    if (yield* fs.exists(sidecar)) {
       return yield* new FixtureBackupError({
         operation,
         sourcePath,
         destinationPath,
-        cause: new Error(`Refused to overwrite existing destination file: ${candidate}`),
+        cause: new Error(`Refused to write next to existing sidecar file: ${sidecar}`),
       });
     }
   }
+  // Exclusively create the destination (O_CREAT | O_EXCL) so existing or racing targets fail atomically.
+  yield* Effect.scoped(fs.open(destinationPath, { flag: "wx" })).pipe(
+    Effect.mapError(
+      (cause) =>
+        new FixtureBackupError({
+          operation,
+          sourcePath,
+          destinationPath,
+          cause,
+        }),
+    ),
+  );
+});
+
+const withReservedDestination = Effect.fn("migrationHistory.withReservedDestination")(function* <
+  A,
+  E,
+  R,
+>(
+  operation: FixtureBackupError["operation"],
+  sourcePath: string,
+  destinationPath: string,
+  use: Effect.Effect<A, E, R>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* reserveDestinationFile(operation, sourcePath, destinationPath);
+  return yield* use.pipe(
+    Effect.onError(() => fs.remove(destinationPath, { force: true }).pipe(Effect.ignore)),
+  );
 });
 
 const assertDistinctSourceAndDestination = Effect.fn(
@@ -1382,40 +1418,56 @@ export const compareDatabaseContentDigests = (
   };
 };
 
-const runSqliteCopyOperation = Effect.fn("migrationHistory.runSqliteCopyOperation")(function* (
-  sourcePath: string,
-  destinationPath: string,
-  method: SqliteBackupMethod,
-) {
+const runSqliteCopyIntoReservedDestination = Effect.fn(
+  "migrationHistory.runSqliteCopyIntoReservedDestination",
+)(function* (sourcePath: string, destinationPath: string, method: SqliteBackupMethod) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  yield* assertDistinctSourceAndDestination(method, sourcePath, destinationPath);
-  yield* assertDestinationUnused(method, sourcePath, destinationPath);
-  yield* fs.makeDirectory(path.dirname(destinationPath), { recursive: true });
+  if (method === "vacuum-into") {
+    // VACUUM INTO requires an absent output path; stage inside a private mkdtemp dir and write into the reserved file.
+    yield* Effect.gen(function* () {
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mig-vacuum-" });
+      const tempCopyPath = path.join(tempDir, "vacuum.sqlite");
+      yield* Effect.try({
+        try: () => {
+          const reader = new NodeSqlite.DatabaseSync(sourcePath, { readOnly: true });
+          try {
+            reader.prepare("VACUUM INTO ?").run(tempCopyPath);
+          } finally {
+            reader.close();
+          }
+        },
+        catch: (cause) =>
+          new FixtureBackupError({
+            operation: method,
+            sourcePath,
+            destinationPath,
+            cause,
+          }),
+      });
+      const bytes = yield* fs.readFile(tempCopyPath);
+      yield* fs.writeFile(destinationPath, bytes);
+    }).pipe(Effect.scoped);
+    return;
+  }
 
   yield* Effect.tryPromise({
     try: async () => {
       const reader = new NodeSqlite.DatabaseSync(sourcePath, { readOnly: true });
       try {
-        if (method === "sqlite-backup") {
-          await NodeSqlite.backup(reader, destinationPath);
-        } else {
-          reader.prepare("VACUUM INTO ?").run(destinationPath);
-        }
+        await NodeSqlite.backup(reader, destinationPath);
       } finally {
         reader.close();
       }
 
-      if (method === "sqlite-backup") {
-        // Finalize WAL header bytes to rollback journal mode and canonicalize page layout.
-        const copy = new NodeSqlite.DatabaseSync(destinationPath);
-        try {
-          copy.exec("PRAGMA journal_mode = DELETE;");
-          copy.exec("VACUUM;");
-        } finally {
-          copy.close();
-        }
+      // Finalize WAL header bytes to rollback journal mode and canonicalize page layout.
+      const copy = new NodeSqlite.DatabaseSync(destinationPath);
+      try {
+        copy.exec("PRAGMA journal_mode = DELETE;");
+        copy.exec("VACUUM;");
+      } finally {
+        copy.close();
       }
     },
     catch: (cause) =>
@@ -1428,21 +1480,12 @@ const runSqliteCopyOperation = Effect.fn("migrationHistory.runSqliteCopyOperatio
   });
 });
 
-/** Capture a consistent copy directly from a source SQLite database (`sqlite-backup` or `vacuum-into`),
- * recording the original capture method and verifying the copy matches the source's content digest. */
-export const copySqliteDatabaseConsistently = Effect.fn(
-  "migrationHistory.copySqliteDatabaseConsistently",
-)(function* (
-  sourcePath: string,
-  destinationPath: string,
-  method: SqliteBackupMethod = "sqlite-backup",
-) {
+const copySqliteIntoReservedDestination = Effect.fn(
+  "migrationHistory.copySqliteIntoReservedDestination",
+)(function* (sourcePath: string, destinationPath: string, method: SqliteBackupMethod) {
   const fs = yield* FileSystem.FileSystem;
-  yield* assertDistinctSourceAndDestination(method, sourcePath, destinationPath);
-  yield* assertDestinationUnused(method, sourcePath, destinationPath);
-
   const sourceContentDigest = yield* computeDatabaseContentDigest(sourcePath);
-  yield* runSqliteCopyOperation(sourcePath, destinationPath, method);
+  yield* runSqliteCopyIntoReservedDestination(sourcePath, destinationPath, method);
 
   const bytes = yield* fs.readFile(destinationPath);
   const contentDigest = yield* computeDatabaseContentDigest(destinationPath);
@@ -1469,6 +1512,24 @@ export const copySqliteDatabaseConsistently = Effect.fn(
   } satisfies TrackedDatabaseCopy;
 });
 
+/** Capture a consistent copy directly from a source SQLite database (`sqlite-backup` or `vacuum-into`),
+ * recording the original capture method and verifying the copy matches the source's content digest. */
+export const copySqliteDatabaseConsistently = Effect.fn(
+  "migrationHistory.copySqliteDatabaseConsistently",
+)(function* (
+  sourcePath: string,
+  destinationPath: string,
+  method: SqliteBackupMethod = "sqlite-backup",
+) {
+  yield* assertDistinctSourceAndDestination(method, sourcePath, destinationPath);
+  return yield* withReservedDestination(
+    method,
+    sourcePath,
+    destinationPath,
+    copySqliteIntoReservedDestination(sourcePath, destinationPath, method),
+  );
+});
+
 /** Re-copy an existing database copy through SQLite backup or VACUUM INTO while preserving the
  * original capture's `copiedVia` provenance so an unsafe copy can never be upgraded. */
 export const recopySqliteDatabase = Effect.fn("migrationHistory.recopySqliteDatabase")(function* (
@@ -1482,20 +1543,27 @@ export const recopySqliteDatabase = Effect.fn("migrationHistory.recopySqliteData
   method: SqliteBackupMethod,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  yield* runSqliteCopyOperation(priorCopy.path, destinationPath, method);
-
-  const bytes = yield* fs.readFile(destinationPath);
-  const contentDigest = yield* computeDatabaseContentDigest(destinationPath);
-  return {
-    path: destinationPath,
-    // Never overwrite the original capture provenance on a later copy step.
-    copiedVia: priorCopy.copiedVia,
-    recopiedVia: [...(priorCopy.recopiedVia ?? []), method],
-    byteLength: bytes.byteLength,
-    sha256: hashBytes(bytes),
-    sourceContentDigest: priorCopy.sourceContentDigest,
-    contentDigest,
-  } satisfies TrackedDatabaseCopy;
+  yield* assertDistinctSourceAndDestination(method, priorCopy.path, destinationPath);
+  return yield* withReservedDestination(
+    method,
+    priorCopy.path,
+    destinationPath,
+    Effect.gen(function* () {
+      yield* runSqliteCopyIntoReservedDestination(priorCopy.path, destinationPath, method);
+      const bytes = yield* fs.readFile(destinationPath);
+      const contentDigest = yield* computeDatabaseContentDigest(destinationPath);
+      return {
+        path: destinationPath,
+        // Never overwrite the original capture provenance on a later copy step.
+        copiedVia: priorCopy.copiedVia,
+        recopiedVia: [...(priorCopy.recopiedVia ?? []), method],
+        byteLength: bytes.byteLength,
+        sha256: hashBytes(bytes),
+        sourceContentDigest: priorCopy.sourceContentDigest,
+        contentDigest,
+      } satisfies TrackedDatabaseCopy;
+    }),
+  );
 });
 
 /** Create a scoped WAL-mode candidate-129 database with autocheckpointing disabled.
@@ -1505,9 +1573,7 @@ export const withUncheckpointedWalSource = Effect.fn(
   "migrationHistory.withUncheckpointedWalSource",
 )(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* assertDestinationUnused("wal-source", dbPath, dbPath);
-  yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
+  yield* reserveDestinationFile("wal-source", dbPath, dbPath);
 
   // Keep the writer connection open for the caller's scope so SQLite retains the uncheckpointed WAL.
   const sqlContext = yield* Layer.build(NodeSqliteClient.layer({ filename: dbPath }));
@@ -1769,91 +1835,98 @@ export const generateMigrationHistoryFixture = Effect.fn(
   const path = yield* Path.Path;
   const spec = MIGRATION_HISTORY_FIXTURE_SPECS[kind];
 
-  yield* assertDestinationUnused("generate-fixture", outputPath, outputPath);
-  yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });
-
-  if (kind === "fresh") {
-    yield* fs.writeFile(outputPath, new Uint8Array(0));
-    const contentDigest = yield* computeDatabaseContentDigest(outputPath);
-    return {
-      kind,
-      path: outputPath,
-      byteLength: 0,
-      sha256: hashBytes(new Uint8Array(0)),
-      copiedVia: "empty-file",
-      sourceContentDigest: contentDigest,
-      contentDigest,
-      ledger: [],
-      verification: spec.verification,
-      sourceCommit: spec.sourceCommit,
-    } satisfies GeneratedMigrationHistoryFixture;
-  }
-
-  return yield* Effect.gen(function* () {
-    const stagingDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mig-stage-" });
-    const stagingPath = path.join(stagingDir, `${kind}.staging.sqlite`);
-
-    let ledger: ReadonlyArray<MigrationLedgerEntry>;
-    if (kind === "wal-uncheckpointed") {
-      const walSource = yield* withUncheckpointedWalSource(stagingPath);
-      yield* walSource.commitWalOnlySupervisorRow();
-      yield* walSource.commitWalOnlyColumnChange();
-      ledger = yield* walSource.readLedger();
-      const copy = yield* copySqliteDatabaseConsistently(
-        walSource.dbPath,
-        outputPath,
-        "sqlite-backup",
-      );
-      return {
-        kind,
-        path: outputPath,
-        byteLength: copy.byteLength,
-        sha256: copy.sha256,
-        copiedVia: "sqlite-backup",
-        sourceContentDigest: copy.sourceContentDigest!,
-        contentDigest: copy.contentDigest,
-        ledger,
-        verification: spec.verification,
-        sourceCommit: spec.sourceCommit,
-      } satisfies GeneratedMigrationHistoryFixture;
-    }
-
-    ledger = yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`PRAGMA foreign_keys = ON;`;
-      yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
-      yield* sql`PRAGMA journal_mode = DELETE;`;
-      yield* sql`PRAGMA synchronous = FULL;`;
-      yield* sql`PRAGMA temp_store = MEMORY;`;
-
-      yield* applyHistoryMigrations(kind);
-      yield* seedCoreApplicationRows(kind);
-      if (kind !== "main-123" && kind !== "unknown") {
-        yield* seedChiefCoordinationRows(kind);
-      } else if (kind === "unknown") {
-        yield* sql`
-          INSERT INTO unknown_site_extension (extension_key, value_text)
-          VALUES ('site-marker', 'unknown-variant')
-        `;
+  return yield* withReservedDestination(
+    "generate-fixture",
+    outputPath,
+    outputPath,
+    Effect.gen(function* () {
+      if (kind === "fresh") {
+        const contentDigest = yield* computeDatabaseContentDigest(outputPath);
+        return {
+          kind,
+          path: outputPath,
+          byteLength: 0,
+          sha256: hashBytes(new Uint8Array(0)),
+          copiedVia: "empty-file",
+          sourceContentDigest: contentDigest,
+          contentDigest,
+          ledger: [],
+          verification: spec.verification,
+          sourceCommit: spec.sourceCommit,
+        } satisfies GeneratedMigrationHistoryFixture;
       }
 
-      return yield* readRecordedLedger();
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: stagingPath })), Effect.scoped);
+      return yield* Effect.gen(function* () {
+        const stagingDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mig-stage-" });
+        const stagingPath = path.join(stagingDir, `${kind}.staging.sqlite`);
 
-    const copy = yield* copySqliteDatabaseConsistently(stagingPath, outputPath, "sqlite-backup");
-    return {
-      kind,
-      path: outputPath,
-      byteLength: copy.byteLength,
-      sha256: copy.sha256,
-      copiedVia: "sqlite-backup",
-      sourceContentDigest: copy.sourceContentDigest!,
-      contentDigest: copy.contentDigest,
-      ledger,
-      verification: spec.verification,
-      sourceCommit: spec.sourceCommit,
-    } satisfies GeneratedMigrationHistoryFixture;
-  }).pipe(Effect.scoped);
+        let ledger: ReadonlyArray<MigrationLedgerEntry>;
+        if (kind === "wal-uncheckpointed") {
+          const walSource = yield* withUncheckpointedWalSource(stagingPath);
+          yield* walSource.commitWalOnlySupervisorRow();
+          yield* walSource.commitWalOnlyColumnChange();
+          ledger = yield* walSource.readLedger();
+          const copy = yield* copySqliteIntoReservedDestination(
+            walSource.dbPath,
+            outputPath,
+            "sqlite-backup",
+          );
+          return {
+            kind,
+            path: outputPath,
+            byteLength: copy.byteLength,
+            sha256: copy.sha256,
+            copiedVia: "sqlite-backup",
+            sourceContentDigest: copy.sourceContentDigest!,
+            contentDigest: copy.contentDigest,
+            ledger,
+            verification: spec.verification,
+            sourceCommit: spec.sourceCommit,
+          } satisfies GeneratedMigrationHistoryFixture;
+        }
+
+        ledger = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA foreign_keys = ON;`;
+          yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
+          yield* sql`PRAGMA journal_mode = DELETE;`;
+          yield* sql`PRAGMA synchronous = FULL;`;
+          yield* sql`PRAGMA temp_store = MEMORY;`;
+
+          yield* applyHistoryMigrations(kind);
+          yield* seedCoreApplicationRows(kind);
+          if (kind !== "main-123" && kind !== "unknown") {
+            yield* seedChiefCoordinationRows(kind);
+          } else if (kind === "unknown") {
+            yield* sql`
+              INSERT INTO unknown_site_extension (extension_key, value_text)
+              VALUES ('site-marker', 'unknown-variant')
+            `;
+          }
+
+          return yield* readRecordedLedger();
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: stagingPath })), Effect.scoped);
+
+        const copy = yield* copySqliteIntoReservedDestination(
+          stagingPath,
+          outputPath,
+          "sqlite-backup",
+        );
+        return {
+          kind,
+          path: outputPath,
+          byteLength: copy.byteLength,
+          sha256: copy.sha256,
+          copiedVia: "sqlite-backup",
+          sourceContentDigest: copy.sourceContentDigest!,
+          contentDigest: copy.contentDigest,
+          ledger,
+          verification: spec.verification,
+          sourceCommit: spec.sourceCommit,
+        } satisfies GeneratedMigrationHistoryFixture;
+      }).pipe(Effect.scoped);
+    }),
+  );
 });
 
 /** Generate all synthetic migration history fixtures into a target directory. */

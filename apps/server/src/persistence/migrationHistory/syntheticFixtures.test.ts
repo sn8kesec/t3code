@@ -310,7 +310,10 @@ describe("migrationHistory synthetic fixtures", () => {
           );
         }
 
-        // Verify pinned per-object schema fingerprints for the verified variants.
+        // Verify pinned per-object schema fingerprints for the verified variants,
+        // and confirm candidate-129 / wal-uncheckpointed remain pinned at migration id <= 129.
+        assert.strictEqual(byKind.get("candidate-129")!.ledger.at(-1)?.[0], 129);
+        assert.strictEqual(byKind.get("wal-uncheckpointed")!.ledger.at(-1)?.[0], 129);
         for (const pinnedKind of ["main-123", "candidate-129", "old-.22"] as const) {
           const fp = yield* computeDatabaseSchemaFingerprint(byKind.get(pinnedKind)!.path);
           const expected = VERIFIED_SCHEMA_FINGERPRINTS[pinnedKind];
@@ -968,7 +971,7 @@ describe("migrationHistory synthetic fixtures", () => {
         );
         assert.strictEqual(Buffer.compare(yield* fs.readFile(sourcePath), originalSourceBytes), 0);
 
-        // 3. Existing destination refusal leaves pre-existing file completely untouched.
+        // 3. Existing destination & exclusive (wx) reservation refusal leaves pre-existing files untouched.
         const sentinelPath = path.join(dir, "existing-sentinel.sqlite");
         const sentinelContent = new TextEncoder().encode("do-not-overwrite-sentinel");
         yield* fs.writeFile(sentinelPath, sentinelContent);
@@ -987,39 +990,87 @@ describe("migrationHistory synthetic fixtures", () => {
           ),
           "sqlite-backup",
         );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(sourcePath, sentinelPath, "vacuum-into"),
+          ),
+          "vacuum-into",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            recopySqliteDatabase(
+              { path: sourcePath, copiedVia: "sqlite-backup" },
+              sentinelPath,
+              "vacuum-into",
+            ),
+          ),
+          "vacuum-into",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(Effect.scoped(withUncheckpointedWalSource(sentinelPath))),
+          "wal-source",
+        );
         assert.strictEqual(Buffer.compare(yield* fs.readFile(sentinelPath), sentinelContent), 0);
 
-        // 4. Missing source and corrupt non-SQLite source fail with FixtureBackupError.
+        // Dangling symlink is rejected atomically by O_CREAT|O_EXCL (wx) even though fs.exists is false.
+        const danglingTarget = path.join(dir, "dangling-target-missing.sqlite");
+        const danglingLink = path.join(dir, "dangling-destination.sqlite");
+        yield* fs.symlink(danglingTarget, danglingLink);
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(sourcePath, danglingLink, "vacuum-into"),
+          ),
+          "vacuum-into",
+        );
+        assert.isFalse(yield* fs.exists(danglingTarget));
+
+        // Concurrent writers racing for the same destination: exactly one wins the wx reservation.
+        const racePath = path.join(dir, "concurrent-race.sqlite");
+        const raceExits = yield* Effect.all(
+          [
+            Effect.exit(copySqliteDatabaseConsistently(sourcePath, racePath, "vacuum-into")),
+            Effect.exit(copySqliteDatabaseConsistently(sourcePath, racePath, "vacuum-into")),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const raceSuccesses = raceExits.filter(Exit.isSuccess);
+        const raceFailures = raceExits.filter(Exit.isFailure);
+        assert.strictEqual(raceSuccesses.length, 1);
+        assert.strictEqual(raceFailures.length, 1);
+        assertFailedWithFixtureBackupError(raceFailures[0]!, "vacuum-into");
+        const raceCheck = yield* verifyFixtureCopyIntegrity({
+          path: racePath,
+          copiedVia: "vacuum-into",
+          expectedContentDigest: sourceFixture.sourceContentDigest,
+        });
+        assert.isTrue(raceCheck.ok, `race winner integrity failed: ${raceCheck.issues.join(",")}`);
+
+        // 4. Missing source and corrupt non-SQLite source fail with FixtureBackupError
+        // and clean up the placeholder reserved for the failed destination.
         const missingSource = path.join(dir, "does-not-exist.sqlite");
+        const outFromMissing = path.join(dir, "out-from-missing.sqlite");
         assertFailedWithFixtureBackupError(
           yield* Effect.exit(computeDatabaseContentDigest(missingSource)),
           "content-digest",
         );
         assertFailedWithFixtureBackupError(
-          yield* Effect.exit(
-            copySqliteDatabaseConsistently(
-              missingSource,
-              path.join(dir, "out-from-missing.sqlite"),
-            ),
-          ),
+          yield* Effect.exit(copySqliteDatabaseConsistently(missingSource, outFromMissing)),
           "content-digest",
         );
+        assert.isFalse(yield* fs.exists(outFromMissing));
 
         const corruptSource = path.join(dir, "corrupt.sqlite");
+        const outFromCorrupt = path.join(dir, "out-from-corrupt.sqlite");
         yield* fs.writeFile(corruptSource, new TextEncoder().encode("not a valid sqlite file"));
         assertFailedWithFixtureBackupError(
           yield* Effect.exit(computeDatabaseContentDigest(corruptSource)),
           "content-digest",
         );
         assertFailedWithFixtureBackupError(
-          yield* Effect.exit(
-            copySqliteDatabaseConsistently(
-              corruptSource,
-              path.join(dir, "out-from-corrupt.sqlite"),
-            ),
-          ),
+          yield* Effect.exit(copySqliteDatabaseConsistently(corruptSource, outFromCorrupt)),
           "content-digest",
         );
+        assert.isFalse(yield* fs.exists(outFromCorrupt));
 
         // 5. verifyFixtureCopyIntegrity flags missing-file.
         const missingCheck = yield* verifyFixtureCopyIntegrity({
