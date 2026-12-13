@@ -6,11 +6,19 @@ import {
   ChiefCoordinationDecision,
   ChiefCoordinationRecord,
   EnvironmentId,
+  NodeId,
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2RuntimeRequestJson,
   ProjectId,
+  ProviderInstanceId,
+  ProviderTurnId,
+  RuntimeRequestId,
+  SupervisorReservation,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -78,6 +86,22 @@ export interface DatabaseContentComparison {
   readonly mismatchedTables: ReadonlyArray<TableContentMismatch>;
 }
 
+export interface SchemaObjectFingerprint {
+  readonly type: string;
+  readonly name: string;
+  readonly tblName: string;
+  readonly sha256: string;
+}
+
+export interface DatabaseSchemaFingerprint {
+  readonly objectCount: number;
+  readonly tableCount: number;
+  readonly indexCount: number;
+  readonly triggerCount: number;
+  readonly objects: ReadonlyArray<SchemaObjectFingerprint>;
+  readonly digest: string;
+}
+
 export type FixtureCopyIntegrityIssue =
   | "missing-file"
   | "untrusted-copy-provenance"
@@ -113,6 +137,9 @@ export interface GeneratedMigrationHistoryFixture {
   readonly byteLength: number;
   readonly sha256: string;
   readonly copiedVia: ConsistentFixtureCopyMethod;
+  /** Digest computed on the staging/source database before copying to `path`. */
+  readonly sourceContentDigest: DatabaseContentDigest;
+  /** Digest computed on the materialized copy at `path` (verified equal to `sourceContentDigest`). */
   readonly contentDigest: DatabaseContentDigest;
   readonly ledger: ReadonlyArray<MigrationLedgerEntry>;
   readonly verification: MigrationHistoryVerificationStatus;
@@ -135,6 +162,7 @@ export interface UncheckpointedWalSource {
   readonly walPath: string;
   readonly mainFileSha256AtCheckpoint: string;
   readonly baseContentDigest: DatabaseContentDigest;
+  readonly readLedger: () => Effect.Effect<ReadonlyArray<MigrationLedgerEntry>, SqlError>;
   readonly commitWalOnlySupervisorRow: () => Effect.Effect<
     {
       readonly walByteLength: number;
@@ -157,7 +185,14 @@ export class FixtureBackupError extends Schema.TaggedError<
   FixtureBackupError,
   { readonly brand: unique symbol }
 >()("FixtureBackupError", {
-  operation: Schema.Literals(["sqlite-backup", "vacuum-into", "content-digest"]),
+  operation: Schema.Literals([
+    "sqlite-backup",
+    "vacuum-into",
+    "content-digest",
+    "schema-fingerprint",
+    "generate-fixture",
+    "wal-source",
+  ]),
   sourcePath: Schema.String,
   destinationPath: Schema.optionalKey(Schema.String),
   cause: Schema.Defect(),
@@ -165,7 +200,7 @@ export class FixtureBackupError extends Schema.TaggedError<
   override get message(): string {
     return this.destinationPath === undefined
       ? `Failed during ${this.operation} on ${this.sourcePath}.`
-      : `Failed to create a consistent ${this.operation} copy from ${this.sourcePath} to ${this.destinationPath}.`;
+      : `Failed during ${this.operation} from ${this.sourcePath} to ${this.destinationPath}.`;
   }
 }
 
@@ -182,6 +217,32 @@ const OLD_CHIEF_TAIL_LEDGER: ReadonlyArray<MigrationLedgerEntry> = [
 
 const FUTURE_MIGRATION_ENTRY: MigrationLedgerEntry = [130, "FutureSyntheticMigration"];
 const UNKNOWN_MIGRATION_ENTRY: MigrationLedgerEntry = [123, "UnknownSiteMigration"];
+
+/** Pinned independent per-object schema fingerprints for the verified history variants.
+ * Any edit to existing migration DDL changes these digests and fails the pin assertion. */
+export const VERIFIED_SCHEMA_FINGERPRINTS = {
+  "main-123": {
+    objectCount: 234,
+    tableCount: 74,
+    indexCount: 147,
+    triggerCount: 13,
+    digest: "4d126818d5bb583d45b52558cb4d7be6223c6805b90389e998e4f127aed72669",
+  },
+  "candidate-129": {
+    objectCount: 243,
+    tableCount: 80,
+    indexCount: 150,
+    triggerCount: 13,
+    digest: "e492060eafa390443ce0a49345d7567b641f74b08dcc47136f43e0b52e978e4f",
+  },
+  "old-.22": {
+    objectCount: 235,
+    tableCount: 78,
+    indexCount: 146,
+    triggerCount: 11,
+    digest: "9010208704a04f2412bfd86f3ae7499c8b1d61eebee194cae47e84dc564d019d",
+  },
+} as const;
 
 export const MIGRATION_HISTORY_FIXTURE_SPECS: Readonly<
   Record<MigrationHistoryFixtureKind, MigrationHistoryFixtureSpec>
@@ -305,6 +366,11 @@ export const SYNTHETIC_FIXTURE_DATA = {
     outsideCardId: "req-synthetic-outside-card-1",
     unroutedId: "req-synthetic-unrouted-1",
   },
+  runtimeQuestionIds: {
+    answered: "rt-q-answered-1",
+    open: "rt-q-open-1",
+    outsideCard: "rt-q-outside-card-1",
+  },
   interventionId: "intervention-synthetic-open-1",
   walSupervisor: {
     sessionId: "supervisor-synthetic-wal-only-1",
@@ -313,12 +379,18 @@ export const SYNTHETIC_FIXTURE_DATA = {
   },
 } as const;
 
+const encodeThreadPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2AppThreadJson),
+);
+const encodeRuntimeRequestPayload = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2RuntimeRequestJson),
+);
 const encodeQuestionJson = Schema.encodeEffect(
   Schema.fromJsonString(ChiefCoordinationRecord.fields.question),
 );
 const encodeDecisionJson = Schema.encodeEffect(Schema.fromJsonString(ChiefCoordinationDecision));
 const encodeRecordJson = Schema.encodeEffect(Schema.fromJsonString(ChiefCoordinationRecord));
-const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeReservationJson = Schema.encodeEffect(Schema.fromJsonString(SupervisorReservation));
 const encodeUnknownJsonSync = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const ANSWERED_QUESTION: ChiefCoordinationRecord["question"] = {
@@ -328,7 +400,7 @@ const ANSWERED_QUESTION: ChiefCoordinationRecord["question"] = {
   waitingOnAnswer: "Alpha Lead waits before freezing the synthetic configuration.",
   choices: ["Approve", "Raise limit"],
   runtimeQuestion: {
-    id: "rt-q-answered-1",
+    id: SYNTHETIC_FIXTURE_DATA.runtimeQuestionIds.answered,
     values: ["approve", "raise_limit"],
   },
 };
@@ -345,7 +417,7 @@ const OPEN_QUESTION: ChiefCoordinationRecord["question"] = {
   waitingOnAnswer: "Alpha worker waits before starting the synthetic rehearsal.",
   choices: ["Isolated copy", "In-memory only"],
   runtimeQuestion: {
-    id: "rt-q-open-1",
+    id: SYNTHETIC_FIXTURE_DATA.runtimeQuestionIds.open,
     values: ["isolated_copy", "in_memory_only"],
   },
 };
@@ -370,7 +442,7 @@ const OUTSIDE_CARD_QUESTION: ChiefCoordinationRecord["question"] = {
   waitingOnAnswer: "Alpha worker waits for confirmation.",
   choices: ["Proceed", "Hold"],
   runtimeQuestion: {
-    id: "rt-q-outside-card-1",
+    id: SYNTHETIC_FIXTURE_DATA.runtimeQuestionIds.outsideCard,
     values: ["proceed", "hold"],
   },
 };
@@ -378,6 +450,14 @@ const OUTSIDE_CARD_QUESTION: ChiefCoordinationRecord["question"] = {
 const OUTSIDE_CARD_DECISION: ChiefCoordinationDecision = {
   choice: "Proceed",
   decidedBy: { kind: "user", subject: "thread-response" },
+};
+
+const OPEN_SUPERVISOR_RESERVATION: SupervisorReservation = {
+  interventionId: SYNTHETIC_FIXTURE_DATA.interventionId,
+  environmentId: SYNTHETIC_FIXTURE_DATA.environmentId,
+  projectId: SYNTHETIC_FIXTURE_DATA.projects.alpha,
+  leadThreadId: SYNTHETIC_FIXTURE_DATA.threads.leadAlpha,
+  expiresAtMs: BASE_MS + 3_600_000,
 };
 
 const FutureSyntheticMigration = Effect.gen(function* () {
@@ -485,8 +565,17 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
   kind: Exclude<MigrationHistoryFixtureKind, "fresh">,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const { projects, threads, inboxEntries, requests, epochIso, baseTimestampMs } =
-    SYNTHETIC_FIXTURE_DATA;
+  const {
+    projects,
+    threads,
+    inboxEntries,
+    requests,
+    runtimeQuestionIds,
+    epochIso,
+    baseTimestampMs,
+  } = SYNTHETIC_FIXTURE_DATA;
+  const epochDateTime = DateTime.makeUnsafe(epochIso);
+  const codexInstanceId = ProviderInstanceId.make("codex");
 
   const projectRows: Array<readonly [ProjectId, string, string | null]> = [
     [projects.alpha, "Synthetic Alpha", null],
@@ -507,21 +596,86 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
     `;
   }
 
-  const threadRows: ReadonlyArray<readonly [ThreadId, ProjectId, string, string]> = [
-    [threads.chief, projects.beta, "Chief", "full-access"],
-    [threads.leadAlpha, projects.alpha, "Alpha Lead", "auto"],
-    [threads.workerAlpha, projects.alpha, "Alpha Worker", "auto"],
-    [threads.leadBeta, projects.beta, "Beta Lead", "auto"],
+  const threadRows: ReadonlyArray<{
+    readonly threadId: ThreadId;
+    readonly projectId: ProjectId;
+    readonly title: string;
+    readonly runtimeMode: "auto" | "full-access";
+    readonly createdBy: "user" | "agent";
+    readonly creationSource: "web" | "mcp";
+  }> = [
+    {
+      threadId: threads.chief,
+      projectId: projects.beta,
+      title: "Chief",
+      runtimeMode: "full-access",
+      createdBy: "user",
+      creationSource: "web",
+    },
+    {
+      threadId: threads.leadAlpha,
+      projectId: projects.alpha,
+      title: "Alpha Lead",
+      runtimeMode: "auto",
+      createdBy: "user",
+      creationSource: "web",
+    },
+    {
+      threadId: threads.workerAlpha,
+      projectId: projects.alpha,
+      title: "Alpha Worker",
+      runtimeMode: "auto",
+      createdBy: "agent",
+      creationSource: "mcp",
+    },
+    {
+      threadId: threads.leadBeta,
+      projectId: projects.beta,
+      title: "Beta Lead",
+      runtimeMode: "auto",
+      createdBy: "user",
+      creationSource: "web",
+    },
   ];
 
-  for (const [threadId, projectId, title, runtimeMode] of threadRows) {
+  for (const thread of threadRows) {
+    const payloadJson = yield* encodeThreadPayload({
+      createdBy: thread.createdBy,
+      creationSource: thread.creationSource,
+      id: thread.threadId,
+      projectId: thread.projectId,
+      title: thread.title,
+      providerInstanceId: codexInstanceId,
+      modelSelection: {
+        instanceId: codexInstanceId,
+        model: "gpt-6.2-sol",
+      },
+      runtimeMode: thread.runtimeMode,
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: thread.threadId,
+      },
+      forkedFrom: null,
+      createdAt: epochDateTime,
+      updatedAt: epochDateTime,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    });
     yield* sql`
       INSERT INTO orchestration_v2_projection_threads (
         thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
         created_at, updated_at, payload_json
       ) VALUES (
-        ${threadId}, ${projectId}, ${title}, 'codex', ${runtimeMode}, 'default',
-        ${epochIso}, ${epochIso}, '{}'
+        ${thread.threadId}, ${thread.projectId}, ${thread.title}, 'codex', ${thread.runtimeMode},
+        'default', ${epochIso}, ${epochIso}, ${payloadJson}
       )
     `;
   }
@@ -544,7 +698,7 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
     readonly status: "pending" | "resolved";
     readonly createdAt: string;
     readonly resolvedAt: string | null;
-    readonly payloadJson: string;
+    readonly answers?: Readonly<Record<string, unknown>> | undefined;
   }> = [
     {
       id: requests.answeredId,
@@ -552,10 +706,7 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
       status: "resolved",
       createdAt: "2026-01-01T00:01:00.000Z",
       resolvedAt: "2026-01-01T00:05:00.000Z",
-      payloadJson: yield* encodeUnknownJson({
-        question: ANSWERED_QUESTION.question,
-        answer: ANSWERED_DECISION.choice,
-      }),
+      answers: { [runtimeQuestionIds.answered]: "approve" },
     },
     {
       id: requests.openId,
@@ -563,9 +714,6 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
       status: "pending",
       createdAt: "2026-01-01T00:06:00.000Z",
       resolvedAt: null,
-      payloadJson: yield* encodeUnknownJson({
-        question: OPEN_QUESTION.question,
-      }),
     },
     {
       id: requests.outsideCardId,
@@ -573,10 +721,7 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
       status: "resolved",
       createdAt: "2026-01-01T00:08:00.000Z",
       resolvedAt: "2026-01-01T00:10:00.000Z",
-      payloadJson: yield* encodeUnknownJson({
-        question: OUTSIDE_CARD_QUESTION.question,
-        answer: OUTSIDE_CARD_DECISION.choice,
-      }),
+      answers: { [runtimeQuestionIds.outsideCard]: "proceed" },
     },
     {
       id: requests.unroutedId,
@@ -584,20 +729,31 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
       status: "pending",
       createdAt: "2026-01-01T00:09:00.000Z",
       resolvedAt: null,
-      payloadJson: yield* encodeUnknownJson({
-        question: "Unenrolled synthetic beta question awaiting local answer.",
-      }),
     },
   ];
 
   for (const req of runtimeRequests) {
+    const nodeId = NodeId.make(`node-${req.id}`);
+    const providerTurnId = ProviderTurnId.make(`turn-${req.id}`);
+    const payloadJson = yield* encodeRuntimeRequestPayload({
+      id: RuntimeRequestId.make(req.id),
+      nodeId,
+      providerTurnId,
+      nativeRequestRef: null,
+      kind: "user_input",
+      status: req.status,
+      responseCapability: { type: "message" },
+      createdAt: DateTime.makeUnsafe(req.createdAt),
+      resolvedAt: req.resolvedAt === null ? null : DateTime.makeUnsafe(req.resolvedAt),
+      ...(req.answers === undefined ? {} : { answers: { ...req.answers } }),
+    });
     yield* sql`
       INSERT INTO orchestration_v2_projection_runtime_requests (
         runtime_request_id, thread_id, node_id, provider_turn_id, kind, status,
         created_at, resolved_at, payload_json
       ) VALUES (
-        ${req.id}, ${req.threadId}, ${`node-${req.id}`}, ${`turn-${req.id}`},
-        'user_input', ${req.status}, ${req.createdAt}, ${req.resolvedAt}, ${req.payloadJson}
+        ${req.id}, ${req.threadId}, ${nodeId}, ${providerTurnId},
+        'user_input', ${req.status}, ${req.createdAt}, ${req.resolvedAt}, ${payloadJson}
       )
     `;
   }
@@ -632,8 +788,7 @@ const seedCoreApplicationRows = Effect.fn("migrationHistory.seedCoreApplicationR
 const seedChiefCoordinationRows = Effect.fn("migrationHistory.seedChiefCoordinationRows")(
   function* (kind: Exclude<MigrationHistoryFixtureKind, "fresh" | "main-123" | "unknown">) {
     const sql = yield* SqlClient.SqlClient;
-    const { environmentId, projects, threads, requests, interventionId, baseTimestampMs } =
-      SYNTHETIC_FIXTURE_DATA;
+    const { environmentId, projects, threads, requests, baseTimestampMs } = SYNTHETIC_FIXTURE_DATA;
     const hasEnrollmentColumn = kind !== "partial";
     const hasLifecycleSchema = kind !== "partial";
 
@@ -747,6 +902,13 @@ const seedChiefCoordinationRows = Effect.fn("migrationHistory.seedChiefCoordinat
       decision: null,
       state: "open",
     });
+    const pendingAckOpenedPayload = yield* makeOutboxRecordJson({
+      requestId: requests.pendingAckId,
+      originThreadId: threads.leadAlpha,
+      question: PENDING_ACK_QUESTION,
+      decision: null,
+      state: "open",
+    });
     const pendingAckPayload = yield* makeOutboxRecordJson({
       requestId: requests.pendingAckId,
       originThreadId: threads.leadAlpha,
@@ -754,6 +916,7 @@ const seedChiefCoordinationRows = Effect.fn("migrationHistory.seedChiefCoordinat
       decision: PENDING_ACK_DECISION,
       state: "answered",
     });
+    const reservationJson = yield* encodeReservationJson(OPEN_SUPERVISOR_RESERVATION);
 
     yield* sql`
       INSERT INTO chief_coordination_outbox (
@@ -786,9 +949,21 @@ const seedChiefCoordinationRows = Effect.fn("migrationHistory.seedChiefCoordinat
           NULL, NULL
         ),
         (
+          ${environmentId}, ${requests.pendingAckId}, ${environmentId}, ${threads.chief},
+          'question-opened', ${pendingAckOpenedPayload},
+          ${baseTimestampMs + 420_000}, ${baseTimestampMs + 420_000}, 1,
+          ${baseTimestampMs + 425_000}, NULL
+        ),
+        (
           ${environmentId}, ${requests.pendingAckId}, ${environmentId}, ${threads.leadAlpha},
           'question-answered', ${pendingAckPayload},
           ${baseTimestampMs + 450_000}, ${baseTimestampMs + 480_000}, 1,
+          NULL, NULL
+        ),
+        (
+          ${environmentId}, ${OPEN_SUPERVISOR_RESERVATION.interventionId}, ${environmentId},
+          ${OPEN_SUPERVISOR_RESERVATION.leadThreadId}, 'supervisor-nudge', ${reservationJson},
+          ${baseTimestampMs + 500_000}, ${baseTimestampMs + 500_000}, 0,
           NULL, NULL
         )
     `;
@@ -862,18 +1037,16 @@ const seedChiefCoordinationRows = Effect.fn("migrationHistory.seedChiefCoordinat
       `;
     }
 
-    const reservationJson = yield* encodeUnknownJson({
-      kind: "nudge",
-      projectId: projects.alpha,
-      targetThreadId: threads.leadAlpha,
-    });
-
     yield* sql`
       INSERT INTO chief_coordination_interventions (
         environment_id, intervention_id, reservation_json, expires_at_ms, state, accepted_at_ms
       ) VALUES (
-        ${environmentId}, ${interventionId}, ${reservationJson},
-        ${baseTimestampMs + 3_600_000}, 'pending', NULL
+        ${OPEN_SUPERVISOR_RESERVATION.environmentId},
+        ${OPEN_SUPERVISOR_RESERVATION.interventionId},
+        ${reservationJson},
+        ${OPEN_SUPERVISOR_RESERVATION.expiresAtMs},
+        'pending',
+        NULL
       )
     `;
 
@@ -898,15 +1071,6 @@ const readRecordedLedger = Effect.fn("migrationHistory.readRecordedLedger")(func
   return rows.map((row) => [row.migration_id, row.name] as const);
 });
 
-const removeStaleDatabaseFiles = Effect.fn("migrationHistory.removeStaleDatabaseFiles")(function* (
-  outputPath: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-    yield* fs.remove(`${outputPath}${suffix}`, { force: true });
-  }
-});
-
 const hashBytes = (bytes: Uint8Array): string =>
   NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -927,12 +1091,80 @@ const encodeCanonicalCell = (value: unknown): ReadonlyArray<string> => {
   return ["other", String(value)];
 };
 
+const resolveCanonicalPath = Effect.fn("migrationHistory.resolveCanonicalPath")(function* (
+  targetPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const absolute = path.resolve(targetPath);
+  const direct = yield* fs.realPath(absolute).pipe(Effect.orElseSucceed(() => null));
+  if (direct !== null) return direct;
+
+  const parentReal = yield* fs
+    .realPath(path.dirname(absolute))
+    .pipe(Effect.orElseSucceed(() => null));
+  return parentReal === null ? absolute : path.join(parentReal, path.basename(absolute));
+});
+
+const assertDestinationUnused = Effect.fn("migrationHistory.assertDestinationUnused")(function* (
+  operation: FixtureBackupError["operation"],
+  sourcePath: string,
+  destinationPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    const candidate = `${destinationPath}${suffix}`;
+    if (yield* fs.exists(candidate)) {
+      return yield* new FixtureBackupError({
+        operation,
+        sourcePath,
+        destinationPath,
+        cause: new Error(`Refused to overwrite existing destination file: ${candidate}`),
+      });
+    }
+  }
+});
+
+const assertDistinctSourceAndDestination = Effect.fn(
+  "migrationHistory.assertDistinctSourceAndDestination",
+)(function* (
+  operation: FixtureBackupError["operation"],
+  sourcePath: string,
+  destinationPath: string,
+) {
+  const sourceReal = yield* resolveCanonicalPath(sourcePath);
+  const destinationReal = yield* resolveCanonicalPath(destinationPath);
+  if (sourceReal === destinationReal) {
+    return yield* new FixtureBackupError({
+      operation,
+      sourcePath,
+      destinationPath,
+      cause: new Error(
+        `Refused to copy database onto itself: source and destination resolve to ${sourceReal}`,
+      ),
+    });
+  }
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    const sidecarReal = yield* resolveCanonicalPath(`${sourcePath}${suffix}`);
+    if (sidecarReal === destinationReal) {
+      return yield* new FixtureBackupError({
+        operation,
+        sourcePath,
+        destinationPath,
+        cause: new Error(
+          `Refused to overwrite source sidecar: destination resolves to ${sidecarReal}`,
+        ),
+      });
+    }
+  }
+});
+
 const readDatabaseContentDigestSync = (dbPath: string): DatabaseContentDigest => {
   const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
   try {
     const tableRows = db
       .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_stat%' ORDER BY name ASC",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_stat*' ORDER BY name ASC",
       )
       .all();
 
@@ -984,13 +1216,105 @@ const readDatabaseContentDigestSync = (dbPath: string): DatabaseContentDigest =>
   }
 };
 
+const readDatabaseSchemaFingerprintSync = (dbPath: string): DatabaseSchemaFingerprint => {
+  const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = db
+      .prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY type ASC, name ASC",
+      )
+      .all();
+    const objects: Array<SchemaObjectFingerprint> = [];
+    let tableCount = 0;
+    let indexCount = 0;
+    let triggerCount = 0;
+
+    for (const row of rows) {
+      const type = String(row.type);
+      const name = String(row.name);
+      const tblName = String(row.tbl_name);
+      const sqlText = row.sql === null || row.sql === undefined ? null : String(row.sql);
+      if (type === "table") tableCount++;
+      else if (type === "index") indexCount++;
+      else if (type === "trigger") triggerCount++;
+
+      objects.push({
+        type,
+        name,
+        tblName,
+        sha256: hashText(encodeUnknownJsonSync({ type, name, tblName, sql: sqlText })),
+      });
+    }
+
+    return {
+      objectCount: objects.length,
+      tableCount,
+      indexCount,
+      triggerCount,
+      objects,
+      digest: hashText(encodeUnknownJsonSync(objects)),
+    };
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // Read-only handle has nothing to flush.
+    }
+  }
+};
+
+/** Compute an independent per-object schema fingerprint (tables, indexes, triggers) read-only. */
+export const computeDatabaseSchemaFingerprint = Effect.fn(
+  "migrationHistory.computeDatabaseSchemaFingerprint",
+)(function* (dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const bytes = yield* fs.readFile(dbPath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new FixtureBackupError({
+          operation: "schema-fingerprint",
+          sourcePath: dbPath,
+          cause,
+        }),
+    ),
+  );
+  if (bytes.byteLength === 0) {
+    return {
+      objectCount: 0,
+      tableCount: 0,
+      indexCount: 0,
+      triggerCount: 0,
+      objects: [],
+      digest: hashText("[]"),
+    } satisfies DatabaseSchemaFingerprint;
+  }
+  return yield* Effect.try({
+    try: () => readDatabaseSchemaFingerprintSync(dbPath),
+    catch: (cause) =>
+      new FixtureBackupError({
+        operation: "schema-fingerprint",
+        sourcePath: dbPath,
+        cause,
+      }),
+  });
+});
+
 /** Compute a deterministic per-table content digest (row count + columns + canonical row content)
  * through a read-only SQLite connection so committed WAL frames are included. */
 export const computeDatabaseContentDigest = Effect.fn(
   "migrationHistory.computeDatabaseContentDigest",
 )(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
-  const bytes = yield* fs.readFile(dbPath);
+  const bytes = yield* fs.readFile(dbPath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new FixtureBackupError({
+          operation: "content-digest",
+          sourcePath: dbPath,
+          cause,
+        }),
+    ),
+  );
   if (bytes.byteLength === 0) {
     return {
       tables: [],
@@ -1065,8 +1389,10 @@ const runSqliteCopyOperation = Effect.fn("migrationHistory.runSqliteCopyOperatio
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+
+  yield* assertDistinctSourceAndDestination(method, sourcePath, destinationPath);
+  yield* assertDestinationUnused(method, sourcePath, destinationPath);
   yield* fs.makeDirectory(path.dirname(destinationPath), { recursive: true });
-  yield* removeStaleDatabaseFiles(destinationPath);
 
   yield* Effect.tryPromise({
     try: async () => {
@@ -1103,7 +1429,7 @@ const runSqliteCopyOperation = Effect.fn("migrationHistory.runSqliteCopyOperatio
 });
 
 /** Capture a consistent copy directly from a source SQLite database (`sqlite-backup` or `vacuum-into`),
- * recording the original capture method and the source's per-table content digest. */
+ * recording the original capture method and verifying the copy matches the source's content digest. */
 export const copySqliteDatabaseConsistently = Effect.fn(
   "migrationHistory.copySqliteDatabaseConsistently",
 )(function* (
@@ -1112,11 +1438,26 @@ export const copySqliteDatabaseConsistently = Effect.fn(
   method: SqliteBackupMethod = "sqlite-backup",
 ) {
   const fs = yield* FileSystem.FileSystem;
+  yield* assertDistinctSourceAndDestination(method, sourcePath, destinationPath);
+  yield* assertDestinationUnused(method, sourcePath, destinationPath);
+
   const sourceContentDigest = yield* computeDatabaseContentDigest(sourcePath);
   yield* runSqliteCopyOperation(sourcePath, destinationPath, method);
 
   const bytes = yield* fs.readFile(destinationPath);
   const contentDigest = yield* computeDatabaseContentDigest(destinationPath);
+  const comparison = compareDatabaseContentDigests(sourceContentDigest, contentDigest);
+  if (!comparison.matches) {
+    return yield* new FixtureBackupError({
+      operation: method,
+      sourcePath,
+      destinationPath,
+      cause: new Error(
+        `Copied database content digest diverged from source (${comparison.mismatchedTables.map((t) => t.table).join(", ") || "table set mismatch"}).`,
+      ),
+    });
+  }
+
   return {
     path: destinationPath,
     copiedVia: method,
@@ -1165,8 +1506,8 @@ export const withUncheckpointedWalSource = Effect.fn(
 )(function* (dbPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  yield* assertDestinationUnused("wal-source", dbPath, dbPath);
   yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
-  yield* removeStaleDatabaseFiles(dbPath);
 
   // Keep the writer connection open for the caller's scope so SQLite retains the uncheckpointed WAL.
   const sqlContext = yield* Layer.build(NodeSqliteClient.layer({ filename: dbPath }));
@@ -1193,6 +1534,10 @@ export const withUncheckpointedWalSource = Effect.fn(
   const mainFileSha256AtCheckpoint = hashBytes(yield* fs.readFile(dbPath));
   const baseContentDigest = yield* computeDatabaseContentDigest(dbPath);
   const walPath = `${dbPath}-wal`;
+
+  const readLedger = Effect.fn("migrationHistory.walSource.readLedger")(function* () {
+    return yield* readRecordedLedger().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+  });
 
   const readWalState = Effect.gen(function* () {
     const walStat = yield* fs.stat(walPath);
@@ -1239,6 +1584,7 @@ export const withUncheckpointedWalSource = Effect.fn(
     walPath,
     mainFileSha256AtCheckpoint,
     baseContentDigest,
+    readLedger,
     commitWalOnlySupervisorRow,
     commitWalOnlyColumnChange,
   } satisfies UncheckpointedWalSource;
@@ -1278,10 +1624,17 @@ export const verifyFixtureCopyIntegrity = Effect.fn("migrationHistory.verifyFixt
       } satisfies FixtureCopyIntegrityResult;
     }
 
+    const walPath = `${input.path}-wal`;
+    const hasWalSidecar = yield* fs.exists(walPath);
+    const walSidecarSize = hasWalSidecar ? Number((yield* fs.stat(walPath)).size) : 0;
+
     const bytes = yield* fs.readFile(input.path);
     if (bytes.byteLength === 0) {
       if (input.copiedVia !== "empty-file") {
         issues.push("empty-file-provenance-mismatch");
+      }
+      if (walSidecarSize > 0) {
+        issues.push("unexpected-wal-sidecar");
       }
       let contentComparison: DatabaseContentComparison | undefined;
       if (input.expectedContentDigest !== undefined) {
@@ -1321,9 +1674,6 @@ export const verifyFixtureCopyIntegrity = Effect.fn("migrationHistory.verifyFixt
 
     const writeVersion = bytes[18];
     const readVersion = bytes[19];
-    const walPath = `${input.path}-wal`;
-    const hasWalSidecar = yield* fs.exists(walPath);
-    const walSidecarSize = hasWalSidecar ? Number((yield* fs.stat(walPath)).size) : 0;
 
     let journalHeaderMode: FixtureCopyIntegrityResult["journalHeaderMode"];
     if (writeVersion === 2 || readVersion === 2) {
@@ -1343,7 +1693,7 @@ export const verifyFixtureCopyIntegrity = Effect.fn("migrationHistory.verifyFixt
       issues.push("integrity-check-failed");
     }
 
-    if (input.sourcePath !== undefined) {
+    if (input.sourcePath !== undefined && (!hasWalSidecar || walSidecarSize === 0)) {
       const sourceWalPath = `${input.sourcePath}-wal`;
       if (
         (yield* fs.exists(sourceWalPath)) &&
@@ -1419,8 +1769,8 @@ export const generateMigrationHistoryFixture = Effect.fn(
   const path = yield* Path.Path;
   const spec = MIGRATION_HISTORY_FIXTURE_SPECS[kind];
 
+  yield* assertDestinationUnused("generate-fixture", outputPath, outputPath);
   yield* fs.makeDirectory(path.dirname(outputPath), { recursive: true });
-  yield* removeStaleDatabaseFiles(outputPath);
 
   if (kind === "fresh") {
     yield* fs.writeFile(outputPath, new Uint8Array(0));
@@ -1431,6 +1781,7 @@ export const generateMigrationHistoryFixture = Effect.fn(
       byteLength: 0,
       sha256: hashBytes(new Uint8Array(0)),
       copiedVia: "empty-file",
+      sourceContentDigest: contentDigest,
       contentDigest,
       ledger: [],
       verification: spec.verification,
@@ -1447,7 +1798,7 @@ export const generateMigrationHistoryFixture = Effect.fn(
       const walSource = yield* withUncheckpointedWalSource(stagingPath);
       yield* walSource.commitWalOnlySupervisorRow();
       yield* walSource.commitWalOnlyColumnChange();
-      ledger = migrationManifest;
+      ledger = yield* walSource.readLedger();
       const copy = yield* copySqliteDatabaseConsistently(
         walSource.dbPath,
         outputPath,
@@ -1459,6 +1810,7 @@ export const generateMigrationHistoryFixture = Effect.fn(
         byteLength: copy.byteLength,
         sha256: copy.sha256,
         copiedVia: "sqlite-backup",
+        sourceContentDigest: copy.sourceContentDigest!,
         contentDigest: copy.contentDigest,
         ledger,
         verification: spec.verification,
@@ -1495,6 +1847,7 @@ export const generateMigrationHistoryFixture = Effect.fn(
       byteLength: copy.byteLength,
       sha256: copy.sha256,
       copiedVia: "sqlite-backup",
+      sourceContentDigest: copy.sourceContentDigest!,
       contentDigest: copy.contentDigest,
       ledger,
       verification: spec.verification,

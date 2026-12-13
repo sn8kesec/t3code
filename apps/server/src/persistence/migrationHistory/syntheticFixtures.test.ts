@@ -1,7 +1,14 @@
-import { ChiefCoordinationDecision, ChiefCoordinationRecord } from "@t3tools/contracts";
+import {
+  ChiefCoordinationDecision,
+  ChiefCoordinationRecord,
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2RuntimeRequestJson,
+  SupervisorReservation,
+} from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -14,24 +21,54 @@ import { migrationManifest, runMigrations } from "../Migrations.ts";
 import {
   compareDatabaseContentDigests,
   computeDatabaseContentDigest,
+  computeDatabaseSchemaFingerprint,
   copySqliteDatabaseConsistently,
+  FixtureBackupError,
   generateAllMigrationHistoryFixtures,
   generateMigrationHistoryFixture,
   MIGRATION_HISTORY_FIXTURE_KINDS,
   MIGRATION_HISTORY_FIXTURE_SPECS,
   recopySqliteDatabase,
   SYNTHETIC_FIXTURE_DATA,
+  VERIFIED_SCHEMA_FINGERPRINTS,
   verifyFixtureCopyIntegrity,
   withUncheckpointedWalSource,
   type MigrationHistoryFixtureKind,
 } from "./syntheticFixtures.ts";
 
+const decodeThreadPayload = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2AppThreadJson),
+);
+const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2RuntimeRequestJson),
+);
 const decodeQuestionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ChiefCoordinationRecord.fields.question),
 );
 const decodeDecisionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ChiefCoordinationDecision),
 );
+const decodeCoordinationRecordJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ChiefCoordinationRecord),
+);
+const decodeReservationJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(SupervisorReservation),
+);
+
+const isFixtureBackupError = Schema.is(FixtureBackupError);
+
+const assertFailedWithFixtureBackupError = <A, E>(
+  exit: Exit.Exit<A, E>,
+  expectedOperation?: FixtureBackupError["operation"],
+) => {
+  assert.isTrue(Exit.isFailure(exit), "expected Effect failure with FixtureBackupError");
+  if (Exit.isSuccess(exit)) return;
+  const error = Cause.squash(exit.cause);
+  assert.isTrue(isFixtureBackupError(error), `expected FixtureBackupError, got ${String(error)}`);
+  if (isFixtureBackupError(error) && expectedOperation !== undefined) {
+    assert.strictEqual(error.operation, expectedOperation);
+  }
+};
 
 const readTailLedger = (ledger: ReadonlyArray<readonly [number, string]>) =>
   ledger.filter(([id]) => id >= 121);
@@ -47,7 +84,7 @@ const readSchemaSnapshot = Effect.fn("syntheticFixtures.test.readSchemaSnapshot"
       readonly sql: string | null;
     }>`
       SELECT type, name, sql FROM sqlite_master
-      WHERE name NOT LIKE 'sqlite_%'
+      WHERE name NOT GLOB 'sqlite_*'
       ORDER BY type ASC, name ASC
     `;
   }).pipe(
@@ -66,8 +103,14 @@ const inspectDatabase = Effect.fn("syntheticFixtures.test.inspectDatabase")(func
     const foreignKeys = yield* sql`PRAGMA foreign_key_check`;
     const objects = yield* sql<{ readonly type: string; readonly name: string }>`
       SELECT type, name FROM sqlite_master
-      WHERE name NOT LIKE 'sqlite_%'
+      WHERE name NOT GLOB 'sqlite_*'
       ORDER BY type, name
+    `;
+    const threads = yield* sql<{
+      readonly thread_id: string;
+      readonly payload_json: string;
+    }>`
+      SELECT thread_id, payload_json FROM orchestration_v2_projection_threads ORDER BY thread_id ASC
     `;
     const inboxDesignation = yield* sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM chief_inbox_designation
@@ -85,8 +128,9 @@ const inspectDatabase = Effect.fn("syntheticFixtures.test.inspectDatabase")(func
     const runtimeRequests = yield* sql<{
       readonly runtime_request_id: string;
       readonly status: string;
+      readonly payload_json: string;
     }>`
-      SELECT runtime_request_id, status
+      SELECT runtime_request_id, status, payload_json
       FROM orchestration_v2_projection_runtime_requests
       ORDER BY runtime_request_id ASC
     `;
@@ -119,19 +163,27 @@ const inspectDatabase = Effect.fn("syntheticFixtures.test.inspectDatabase")(func
     const outbox = tableNames.has("chief_coordination_outbox")
       ? yield* sql<{
           readonly request_id: string;
+          readonly destination_key: string;
           readonly kind: string;
+          readonly payload_json: string;
           readonly delivered_at_ms: number | null;
           readonly cancelled_at_ms: number | null;
         }>`
-          SELECT request_id, kind, delivered_at_ms, cancelled_at_ms
+          SELECT request_id, destination_key, kind, payload_json, delivered_at_ms, cancelled_at_ms
           FROM chief_coordination_outbox
           ORDER BY request_id ASC, kind ASC
         `
       : [];
 
     const interventions = tableNames.has("chief_coordination_interventions")
-      ? yield* sql<{ readonly intervention_id: string; readonly state: string }>`
-          SELECT intervention_id, state FROM chief_coordination_interventions
+      ? yield* sql<{
+          readonly intervention_id: string;
+          readonly reservation_json: string;
+          readonly expires_at_ms: number;
+          readonly state: string;
+        }>`
+          SELECT intervention_id, reservation_json, expires_at_ms, state
+          FROM chief_coordination_interventions
         `
       : [];
 
@@ -149,6 +201,7 @@ const inspectDatabase = Effect.fn("syntheticFixtures.test.inspectDatabase")(func
       foreignKeys,
       tableNames,
       triggerNames,
+      threads,
       inboxDesignation,
       inboxEntries,
       inboxSequence: inboxSequence[0]?.seq ?? 0,
@@ -167,7 +220,7 @@ const inspectDatabase = Effect.fn("syntheticFixtures.test.inspectDatabase")(func
 
 describe("migrationHistory synthetic fixtures", () => {
   it.effect(
-    "generates every migration history twice with byte-identical deterministic output, provenance, and exact ledgers",
+    "generates every migration history twice with byte-identical deterministic output, source-verified digests, and pinned schema fingerprints",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -200,9 +253,14 @@ describe("migrationHistory synthetic fixtures", () => {
             `${first.kind} byteLength mismatch`,
           );
           assert.strictEqual(
+            first.sourceContentDigest.digest,
+            second.sourceContentDigest.digest,
+            `${first.kind} source content digest mismatch`,
+          );
+          assert.strictEqual(
             first.contentDigest.digest,
-            second.contentDigest.digest,
-            `${first.kind} content digest mismatch`,
+            first.sourceContentDigest.digest,
+            `${first.kind} copy content digest diverged from source`,
           );
           assert.strictEqual(
             first.copiedVia,
@@ -226,10 +284,11 @@ describe("migrationHistory synthetic fixtures", () => {
             );
           }
 
+          // Check copy integrity against the retained pre-copy source digest, not the copy's own.
           const integrity = yield* verifyFixtureCopyIntegrity({
             path: first.path,
             copiedVia: first.copiedVia,
-            expectedContentDigest: first.contentDigest,
+            expectedContentDigest: first.sourceContentDigest,
           });
           assert.isTrue(
             integrity.ok,
@@ -250,6 +309,25 @@ describe("migrationHistory synthetic fixtures", () => {
             spec.expectedLedger,
           );
         }
+
+        // Verify pinned per-object schema fingerprints for the verified variants.
+        for (const pinnedKind of ["main-123", "candidate-129", "old-.22"] as const) {
+          const fp = yield* computeDatabaseSchemaFingerprint(byKind.get(pinnedKind)!.path);
+          const expected = VERIFIED_SCHEMA_FINGERPRINTS[pinnedKind];
+          assert.strictEqual(fp.objectCount, expected.objectCount, `${pinnedKind} objectCount`);
+          assert.strictEqual(fp.tableCount, expected.tableCount, `${pinnedKind} tableCount`);
+          assert.strictEqual(fp.indexCount, expected.indexCount, `${pinnedKind} indexCount`);
+          assert.strictEqual(fp.triggerCount, expected.triggerCount, `${pinnedKind} triggerCount`);
+          assert.strictEqual(fp.digest, expected.digest, `${pinnedKind} schema fingerprint drift`);
+        }
+
+        // old-.23 matches old-.22 DDL; wal-uncheckpointed diverges from candidate-129 DDL.
+        const old23Fp = yield* computeDatabaseSchemaFingerprint(byKind.get("old-.23")!.path);
+        assert.strictEqual(old23Fp.digest, VERIFIED_SCHEMA_FINGERPRINTS["old-.22"].digest);
+        const walFp = yield* computeDatabaseSchemaFingerprint(
+          byKind.get("wal-uncheckpointed")!.path,
+        );
+        assert.notStrictEqual(walFp.digest, VERIFIED_SCHEMA_FINGERPRINTS["candidate-129"].digest);
 
         // Verify exact divergent tail ledgers (ids >= 121).
         const expectedTails: Record<
@@ -343,14 +421,22 @@ describe("migrationHistory synthetic fixtures", () => {
   );
 
   it.effect(
-    "seeds valid synthetic inbox entries, answered questions, open items, and schema traits in each history",
+    "seeds application rows that decode through the real projection, relay, and Supervisor schemas",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mig-hist-rows-" });
         const fixtures = yield* generateAllMigrationHistoryFixtures(dir);
-        const { inboxEntries, requests, projects, threads, interventionId, walSupervisor } =
-          SYNTHETIC_FIXTURE_DATA;
+        const {
+          environmentId,
+          inboxEntries,
+          requests,
+          runtimeQuestionIds,
+          projects,
+          threads,
+          interventionId,
+          walSupervisor,
+        } = SYNTHETIC_FIXTURE_DATA;
 
         for (const fixture of fixtures) {
           if (fixture.kind === "fresh") {
@@ -361,6 +447,39 @@ describe("migrationHistory synthetic fixtures", () => {
           const state = yield* inspectDatabase(fixture.path);
           assert.deepStrictEqual(state.integrity, [{ integrity_check: "ok" }]);
           assert.deepStrictEqual(state.foreignKeys, []);
+
+          // Decode every thread payload through OrchestrationV2AppThreadJson.
+          assert.strictEqual(state.threads.length, 4);
+          for (const threadRow of state.threads) {
+            const decodedThread = yield* decodeThreadPayload(threadRow.payload_json);
+            assert.strictEqual(decodedThread.id, threadRow.thread_id);
+          }
+
+          // Decode every runtime request payload through OrchestrationV2RuntimeRequestJson
+          // and verify ChiefQuestionRelay's `answers[questionId]` shape on resolved requests.
+          assert.strictEqual(state.runtimeRequests.length, 4);
+          const decodedRequests = new Map<
+            string,
+            Schema.Schema.Type<typeof OrchestrationV2RuntimeRequestJson>
+          >();
+          for (const reqRow of state.runtimeRequests) {
+            const decoded = yield* decodeRuntimeRequestPayload(reqRow.payload_json);
+            assert.strictEqual(decoded.id, reqRow.runtime_request_id);
+            assert.strictEqual(decoded.status, reqRow.status);
+            decodedRequests.set(reqRow.runtime_request_id, decoded);
+          }
+
+          const answeredReq = decodedRequests.get(requests.answeredId)!;
+          assert.strictEqual(answeredReq.status, "resolved");
+          assert.strictEqual(answeredReq.answers?.[runtimeQuestionIds.answered], "approve");
+
+          const outsideCardReq = decodedRequests.get(requests.outsideCardId)!;
+          assert.strictEqual(outsideCardReq.status, "resolved");
+          assert.strictEqual(outsideCardReq.answers?.[runtimeQuestionIds.outsideCard], "proceed");
+
+          const openReq = decodedRequests.get(requests.openId)!;
+          assert.strictEqual(openReq.status, "pending");
+          assert.isUndefined(openReq.answers);
 
           // Chief inbox designation, read/unread entries, and sequence exist in every non-fresh DB.
           assert.deepStrictEqual(state.inboxDesignation, [{ thread_id: threads.chief }]);
@@ -373,13 +492,6 @@ describe("migrationHistory synthetic fixtures", () => {
             ],
           );
           assert.strictEqual(state.inboxSequence, inboxEntries.unreadOpenId);
-
-          // Runtime requests carry both a resolved answered item and a pending open item.
-          const requestStatusById = new Map(
-            state.runtimeRequests.map((row) => [row.runtime_request_id, row.status]),
-          );
-          assert.strictEqual(requestStatusById.get(requests.answeredId), "resolved");
-          assert.strictEqual(requestStatusById.get(requests.openId), "pending");
 
           // ProjectAssociations table and triggers match the history variant.
           const expectsProjectAssociations =
@@ -429,9 +541,42 @@ describe("migrationHistory synthetic fixtures", () => {
           }
 
           assert.isTrue(state.tableNames.has("chief_coordination_questions"));
-          assert.deepStrictEqual(state.interventions, [
-            { intervention_id: interventionId, state: "pending" },
-          ]);
+
+          // Decode pending Supervisor intervention through SupervisorReservation and check its matching nudge outbox row.
+          assert.strictEqual(state.interventions.length, 1);
+          const intervention = state.interventions[0]!;
+          assert.strictEqual(intervention.intervention_id, interventionId);
+          assert.strictEqual(intervention.state, "pending");
+          const decodedReservation = yield* decodeReservationJson(intervention.reservation_json);
+          assert.deepStrictEqual(decodedReservation, {
+            interventionId,
+            environmentId,
+            projectId: projects.alpha,
+            leadThreadId: threads.leadAlpha,
+            expiresAtMs: intervention.expires_at_ms,
+          });
+
+          const nudgeRow = state.outbox.find(
+            (row) => row.request_id === interventionId && row.kind === "supervisor-nudge",
+          );
+          assert.isDefined(nudgeRow);
+          assert.strictEqual(nudgeRow!.destination_key, threads.leadAlpha);
+          assert.isNull(nudgeRow!.delivered_at_ms);
+          assert.isNull(nudgeRow!.cancelled_at_ms);
+          assert.deepStrictEqual(
+            yield* decodeReservationJson(nudgeRow!.payload_json),
+            decodedReservation,
+          );
+
+          // Decode every outbox payload with its real contract schema.
+          for (const outboxRow of state.outbox) {
+            if (outboxRow.kind === "supervisor-nudge") {
+              yield* decodeReservationJson(outboxRow.payload_json);
+            } else {
+              const decodedRecord = yield* decodeCoordinationRecordJson(outboxRow.payload_json);
+              assert.strictEqual(decodedRecord.requestId, outboxRow.request_id);
+            }
+          }
 
           const questionsById = new Map(state.questions.map((row) => [row.request_id, row]));
           const answeredRow = questionsById.get(requests.answeredId);
@@ -456,13 +601,13 @@ describe("migrationHistory synthetic fixtures", () => {
           assert.strictEqual(decodedPendingDecision.choice, "Defer");
           assert.isNull(pendingAckRow!.acknowledged_at_ms);
 
-          // Open outbox items exist for open question delivery and unacknowledged answer delivery.
+          // pendingAckId has its delivered 'question-opened' row AND pending 'question-answered' row.
           assert.isTrue(
             state.outbox.some(
               (row) =>
-                row.request_id === requests.openId &&
+                row.request_id === requests.pendingAckId &&
                 row.kind === "question-opened" &&
-                row.delivered_at_ms === null &&
+                row.delivered_at_ms !== null &&
                 row.cancelled_at_ms === null,
             ),
           );
@@ -471,6 +616,15 @@ describe("migrationHistory synthetic fixtures", () => {
               (row) =>
                 row.request_id === requests.pendingAckId &&
                 row.kind === "question-answered" &&
+                row.delivered_at_ms === null &&
+                row.cancelled_at_ms === null,
+            ),
+          );
+          assert.isTrue(
+            state.outbox.some(
+              (row) =>
+                row.request_id === requests.openId &&
+                row.kind === "question-opened" &&
                 row.delivered_at_ms === null &&
                 row.cancelled_at_ms === null,
             ),
@@ -699,6 +853,20 @@ describe("migrationHistory synthetic fixtures", () => {
         assert.include(phase2RawCheck.issues, "stale-wal-omitted");
         assert.include(phase2RawCheck.issues, "content-digest-mismatch");
 
+        // A controlled .db + -wal pair copy does NOT falsely report stale-wal-omitted.
+        const phase2PairPath = path.join(dir, "phase2-wal-pair.sqlite");
+        yield* fs.copyFile(walSource.dbPath, phase2PairPath);
+        yield* fs.copyFile(walSource.walPath, `${phase2PairPath}-wal`);
+        const phase2PairCheck = yield* verifyFixtureCopyIntegrity({
+          path: phase2PairPath,
+          copiedVia: "sqlite-backup",
+          expectedContentDigest: phase2.sourceContentDigest,
+          sourcePath: walSource.dbPath,
+        });
+        assert.isFalse(phase2PairCheck.ok);
+        assert.include(phase2PairCheck.issues, "unexpected-wal-sidecar");
+        assert.notInclude(phase2PairCheck.issues, "stale-wal-omitted");
+
         // Running VACUUM INTO on the incomplete main-file-only copy turns header into rollback and
         // passes integrity/FK/schema checks, yet must still be refused by provenance AND content digest.
         const phase2RecopiedPath = path.join(dir, "phase2-raw-then-vacuum.sqlite");
@@ -749,6 +917,143 @@ describe("migrationHistory synthetic fixtures", () => {
           directDigestComparison.mismatchedTables.map((t) => t.table),
           ["chief_coordination_supervisors"],
         );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "refuses path aliases, existing destinations, missing/corrupt sources, and flags missing-file and unexpected-wal-sidecar",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mig-hist-safety-" });
+
+        const sourcePath = path.join(dir, "source-main.sqlite");
+        const sourceFixture = yield* generateMigrationHistoryFixture("main-123", sourcePath);
+        const originalSourceBytes = yield* fs.readFile(sourcePath);
+
+        // 1. Direct same-path copy refusal leaves source intact.
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(sourcePath, sourcePath, "sqlite-backup"),
+          ),
+          "sqlite-backup",
+        );
+        assert.strictEqual(Buffer.compare(yield* fs.readFile(sourcePath), originalSourceBytes), 0);
+
+        // 2. Symlink alias refusal (both directions) leaves source intact.
+        const symlinkPath = path.join(dir, "alias-source.sqlite");
+        yield* fs.symlink(sourcePath, symlinkPath);
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(sourcePath, symlinkPath, "sqlite-backup"),
+          ),
+          "sqlite-backup",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(symlinkPath, sourcePath, "vacuum-into"),
+          ),
+          "vacuum-into",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            recopySqliteDatabase(
+              { path: sourcePath, copiedVia: "sqlite-backup" },
+              symlinkPath,
+              "vacuum-into",
+            ),
+          ),
+          "vacuum-into",
+        );
+        assert.strictEqual(Buffer.compare(yield* fs.readFile(sourcePath), originalSourceBytes), 0);
+
+        // 3. Existing destination refusal leaves pre-existing file completely untouched.
+        const sentinelPath = path.join(dir, "existing-sentinel.sqlite");
+        const sentinelContent = new TextEncoder().encode("do-not-overwrite-sentinel");
+        yield* fs.writeFile(sentinelPath, sentinelContent);
+
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(generateMigrationHistoryFixture("fresh", sentinelPath)),
+          "generate-fixture",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(generateMigrationHistoryFixture("main-123", sentinelPath)),
+          "generate-fixture",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(sourcePath, sentinelPath, "sqlite-backup"),
+          ),
+          "sqlite-backup",
+        );
+        assert.strictEqual(Buffer.compare(yield* fs.readFile(sentinelPath), sentinelContent), 0);
+
+        // 4. Missing source and corrupt non-SQLite source fail with FixtureBackupError.
+        const missingSource = path.join(dir, "does-not-exist.sqlite");
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(computeDatabaseContentDigest(missingSource)),
+          "content-digest",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(
+              missingSource,
+              path.join(dir, "out-from-missing.sqlite"),
+            ),
+          ),
+          "content-digest",
+        );
+
+        const corruptSource = path.join(dir, "corrupt.sqlite");
+        yield* fs.writeFile(corruptSource, new TextEncoder().encode("not a valid sqlite file"));
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(computeDatabaseContentDigest(corruptSource)),
+          "content-digest",
+        );
+        assertFailedWithFixtureBackupError(
+          yield* Effect.exit(
+            copySqliteDatabaseConsistently(
+              corruptSource,
+              path.join(dir, "out-from-corrupt.sqlite"),
+            ),
+          ),
+          "content-digest",
+        );
+
+        // 5. verifyFixtureCopyIntegrity flags missing-file.
+        const missingCheck = yield* verifyFixtureCopyIntegrity({
+          path: missingSource,
+          copiedVia: "sqlite-backup",
+        });
+        assert.isFalse(missingCheck.ok);
+        assert.strictEqual(missingCheck.journalHeaderMode, "invalid");
+        assert.deepStrictEqual(missingCheck.issues, ["missing-file"]);
+
+        // 6. verifyFixtureCopyIntegrity flags unexpected-wal-sidecar on zero-byte fresh fixture
+        // and on a rollback-mode consistent backup copy.
+        const freshWithWalPath = path.join(dir, "fresh-with-wal.sqlite");
+        yield* generateMigrationHistoryFixture("fresh", freshWithWalPath);
+        yield* fs.writeFile(`${freshWithWalPath}-wal`, new TextEncoder().encode("stale-wal-bytes"));
+        const freshWalCheck = yield* verifyFixtureCopyIntegrity({
+          path: freshWithWalPath,
+          copiedVia: "empty-file",
+        });
+        assert.isFalse(freshWalCheck.ok);
+        assert.strictEqual(freshWalCheck.journalHeaderMode, "empty");
+        assert.deepStrictEqual(freshWalCheck.issues, ["unexpected-wal-sidecar"]);
+
+        const copyWithWalPath = path.join(dir, "copy-with-wal.sqlite");
+        yield* copySqliteDatabaseConsistently(sourcePath, copyWithWalPath, "sqlite-backup");
+        yield* fs.writeFile(`${copyWithWalPath}-wal`, new TextEncoder().encode("stray-wal-bytes"));
+        const copyWalCheck = yield* verifyFixtureCopyIntegrity({
+          path: copyWithWalPath,
+          copiedVia: "sqlite-backup",
+          expectedContentDigest: sourceFixture.sourceContentDigest,
+        });
+        assert.isFalse(copyWalCheck.ok);
+        assert.strictEqual(copyWalCheck.journalHeaderMode, "rollback");
+        assert.include(copyWalCheck.issues, "unexpected-wal-sidecar");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
