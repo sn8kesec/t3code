@@ -10,6 +10,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import {
+  type AgentActivityFilter,
   AuthRelayWriteScope,
   type EnvironmentId,
   connectReachabilityHelpUrl,
@@ -63,6 +64,7 @@ import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
+import { AgentActivityFilterControl } from "../cloud/AgentActivityFilterControl";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
@@ -655,11 +657,13 @@ function ConfiguredCloudLinkRow({
     managedTunnelActive,
     managedTunnelOutOfSync,
     publishAgentActivity,
+    agentActivityFilter,
     holdWebhooksWhileOffline,
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
     reconcileCloudState,
+    saveAgentActivityFilter,
   } = useCloudLinkController(environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
@@ -771,6 +775,12 @@ function ConfiguredCloudLinkRow({
     setIsUpdatingPreference(false);
   };
 
+  const updateAgentActivityFilter = async (filter: AgentActivityFilter) => {
+    setIsUpdatingPreference(true);
+    await saveAgentActivityFilter(filter);
+    setIsUpdatingPreference(false);
+  };
+
   const updateHoldWebhooks = async (enabled: boolean) => {
     setIsUpdatingPreference(true);
     const ok = await reconcileCloudState({
@@ -878,7 +888,16 @@ function ConfiguredCloudLinkRow({
               />
             )
           }
-        />
+        >
+          {agentActivityFilter === undefined ? null : (
+            <AgentActivityFilterControl
+              environmentId={environmentId}
+              value={agentActivityFilter}
+              disabled={!canManageRelay || cloudLinkState.data === null || isBusy}
+              onChange={(filter) => void updateAgentActivityFilter(filter)}
+            />
+          )}
+        </SettingsRow>
       )}
       {managedTunnelActive && !signedOut ? (
         <SettingsRow

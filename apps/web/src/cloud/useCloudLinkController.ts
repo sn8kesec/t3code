@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  type AgentActivityFilter,
+  AuthRelayReadScope,
+  AuthRelayWriteScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
@@ -38,6 +43,8 @@ export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
   readonly publish: boolean;
   readonly holdWebhooksWhileOffline?: boolean;
+  /** Saved before any link or publish change, which is skipped if the save fails. */
+  readonly agentActivityFilter?: AgentActivityFilter;
 }
 
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
@@ -107,6 +114,8 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const managedTunnelOutOfSync =
     linkData !== null && !managedTunnelActive && isManagedTunnelActive(linkData, undefined);
   const publishAgentActivity = cloudLinkState.data?.publishAgentActivity ?? false;
+  // Undefined when the server is too old to filter; it would drop a filter it was sent.
+  const agentActivityFilter = cloudLinkState.data?.agentActivityFilter;
   const holdWebhooksWhileOffline = cloudLinkState.data?.holdWebhooksWhileOffline ?? false;
   const linked = !linkRevoked && (cloudLinkState.data?.linked ?? false);
   const canConfigureRelay = useEnvironmentCanConfigureRelay(environmentId);
@@ -148,6 +157,19 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       return state;
     };
     if (!canManageLink()) return false;
+    if (desired.agentActivityFilter !== undefined) {
+      const filterResult = await updateEnvironmentPreferences({
+        target,
+        agentActivityFilter: desired.agentActivityFilter,
+      });
+      if (filterResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(filterResult)) {
+          reportUpdateFailure(squashAtomCommandFailure(filterResult));
+        }
+        cloudLinkState.refresh();
+        return false;
+      }
+    }
     const wantsLink = desired.managedTunnel || desired.publish;
     if (wantsLink && readLinkState() === null) return false;
     const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
@@ -251,6 +273,24 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     return true;
   };
 
+  const saveAgentActivityFilter = async (filter: AgentActivityFilter): Promise<boolean> => {
+    setOperationError(null);
+    const target = cloudLinkState.target;
+    if (!target || !readEnvironmentScope(target.environmentId, AuthRelayWriteScope)) {
+      reportUpdateFailure(
+        new Error(m(msg("This connection needs permission to manage T3 Connect settings."))),
+      );
+      return false;
+    }
+    const result = await updateEnvironmentPreferences({ target, agentActivityFilter: filter });
+    cloudLinkState.refresh();
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) reportUpdateFailure(squashAtomCommandFailure(result));
+      return false;
+    }
+    return true;
+  };
+
   return {
     isSignedIn,
     linkState: cloudLinkState,
@@ -259,10 +299,12 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     managedTunnelActive,
     managedTunnelOutOfSync,
     publishAgentActivity,
+    agentActivityFilter,
     holdWebhooksWhileOffline,
     operationError,
     tunnelLimit,
     needsRelayConfiguration,
     reconcileCloudState,
+    saveAgentActivityFilter,
   };
 }

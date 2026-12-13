@@ -8,6 +8,7 @@ import type { HttpClient } from "effect/http";
 import {
   EnvironmentCloudEndpointUnavailableError,
   type EnvironmentCloudLinkStateResult,
+  type EnvironmentCloudPreferencesRequest,
   type EnvironmentConnectReachability,
   EnvironmentHttpBadRequestError,
   EnvironmentHttpConflictError,
@@ -306,17 +307,15 @@ export const checkCloudReachability: (input: {
     );
   });
 
-export const updateCloudPreferences: (input: {
+export type CloudPreferencesUpdate = EnvironmentCloudPreferencesRequest & {
   readonly target: CloudLinkTarget;
-  readonly publishAgentActivity: boolean;
-  readonly holdWebhooksWhileOffline?: boolean;
-}) => Effect.Effect<CloudLinkState, CloudEnvironmentLinkError, CloudLinkServices> = Effect.fn(
+};
+
+export const updateCloudPreferences: (
+  input: CloudPreferencesUpdate,
+) => Effect.Effect<CloudLinkState, CloudEnvironmentLinkError, CloudLinkServices> = Effect.fn(
   "linkEnvironment.updateCloudPreferences",
-)(function* (input: {
-  readonly target: CloudLinkTarget;
-  readonly publishAgentActivity: boolean;
-  readonly holdWebhooksWhileOffline?: boolean;
-}) {
+)(function* (input: CloudPreferencesUpdate) {
   const { target, ...payload } = input;
   return yield* connectRequest(
     target,

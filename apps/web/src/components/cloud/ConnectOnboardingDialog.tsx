@@ -2,6 +2,7 @@ import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  type AgentActivityFilter,
   AuthAccessWriteScope,
   AuthRelayReadScope,
   AuthRelayWriteScope,
@@ -10,7 +11,9 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+
+import { AgentActivityFilterControl } from "./AgentActivityFilterControl";
 
 import {
   CONNECT_ONBOARDING_OPT_OUT_STORAGE_KEY,
@@ -115,6 +118,8 @@ function ConfiguredConnectOnboardingDialog() {
   const [step, setStep] = useState<OnboardingStep>("devices");
   const [exposeEnvironment, setExposeEnvironment] = useState(true);
   const [publishAgentActivity, setPublishAgentActivity] = useState(true);
+  // Null until the server reports one; an older server would drop a filter it was sent.
+  const [agentActivityFilter, setAgentActivityFilter] = useState<AgentActivityFilter | null>(null);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -158,6 +163,7 @@ function ConfiguredConnectOnboardingDialog() {
       setPrefilledFromLinkState(false);
       setExposeEnvironment(true);
       setPublishAgentActivity(true);
+      setAgentActivityFilter(null);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -168,6 +174,8 @@ function ConfiguredConnectOnboardingDialog() {
   const linkStateData = controller.linkState.data;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
+    // The filter outlives unlinking, so it prefills whichever account links next.
+    setAgentActivityFilter(linkStateData.agentActivityFilter ?? null);
     if (
       linkStateData.linked &&
       linkStateData.linkRevoked !== true &&
@@ -220,6 +228,7 @@ function ConfiguredConnectOnboardingDialog() {
     const ok = await controller.reconcileCloudState({
       managedTunnel: exposeEnvironment,
       publish: publishAgentActivity,
+      ...(agentActivityFilter === null ? {} : { agentActivityFilter }),
     });
     setIsApplying(false);
     if (!ok) return;
@@ -277,6 +286,15 @@ function ConfiguredConnectOnboardingDialog() {
             <PublishStep
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
+              agentActivityFilter={
+                agentActivityFilter === null || primaryEnvironmentId === null
+                  ? null
+                  : {
+                      environmentId: primaryEnvironmentId,
+                      value: agentActivityFilter,
+                      onChange: setAgentActivityFilter,
+                    }
+              }
               requireDeviceApproval={
                 canRequireDeviceApproval ? requireDeviceApproval || deviceApprovalRequired : null
               }
@@ -341,6 +359,7 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 function PublishStep({
   exposeEnvironment,
   publishAgentActivity,
+  agentActivityFilter,
   requireDeviceApproval,
   requireDeviceApprovalLocked,
   onRequireDeviceApprovalChange,
@@ -353,6 +372,12 @@ function PublishStep({
 }: {
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
+  /** Null when the server cannot filter agent activity. */
+  readonly agentActivityFilter: {
+    readonly environmentId: EnvironmentId;
+    readonly value: AgentActivityFilter;
+    readonly onChange: (filter: AgentActivityFilter) => void;
+  } | null;
   /** Null when this session cannot change who may connect. */
   readonly requireDeviceApproval: boolean | null;
   readonly requireDeviceApprovalLocked: boolean;
@@ -385,7 +410,16 @@ function PublishStep({
           checked={publishAgentActivity}
           disabled={disabled}
           onCheckedChange={onPublishAgentActivityChange}
-        />
+        >
+          {publishAgentActivity && agentActivityFilter !== null ? (
+            <AgentActivityFilterControl
+              environmentId={agentActivityFilter.environmentId}
+              value={agentActivityFilter.value}
+              disabled={disabled}
+              onChange={agentActivityFilter.onChange}
+            />
+          ) : null}
+        </OnboardingToggleRow>
         {requireDeviceApproval !== null ? (
           <OnboardingToggleRow
             title={gt("Require approval for new devices")}
@@ -427,18 +461,21 @@ function OnboardingToggleRow({
   checked,
   disabled,
   onCheckedChange,
+  children,
 }: {
   readonly title: string;
   readonly description: string;
   readonly checked: boolean;
   readonly disabled: boolean;
   readonly onCheckedChange: (enabled: boolean) => void;
+  readonly children?: ReactNode;
 }) {
   return (
     <div className="flex items-start justify-between gap-4 border-t border-border/60 px-4 py-3 first:border-t-0">
       <div className="min-w-0">
         <p className="text-sm font-medium">{title}</p>
         <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+        {children}
       </div>
       <Switch
         aria-label={title}

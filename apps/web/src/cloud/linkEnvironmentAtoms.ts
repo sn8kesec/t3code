@@ -10,6 +10,7 @@ import {
   readCloudLinkState,
   type CloudLinkMode,
   type CloudLinkTarget,
+  type CloudPreferencesUpdate,
   unlinkEnvironmentFromCloud,
   updateCloudPreferences,
 } from "./linkEnvironment";
@@ -43,11 +44,7 @@ export const updateEnvironmentPreferences = createRuntimeCommand(connectionAtomR
   label: "web:cloud:update-environment-preferences",
   scheduler: cloudLinkScheduler,
   concurrency: cloudLinkConcurrency,
-  execute: (input: {
-    readonly target: CloudLinkTarget;
-    readonly publishAgentActivity: boolean;
-    readonly holdWebhooksWhileOffline?: boolean;
-  }) => updateCloudPreferences(input),
+  execute: (input: CloudPreferencesUpdate) => updateCloudPreferences(input),
 });
 
 export const checkReachability = createRuntimeCommand(connectionAtomRuntime, {

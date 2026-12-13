@@ -229,6 +229,57 @@ describe("useCloudLinkController", () => {
     expect(testState.preferences).not.toHaveBeenCalled();
   });
 
+  it("saves the activity filter before linking or enabling publishing", async () => {
+    using _setup = setup();
+    testState.snapshot = { ...linkedState, linked: false, managedTunnelActive: false };
+    const calls: string[] = [];
+    testState.preferences.mockImplementation(async (input: object) => {
+      calls.push("agentActivityFilter" in input ? "filter" : "preferences");
+      return AsyncResult.success({});
+    });
+    testState.link.mockImplementation(async () => {
+      calls.push("link");
+      return AsyncResult.success({});
+    });
+    await using screen = await mountController();
+
+    expect(
+      await screen.reconcile({
+        managedTunnel: false,
+        publish: true,
+        agentActivityFilter: { mode: "none" },
+      }),
+    ).toBe(true);
+    expect(calls).toEqual(["filter", "link", "preferences"]);
+    expect(testState.preferences).toHaveBeenNthCalledWith(1, {
+      target,
+      agentActivityFilter: { mode: "none" },
+    });
+  });
+
+  it("links and enables nothing when the activity filter cannot be saved", async () => {
+    using _setup = setup();
+    testState.snapshot = { ...linkedState, linked: false, managedTunnelActive: false };
+    testState.preferences.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(new CloudEnvironmentLinkError({ message: "A selected thread is archived." })),
+      ),
+    );
+    await using screen = await mountController();
+
+    expect(
+      await screen.reconcile({
+        managedTunnel: true,
+        publish: true,
+        agentActivityFilter: { mode: "selected", threads: [] },
+      }),
+    ).toBe(false);
+    expect(testState.preferences).toHaveBeenCalledOnce();
+    expect(testState.link).not.toHaveBeenCalled();
+    expect(testState.getToken).not.toHaveBeenCalled();
+    expect(screen.controller()?.operationError).toContain("A selected thread is archived.");
+  });
+
   it("reports a relay tunnel cap refusal as tunnelLimit instead of an error", async () => {
     using _setup = setup();
     testState.snapshot = { ...linkedState, linked: false, managedTunnelActive: false };
