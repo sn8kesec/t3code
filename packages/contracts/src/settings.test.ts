@@ -329,6 +329,28 @@ describe("ClientSettings notifications", () => {
     expect(decodeClientSettings({}).inAppNotificationsEnabled).toBe(false);
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("inAppNotificationsEnabled");
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("notificationMode");
+    expect(decodeClientSettings({}).notificationOverrides).toEqual({ projects: {}, threads: {} });
+  });
+
+  it("keeps readable overrides and drops unknown values as inherit", () => {
+    const settings = decodeClientSettings({
+      notificationMode: "sound",
+      notificationOverrides: {
+        projects: { "env\u0000project": "mute", "env\u0000other": "loud" },
+        threads: { "env\u0000thread": "notifications", "env\u0000broken": 3 },
+      },
+    });
+    expect(settings.notificationOverrides).toEqual({
+      projects: { "env\u0000project": "mute" },
+      threads: { "env\u0000thread": "notifications" },
+    });
+    expect(settings.notificationMode).toBe("sound");
+    expect(decodeClientSettings(encodeClientSettings(settings)).notificationOverrides).toEqual(
+      settings.notificationOverrides,
+    );
+    expect(
+      decodeClientSettings({ notificationOverrides: { threads: {} } }).notificationOverrides,
+    ).toEqual({ projects: {}, threads: {} });
   });
 });
 

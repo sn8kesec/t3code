@@ -277,6 +277,39 @@ export const NotificationMode = Schema.Literals([
 ]);
 export type NotificationMode = typeof NotificationMode.Type;
 
+/** A project or thread's own alert level on this device; an absent entry inherits. */
+export const NotificationOverrideMode = Schema.Literals([
+  "mute",
+  "notifications",
+  "sound",
+  "notifications-and-sound",
+]);
+export type NotificationOverrideMode = typeof NotificationOverrideMode.Type;
+
+const isNotificationOverrideMode = Schema.is(NotificationOverrideMode);
+// An unreadable entry drops on its own and reads as inherit, so one bad value cannot reset the rest.
+const NotificationOverrideMap = Schema.Record(Schema.String, Schema.Unknown).pipe(
+  Schema.decodeTo(
+    Schema.Record(Schema.String, NotificationOverrideMode),
+    SchemaTransformation.transform({
+      decode: (raw) =>
+        Object.fromEntries(
+          Object.entries(raw).filter((entry): entry is [string, NotificationOverrideMode] =>
+            isNotificationOverrideMode(entry[1]),
+          ),
+        ),
+      encode: (overrides) => overrides,
+    }),
+  ),
+);
+
+/** Keyed by `projectKey` and `threadKey` (environment id plus entity id), never by title or path. */
+export const NotificationOverrides = Schema.Struct({
+  projects: NotificationOverrideMap.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  threads: NotificationOverrideMap.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+});
+export type NotificationOverrides = typeof NotificationOverrides.Type;
+
 export const QuitConfirmationMode = Schema.Literals(["direct", "hold", "double-click"]);
 export type QuitConfirmationMode = typeof QuitConfirmationMode.Type;
 const DEFAULT_QUIT_CONFIRMATION_MODE: QuitConfirmationMode = "hold";
@@ -418,6 +451,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  notificationOverrides: NotificationOverrides.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ projects: {}, threads: {} })),
+  ),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
@@ -2135,6 +2171,7 @@ export function requiredScopesForProjectMutation(
 export const ClientSettingsPatch = Schema.Struct({
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
+  notificationOverrides: Schema.optionalKey(NotificationOverrides),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),

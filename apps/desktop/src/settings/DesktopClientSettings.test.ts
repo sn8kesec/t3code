@@ -21,6 +21,10 @@ const clientSettings: ClientSettings = {
   ...DEFAULT_CLIENT_SETTINGS,
   notificationMode: "notifications-and-sound",
   inAppNotificationsEnabled: true,
+  notificationOverrides: {
+    projects: { "environment-1\u0000project-1": "mute" },
+    threads: { "environment-2\u0000thread-1": "sound" },
+  },
   appearanceContrast: 100,
   browserDefaultViewport: { _tag: "preset", width: 1024, height: 600, presetId: "nest-hub" },
   browserDefaultZoomFactor: 1.25,
@@ -235,6 +239,7 @@ describe("DesktopClientSettings", () => {
         assert.isTrue(Option.isSome(persisted));
         if (Option.isSome(persisted)) {
           assert.equal(persisted.value.timestampFormat, "24-hour");
+          assert.deepEqual(persisted.value.notificationOverrides, { projects: {}, threads: {} });
         }
       }),
     ),
