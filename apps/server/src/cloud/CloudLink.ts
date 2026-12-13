@@ -81,7 +81,10 @@ import {
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
+  AGENT_ACTIVITY_FILTER_SECRET,
+  decodeAgentActivityFilter,
   decodeConfirmedOrigin,
+  encodeStoredAgentActivityFilter,
   decodeRuntimeConfig,
   encodeConfirmedOriginJson,
   encodeEndpointRuntimeConfigJson,
@@ -251,6 +254,7 @@ const INTERNAL_OPERATION_MESSAGES = {
   "update-webhook-settings": "Could not update T3 Connect webhook settings.",
   "read-preferences": "Could not read environment cloud preferences.",
   "persist-preferences": "Could not persist environment cloud preferences.",
+  "validate-activity-filter": "Could not check the agent activity filter.",
   "answer-health": "Could not answer cloud health request.",
   "issue-credential": "Could not issue cloud connection credential.",
 } as const;
@@ -444,7 +448,10 @@ export class CloudLink extends Context.Service<
       input: EnvironmentCloudPreferencesRequest,
     ) => Effect.Effect<
       EnvironmentCloudLinkStateResult,
-      CloudLinkNotLinkedError | CloudLinkInternalError | ManagedLimits.ManagedPolicyRefusedError
+      | AgentAwarenessRelay.AgentActivityFilterInvalidError
+      | CloudLinkNotLinkedError
+      | CloudLinkInternalError
+      | ManagedLimits.ManagedPolicyRefusedError
     >;
     readonly updateLiveActivityPreference: (
       enabled: boolean,
@@ -1299,6 +1306,7 @@ const make = Effect.gen(function* () {
       relayIssuer,
       endpointRuntimeConfig,
       publishAgentActivity,
+      agentActivityFilter,
       holdWebhooks,
       revoked,
       latestReachability,
@@ -1309,11 +1317,12 @@ const make = Effect.gen(function* () {
         secrets.get(RELAY_ISSUER_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
         secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+        secrets.get(AGENT_ACTIVITY_FILTER_SECRET),
         secrets.get(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
         secrets.get(CLOUD_LINK_REVOKED),
         reachability.latest,
       ],
-      { concurrency: 8 },
+      { concurrency: 9 },
     );
     // The hostname arrives once cloudflared connects, before any check passes.
     const connector = Option.isSome(endpointRuntimeConfig)
@@ -1336,6 +1345,7 @@ const make = Effect.gen(function* () {
       publishAgentActivity: Option.isSome(publishAgentActivity)
         ? bytesToString(publishAgentActivity.value) === "true"
         : false,
+      agentActivityFilter: decodeAgentActivityFilter(agentActivityFilter),
       holdWebhooksWhileOffline:
         Option.isSome(holdWebhooks) && bytesToString(holdWebhooks.value) === "true",
       ...(Option.isSome(currentReachability) ? { reachability: currentReachability.value } : {}),
@@ -1404,12 +1414,46 @@ const make = Effect.gen(function* () {
 
   const savePreferences = Effect.fn("CloudPreferences.update")(
     function* (input: EnvironmentCloudPreferencesRequest) {
+      // Validate the whole request before writing anything.
+      const filter =
+        input.agentActivityFilter === undefined
+          ? undefined
+          : yield* awarenessRelay.validateActivityFilter(input.agentActivityFilter).pipe(
+              Effect.catchTags({
+                AgentActivityFilterThreadReadError: internalError("validate-activity-filter"),
+              }),
+            );
       // Read rollback targets before changing anything; failed reads must abort.
       const readCurrent = (name: string) =>
         secrets.get(name).pipe(Effect.catch(internalError("read-preferences")));
+      const previousFilter = yield* readCurrent(AGENT_ACTIVITY_FILTER_SECRET);
       const previousActivity = yield* readCurrent(PUBLISH_AGENT_ACTIVITY_SECRET);
       const previousHold = yield* readCurrent(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET);
-      yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity);
+      const restore = (name: string, previous: Option.Option<Uint8Array>) =>
+        Option.match(previous, {
+          onNone: () => secrets.remove(name),
+          onSome: (bytes) => secrets.set(name, bytes),
+        }).pipe(Effect.catch(rollbackFailed));
+      const rollBack = Effect.all(
+        [
+          ...(filter === undefined ? [] : [restore(AGENT_ACTIVITY_FILTER_SECRET, previousFilter)]),
+          ...(input.publishAgentActivity === undefined
+            ? []
+            : [restore(PUBLISH_AGENT_ACTIVITY_SECRET, previousActivity)]),
+        ],
+        { discard: true },
+      );
+      // The filter lands first so no later step can publish under the old, wider filter.
+      if (filter !== undefined) {
+        yield* secrets
+          .set(AGENT_ACTIVITY_FILTER_SECRET, encodeStoredAgentActivityFilter(filter))
+          .pipe(Effect.catch(internalError("persist-preferences")));
+      }
+      if (input.publishAgentActivity !== undefined) {
+        yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity).pipe(
+          Effect.tapError(() => rollBack),
+        );
+      }
       if (input.holdWebhooksWhileOffline !== undefined) {
         const next = input.holdWebhooksWhileOffline;
         const previous = Option.match(previousHold, {
@@ -1426,12 +1470,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           ),
-          Effect.tapError(() =>
-            Option.match(previousActivity, {
-              onNone: () => secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
-              onSome: (bytes) => secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, bytes),
-            }).pipe(Effect.catch(rollbackFailed)),
-          ),
+          Effect.tapError(() => rollBack),
         );
       }
       yield* awarenessRelay.requestCatchUp();

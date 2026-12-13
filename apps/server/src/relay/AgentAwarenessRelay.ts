@@ -1,6 +1,7 @@
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isListedThreadLineage,
+  type AgentActivityFilter,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -33,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -42,8 +44,13 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
+  AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET,
+  agentActivityFilterIncludes,
+  decodeStoredPublishedThreads,
+  encodeStoredPublishedThreads,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
+  readAgentActivityFilter,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
@@ -55,10 +62,50 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
 
+export class AgentActivityFilterInvalidError extends Schema.TaggedError<AgentActivityFilterInvalidError>()(
+  "AgentActivityFilterInvalidError",
+  {
+    threadId: Schema.String,
+    reason: Schema.Literals(["other-environment", "not-found", "archived", "not-top-level"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "other-environment":
+        return "A selected thread belongs to another environment.";
+      case "not-found":
+        return "A selected thread does not exist on this environment.";
+      case "archived":
+        return "A selected thread is archived.";
+      case "not-top-level":
+        return "A selected thread is a subagent or side chat, not a top-level thread.";
+    }
+  }
+}
+
+export class AgentActivityFilterThreadReadError extends Schema.TaggedError<AgentActivityFilterThreadReadError>()(
+  "AgentActivityFilterThreadReadError",
+  {
+    threadId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return "Could not read a selected thread to check the activity filter.";
+  }
+}
+
 export class AgentAwarenessRelay extends Context.Service<
   AgentAwarenessRelay,
   {
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Deduplicates the selection and checks each entry is a live top-level thread here. */
+    readonly validateActivityFilter: (
+      filter: AgentActivityFilter,
+    ) => Effect.Effect<
+      AgentActivityFilter,
+      AgentActivityFilterInvalidError | AgentActivityFilterThreadReadError
+    >;
     readonly drain: Effect.Effect<void>;
     readonly requestCatchUp: () => Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
@@ -464,6 +511,40 @@ export const make = Effect.gen(function* () {
     Effect.map(isAgentActivityPublishingEnabledValue),
   );
 
+  const readActivityFilter = readAgentActivityFilter(secrets);
+
+  // Threads whose live state may have reached the relay. Only the publish worker changes it, so
+  // the cache and the secret cannot race; a restart reloads it to clear rows a filter now excludes.
+  let publishedThreads: Set<ThreadId> | undefined;
+  const readPublishedThreads = Effect.gen(function* () {
+    if (publishedThreads !== undefined) return publishedThreads;
+    const stored = yield* secrets.get(AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET);
+    const decoded = Option.flatMap(stored, (bytes) =>
+      decodeStoredPublishedThreads(new TextDecoder().decode(bytes)),
+    );
+    if (Option.isSome(stored) && Option.isNone(decoded)) {
+      yield* Effect.logWarning("agent activity published-thread record unreadable; starting over");
+    }
+    publishedThreads = new Set(Option.isSome(decoded) ? decoded.value.threadIds : []);
+    return publishedThreads;
+  });
+  const writePublishedThreads = (next: Set<ThreadId>) =>
+    secrets
+      .set(AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET, encodeStoredPublishedThreads(next))
+      .pipe(Effect.tap(() => Effect.sync(() => void (publishedThreads = next))));
+  const recordPublishedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const current = yield* readPublishedThreads;
+    if (current.has(threadId)) return;
+    yield* writePublishedThreads(new Set(current).add(threadId));
+  });
+  const forgetPublishedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const current = yield* readPublishedThreads;
+    if (!current.has(threadId)) return;
+    const next = new Set(current);
+    next.delete(threadId);
+    yield* writePublishedThreads(next);
+  });
+
   const makeRelayClient = (relayConfig: {
     readonly url: string;
     readonly environmentCredential: string;
@@ -501,6 +582,39 @@ export const make = Effect.gen(function* () {
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
+  });
+
+  // A thread the filter excludes only ever gets the content-free removal, and only when the
+  // relay may still hold a row for it.
+  const removeExcludedThread = Effect.fnUntraced(function* <E, R>(
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+    publishState: (input: {
+      readonly projectId: string | null;
+      readonly state: null;
+      readonly reason: string;
+    }) => Effect.Effect<boolean, E, R>,
+  ) {
+    const mayHaveRow =
+      (yield* readPublishedThreads).has(threadId) ||
+      hasLivePublishedState(yield* Ref.get(publishedStateByThreadRef), threadId);
+    if (mayHaveRow) {
+      yield* Effect.logInfo("removing agent activity for a thread the filter excludes", {
+        environmentId,
+        threadId,
+      });
+      yield* publishState({ projectId: null, state: null, reason: "filtered" }).pipe(
+        withRelayClientTracing,
+      );
+    }
+    publishConfirmDeadlines.delete(threadId);
+    heldCompletions.delete(threadId);
+    childAlertByThread.delete(threadId);
+    yield* Ref.update(publishedStateByThreadRef, (publishedStates) => {
+      const next = new Map(publishedStates);
+      next.delete(threadId);
+      return next;
+    });
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
@@ -549,6 +663,17 @@ export const make = Effect.gen(function* () {
         jti: yield* random.uuidV4(),
       }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
+      // The filter can change while the payload is built; only removals bypass it.
+      if (input.state !== null) {
+        if (!agentActivityFilterIncludes(yield* readActivityFilter, environmentId, threadId)) {
+          yield* Effect.logDebug("agent activity publish dropped; thread excluded by filter", {
+            threadId,
+          });
+          return false;
+        }
+        yield* recordPublishedThread(threadId);
+      }
+
       yield* Effect.logInfo("publishing agent activity for thread", {
         environmentId,
         threadId,
@@ -577,6 +702,8 @@ export const make = Effect.gen(function* () {
         ok: response.ok,
         deliveries: deliveryStats(response.deliveries),
       });
+      if (input.state === null) yield* forgetPublishedThread(threadId);
+      return true;
     });
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
@@ -588,6 +715,10 @@ export const make = Effect.gen(function* () {
       !hasLivePublishedState(yield* Ref.get(publishedStateByThreadRef), threadId)
     ) {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
+      return;
+    }
+    if (!agentActivityFilterIncludes(yield* readActivityFilter, environmentId, threadId)) {
+      yield* removeExcludedThread(threadId, environmentId, publishState);
       return;
     }
     const thread =
@@ -673,12 +804,13 @@ export const make = Effect.gen(function* () {
           : null;
       if (unsettled?.state?.phase === "completed") {
         const completion = unsettled.state;
-        yield* publishState({
+        const sent = yield* publishState({
           projectId: unsettled.projectId,
           state: completion,
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
         heldCompletions.delete(threadId);
+        if (!sent) return;
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
@@ -712,11 +844,16 @@ export const make = Effect.gen(function* () {
       childAlert?.requestId === childRequestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state;
-    yield* publishState({
+    const sent = yield* publishState({
       projectId: snapshot.projectId,
       state,
       reason: snapshot.reason,
     }).pipe(withRelayClientTracing);
+    if (!sent) {
+      publishConfirmDeadlines.delete(threadId);
+      heldCompletions.delete(threadId);
+      return;
+    }
     if (state !== null && childRequestId !== undefined) {
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
     }
@@ -885,12 +1022,29 @@ export const make = Effect.gen(function* () {
       ),
       (thread) => readAwarenessThread(thread.id),
     );
-    const activeThreadIds = resolveAgentAwarenessRelayActiveThreadIds({
-      environmentId,
-      startedAt,
-      projects: projectSnapshot.projects,
-      threads: [...activitySnapshot.threads, ...liveChildren.filter((thread) => thread !== null)],
-    });
+    const filter = yield* readActivityFilter;
+    // Rows a restrictive filter now excludes are removed through the same worker, so a removal
+    // that fails retries like any publish.
+    const excludedPublishedThreadIds =
+      filter.mode === "all"
+        ? []
+        : [...(yield* readPublishedThreads)].filter(
+            (threadId) => !agentActivityFilterIncludes(filter, environmentId, threadId),
+          );
+    const activeThreadIds = [
+      ...new Set([
+        ...resolveAgentAwarenessRelayActiveThreadIds({
+          environmentId,
+          startedAt,
+          projects: projectSnapshot.projects,
+          threads: [
+            ...activitySnapshot.threads,
+            ...liveChildren.filter((thread) => thread !== null),
+          ],
+        }),
+        ...excludedPublishedThreadIds,
+      ]),
+    ];
     if (activeThreadIds.length === 0) {
       yield* Effect.logDebug("agent activity snapshot has no publishable threads");
       return "published" as const;
@@ -994,8 +1148,52 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const validateActivityFilter: AgentAwarenessRelay["Service"]["validateActivityFilter"] =
+    Effect.fn("AgentAwarenessRelay.validateActivityFilter")(function* (filter) {
+      if (filter.mode !== "selected") return filter;
+      const environmentId = yield* serverEnvironment.getEnvironmentId;
+      const unique = [
+        ...new Map(
+          filter.threads.map((thread) => [
+            `${thread.environmentId}\u0000${thread.threadId}`,
+            thread,
+          ]),
+        ).values(),
+      ];
+      for (const selected of unique) {
+        if (selected.environmentId !== environmentId) {
+          return yield* new AgentActivityFilterInvalidError({
+            threadId: selected.threadId,
+            reason: "other-environment",
+          });
+        }
+        const thread = yield* readAwarenessThread(selected.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AgentActivityFilterThreadReadError({ threadId: selected.threadId, cause }),
+          ),
+        );
+        const reason =
+          thread === null
+            ? "not-found"
+            : thread.archivedAt !== null
+              ? "archived"
+              : !isListedThreadLineage(thread.lineage)
+                ? "not-top-level"
+                : null;
+        if (reason !== null) {
+          return yield* new AgentActivityFilterInvalidError({
+            threadId: selected.threadId,
+            reason,
+          });
+        }
+      }
+      return { mode: "selected" as const, threads: unique };
+    });
+
   return AgentAwarenessRelay.of({
     publishThread,
+    validateActivityFilter,
     drain: worker.drain,
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);

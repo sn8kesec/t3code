@@ -1,3 +1,4 @@
+import { AgentActivityFilter, ThreadId } from "@t3tools/contracts";
 import {
   RelayManagedEndpointOrigin,
   RelayManagedEndpointRuntimeConfig,
@@ -16,6 +17,9 @@ export const RELAY_URL_SECRET = "cloud-relay-url";
 export const RELAY_ISSUER_SECRET = "cloud-relay-issuer";
 export const RELAY_ENVIRONMENT_CREDENTIAL_SECRET = "cloud-relay-environment-credential";
 export const PUBLISH_AGENT_ACTIVITY_SECRET = "cloud-publish-agent-activity";
+// Unlink keeps both, so relinking never widens a restricted host or forgets rows to clear.
+export const AGENT_ACTIVITY_FILTER_SECRET = "cloud-agent-activity-filter";
+export const AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET = "cloud-agent-activity-published-threads";
 export const HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET = "cloud-hold-webhooks-while-offline";
 export const CLOUD_LINK_REVOKED = "cloud-link-revoked";
 
@@ -39,6 +43,72 @@ export const encodeConfirmedOriginJson = Schema.encodeEffect(
 export const decodeConfirmedOrigin = Schema.decodeUnknownOption(
   Schema.fromJsonString(ManagedEndpointConfirmedOrigin),
 );
+
+const StoredAgentActivityFilter = Schema.fromJsonString(
+  Schema.Struct({ version: Schema.Literal(1), filter: AgentActivityFilter }),
+);
+const decodeStoredAgentActivityFilter = Schema.decodeUnknownOption(StoredAgentActivityFilter);
+const encodeStoredAgentActivityFilterJson = Schema.encodeSync(StoredAgentActivityFilter);
+export const encodeStoredAgentActivityFilter = (filter: AgentActivityFilter): Uint8Array =>
+  new TextEncoder().encode(encodeStoredAgentActivityFilterJson({ version: 1, filter }));
+
+const AGENT_ACTIVITY_FILTER_ALL: AgentActivityFilter = { mode: "all" };
+const AGENT_ACTIVITY_FILTER_NONE: AgentActivityFilter = { mode: "none" };
+
+/** Only a legacy host without the secret publishes everything; a bad value publishes nothing. */
+export function decodeAgentActivityFilter(stored: Option.Option<Uint8Array>): AgentActivityFilter {
+  if (Option.isNone(stored)) return AGENT_ACTIVITY_FILTER_ALL;
+  return Option.match(decodeStoredAgentActivityFilter(new TextDecoder().decode(stored.value)), {
+    onNone: () => AGENT_ACTIVITY_FILTER_NONE,
+    onSome: (value) => value.filter,
+  });
+}
+
+export const readAgentActivityFilter = (
+  secrets: ServerSecretStore.ServerSecretStore["Service"],
+): Effect.Effect<AgentActivityFilter> =>
+  secrets.get(AGENT_ACTIVITY_FILTER_SECRET).pipe(
+    Effect.map(decodeAgentActivityFilter),
+    Effect.orElseSucceed(() => AGENT_ACTIVITY_FILTER_NONE),
+  );
+
+export function agentActivityFilterIncludes(
+  filter: AgentActivityFilter,
+  environmentId: string,
+  threadId: ThreadId,
+): boolean {
+  switch (filter.mode) {
+    case "all":
+      return true;
+    case "none":
+      return false;
+    case "selected":
+      return filter.threads.some(
+        (thread) => thread.environmentId === environmentId && thread.threadId === threadId,
+      );
+  }
+}
+
+export function describeAgentActivityFilter(filter: AgentActivityFilter): string {
+  switch (filter.mode) {
+    case "all":
+      return "all threads";
+    case "none":
+      return "none";
+    case "selected":
+      return `selected threads (${filter.threads.length})`;
+  }
+}
+
+const StoredPublishedThreads = Schema.fromJsonString(
+  Schema.Struct({ version: Schema.Literal(1), threadIds: Schema.Array(ThreadId) }),
+);
+export const decodeStoredPublishedThreads = Schema.decodeUnknownOption(StoredPublishedThreads);
+const encodeStoredPublishedThreadsJson = Schema.encodeSync(StoredPublishedThreads);
+export const encodeStoredPublishedThreads = (threadIds: Iterable<ThreadId>): Uint8Array =>
+  new TextEncoder().encode(
+    encodeStoredPublishedThreadsJson({ version: 1, threadIds: [...threadIds] }),
+  );
 
 export function isAgentActivityPublishingEnabledValue(value: string | null): boolean {
   return value === "true";

@@ -1,4 +1,5 @@
 import {
+  type AgentActivityFilter,
   AuthRelayReadScope,
   AuthRelayWriteScope,
   type EnvironmentConnectReachability,
@@ -39,6 +40,9 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  AGENT_ACTIVITY_FILTER_SECRET,
+  decodeAgentActivityFilter,
+  describeAgentActivityFilter,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -153,6 +157,7 @@ interface CloudCliStatus {
   readonly cloudUserId: string | null;
   readonly relayUrl: string | null;
   readonly publishAgentActivity: boolean;
+  readonly agentActivityFilter: AgentActivityFilter;
   readonly relayClient: RelayClient.RelayClientStatus;
   readonly linkMode: CliState.CliDesiredLinkMode;
   /** `null` when no server answered the live check, or none ran because no tunnel is wanted. */
@@ -222,6 +227,7 @@ function formatCloudStatus(
     `  Environment link: ${provisioned}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
+    `  Agent activity filter: ${describeAgentActivityFilter(status.agentActivityFilter)}`,
     ...formatRelayClientStatus(status.relayClient),
     ...(!status.desired
       ? []
@@ -688,6 +694,7 @@ const connectStatusCommand = Command.make("status", {
           cloudUserId,
           relayUrl,
           publishAgentActivity,
+          agentActivityFilter,
           revoked,
           executable,
           linkMode,
@@ -700,6 +707,7 @@ const connectStatusCommand = Command.make("status", {
             secrets.get(CLOUD_LINKED_USER_ID),
             secrets.get(RELAY_URL_SECRET),
             secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
+            secrets.get(AGENT_ACTIVITY_FILTER_SECRET),
             secrets.get(CLOUD_LINK_REVOKED),
             relayClient.resolve,
             CliState.readCliDesiredLinkMode,
@@ -723,6 +731,7 @@ const connectStatusCommand = Command.make("status", {
           publishAgentActivity: isAgentActivityPublishingEnabledValue(
             Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
           ),
+          agentActivityFilter: decodeAgentActivityFilter(agentActivityFilter),
           relayClient: executable,
           linkMode,
           reachability,

@@ -50,6 +50,7 @@ import {
 import {
   DpopFailureReason,
   AuthSessionId,
+  EnvironmentId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -547,6 +548,23 @@ export function connectReachabilityHelpUrl(cause: EnvironmentConnectReachability
   return t3ConnectTroubleshootingUrl(REACHABILITY_SECTION[cause]);
 }
 
+export const AgentActivityFilterThread = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+export type AgentActivityFilterThread = typeof AgentActivityFilterThread.Type;
+
+/** Which top-level threads this host publishes to mobile alerts, widgets and live activity. */
+export const AgentActivityFilter = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal("all") }),
+  Schema.Struct({ mode: Schema.Literal("none") }),
+  Schema.Struct({
+    mode: Schema.Literal("selected"),
+    threads: Schema.Array(AgentActivityFilterThread),
+  }),
+]);
+export type AgentActivityFilter = typeof AgentActivityFilter.Type;
+
 export const EnvironmentCloudLinkStateResult = Schema.Struct({
   linked: Schema.Boolean,
   cloudUserId: Schema.NullOr(Schema.String),
@@ -554,6 +572,8 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
   relayIssuer: Schema.NullOr(Schema.String),
   managedTunnelActive: Schema.optional(Schema.Boolean),
   publishAgentActivity: Schema.Boolean,
+  /** Older servers omit it and publish every thread. */
+  agentActivityFilter: Schema.optional(AgentActivityFilter),
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
   linkRevoked: Schema.optional(Schema.Boolean),
   /** The latest check the server ran on its own, absent until one finishes. */
@@ -566,7 +586,9 @@ export const EnvironmentCloudLinkStateResult = Schema.Struct({
 export type EnvironmentCloudLinkStateResult = typeof EnvironmentCloudLinkStateResult.Type;
 
 export const EnvironmentCloudPreferencesRequest = Schema.Struct({
-  publishAgentActivity: Schema.Boolean,
+  publishAgentActivity: Schema.optional(Schema.Boolean),
+  /** Older servers drop it, so clients send it only to servers whose link state reports one. */
+  agentActivityFilter: Schema.optional(AgentActivityFilter),
   holdWebhooksWhileOffline: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentCloudPreferencesRequest = typeof EnvironmentCloudPreferencesRequest.Type;
