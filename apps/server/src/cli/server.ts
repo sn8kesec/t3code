@@ -41,7 +41,7 @@ const runServerCommand = Effect.fnUntraced(function* (
   ).pipe(
     // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
     Effect.ensuring(
-      DatabaseMaintenance.runRequestedReclaim(config.dbPath).pipe(
+      DatabaseMaintenance.runRequestedReclaim(config).pipe(
         Effect.provide(DatabaseMaintenance.layer),
       ),
     ),
