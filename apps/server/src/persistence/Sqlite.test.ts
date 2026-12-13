@@ -19,6 +19,7 @@ import { vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -181,15 +182,26 @@ it.effect("names a database file that is not SQLite", () => {
   );
 });
 
-const ownT3Home = Effect.fn(function* () {
-  const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+/** Owns the home as a running server would; `validated` also records that it checked the database. */
+const ownT3Home = Effect.fn(function* ({ validated }: { readonly validated: boolean }) {
+  const config = yield* ServerConfig.ServerConfig;
   // An empty home, so no boot service installed on this machine is read.
   const home = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-  yield* ServerOwnership.acquireServerOwnership(serverRuntimeStatePath).pipe(
+  const ownership = yield* ServerOwnership.acquireServerOwnership(
+    config.serverRuntimeStatePath,
+  ).pipe(
     Effect.provide(ProcessRunner.layer),
     Effect.provideService(HostProcess.HomeDirectory, home),
     Effect.provideService(HostProcess.Environment, {}),
   );
+  yield* ownership.publish(yield* makePersistedServerRuntimeState({ config, port: 1 }));
+  if (!validated) return;
+  const dbPath = NodePath.join(
+    NodeFS.realpathSync(NodePath.dirname(config.dbPath)),
+    NodePath.basename(config.dbPath),
+  );
+  const { dev, ino } = NodeFS.statSync(dbPath, { bigint: true });
+  yield* ownership.recordValidatedDatabase({ path: dbPath, dev: String(dev), ino: String(ino) });
 });
 
 const migrateTo = (toMigrationInclusive?: number) =>
@@ -218,7 +230,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     Effect.gen(function* () {
       const recorded = Math.max(...migrationManifest.map(([id]) => id)) - 1;
       yield* migrateTo(recorded);
-      yield* ownT3Home();
+      yield* ownT3Home({ validated: true });
 
       const opened = yield* Effect.void.pipe(
         Effect.provide(SqlitePersistence.layerCliConfig),
@@ -233,12 +245,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 
-  it.effect("opens a current T3 home while a running server owns it", () =>
+  it.effect("opens a current T3 home once its running server has recorded checking it", () =>
     Effect.gen(function* () {
       yield* migrateTo();
-      yield* ownT3Home();
+      yield* ownT3Home({ validated: true });
 
       yield* Effect.void.pipe(Effect.provide(SqlitePersistence.layerCliConfig));
+    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
+
+  it.effect("refuses a T3 home whose owner has not recorded checking its database", () =>
+    Effect.gen(function* () {
+      yield* migrateTo();
+      yield* ownT3Home({ validated: false });
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const before = NodeFS.readFileSync(dbPath);
+
+      const opened = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+        Effect.flip,
+      );
+
+      assert.instanceOf(opened, SqlitePersistence.DatabaseNotValidatedError);
+      assert.deepEqual(NodeFS.readFileSync(dbPath), before);
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });

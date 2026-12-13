@@ -2,14 +2,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
+
 import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
-import { initializeV2Database } from "./initializeV2Database.ts";
+import * as DatabaseGuard from "./DatabaseGuard.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -23,22 +26,6 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
     return `Another T3 Code process, usually a running server, owns ${this.stateDir}, and this CLI would change its database schema. Use the \`t3\` that matches the running server, or stop that server, then retry. The database was not changed.`;
   }
 }
-
-// SQLITE_CORRUPT and SQLITE_NOTADB; node:sqlite reports extended codes whose low byte is the primary code.
-const DAMAGED_SQLITE_CODES = new Set([11, 26]);
-
-const isDamagedDatabase = (error: SqlError.SqlError): boolean => {
-  const seen = new Set<unknown>();
-  let cause: unknown = error.cause;
-  while (Predicate.isObject(cause) && !seen.has(cause)) {
-    seen.add(cause);
-    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) {
-      return true;
-    }
-    cause = cause.cause;
-  }
-  return false;
-};
 
 // Keeps the SqlError type so callers' error channels do not change; the original stays as the cause.
 const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
@@ -123,7 +110,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
         Layer.effect(
           SqlClient.SqlClient,
           Effect.fail(
-            SqlError.isSqlError(error) && isDamagedDatabase(error)
+            SqlError.isSqlError(error) && DatabaseGuard.isDamagedDatabase(error)
               ? damagedDatabaseError(dbPath, error)
               : error,
           ),
@@ -139,20 +126,58 @@ export const layerMemory = Layer.provideMerge(
   NodeSqliteClient.layer({ filename: ":memory:" }),
 );
 
-const makeLayerConfig = <E, R>(
-  fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,
-) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const { dbPath } = yield* ServerConfig.ServerConfig;
-      yield* initializeV2Database(dbPath);
-      return fromPath(dbPath);
-    }),
-  );
+/** For the process that holds ownership and has run the guard: opens only what the guard passed. */
+export const layerConfig = Layer.unwrap(
+  Effect.gen(function* () {
+    const guarded = yield* DatabaseGuard.GuardedDatabase;
+    yield* guarded.prepareOpen;
+    return Layer.effectDiscard(guarded.recordOpened).pipe(
+      Layer.provideMerge(layerFromPath(guarded.dbPath)),
+    );
+  }),
+);
 
-export const layerConfig = makeLayerConfig(layerFromPath);
+export class DatabaseNotValidatedError extends Schema.TaggedError<DatabaseNotValidatedError>()(
+  "DatabaseNotValidatedError",
+  { stateDir: Schema.String },
+) {
+  override get message(): string {
+    return `Another T3 Code process owns ${this.stateDir} and has not recorded that it checked this database; a server may still be starting, or another command may be running. Retry once it has started or finished. The database was not changed.`;
+  }
+}
 
-/** For CLI commands: pending migrations run only while no server owns the T3 home. */
-export const layerCliConfig = makeLayerConfig(
-  makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner())),
+/**
+ * For CLI commands. With no server running, the CLI takes ownership, runs the guard and keeps
+ * ownership until its open has finished; a second CLI meanwhile fails with
+ * `DatabaseNotValidatedError`. A running server's database is opened only once that server has
+ * recorded checking this very file, and pending migrations still run only with no server running.
+ */
+export const layerCliConfig = Layer.effectContext(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const layerScope = yield* Effect.scope;
+    const lockScope = yield* Scope.make();
+    const held = yield* ServerOwnership.holdServerOwnershipLock(config.serverRuntimeStatePath).pipe(
+      Scope.provide(lockScope),
+      Effect.asSome,
+      Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeedNone }),
+    );
+    if (Option.isSome(held)) {
+      return yield* Effect.gen(function* () {
+        const guarded = yield* DatabaseGuard.guardDatabase(config.dbPath, held.value);
+        yield* guarded.prepareOpen;
+        return yield* Layer.buildWithScope(layerFromPath(guarded.dbPath), layerScope);
+      }).pipe(Effect.ensuring(Scope.close(lockScope, Exit.void)));
+    }
+    const stateDir = (yield* Path.Path).dirname(config.serverRuntimeStatePath);
+    const validated = yield* DatabaseGuard.ownerValidatedDatabase(
+      config.dbPath,
+      config.serverRuntimeStatePath,
+    );
+    if (!validated) return yield* new DatabaseNotValidatedError({ stateDir });
+    return yield* Layer.buildWithScope(
+      makeLayerFromPath(() => makeLayerSetup(runMigrationsAsOwner()))(config.dbPath),
+      layerScope,
+    );
+  }),
 );

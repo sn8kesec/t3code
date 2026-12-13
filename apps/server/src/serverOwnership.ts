@@ -6,10 +6,12 @@ import * as NodeSqlite from "node:sqlite";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 
@@ -224,13 +226,29 @@ export const isServerOwnershipHeld = (statePath: string): boolean => {
   }
 };
 
+export type ValidatedDatabaseRecord = NonNullable<PersistedServerRuntimeState["validatedDatabase"]>;
+
+/** Returned only while this process holds the ownership lock, for work that must run under it. */
+export interface HeldOwnership {
+  readonly stateDir: string;
+  /** Tells later CLI commands that this owner checked its database before opening it. */
+  readonly recordValidatedDatabase: (record: ValidatedDatabaseRecord) => Effect.Effect<void>;
+}
+
+/** The ownership this process holds while a CLI command changes state locally. */
+export class CurrentOwnership extends Context.Service<CurrentOwnership, HeldOwnership>()(
+  "t3/serverOwnership/CurrentOwnership",
+) {}
+
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
 ) {
-  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
+  const stateDir = NodePath.dirname(statePath);
+  yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
     Effect.sync(() => db.close()),
   );
+  return { stateDir, recordValidatedDatabase: () => Effect.void } satisfies HeldOwnership;
 });
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
@@ -303,8 +321,32 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     );
   }).pipe(Effect.forkScoped);
 
-  return {
-    publish: (state: PersistedServerRuntimeState) =>
-      persistServerRuntimeState({ path: statePath, state: { ...state, ownerId } }),
+  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  let validatedDatabase: ValidatedDatabaseRecord | undefined;
+  let published: PersistedServerRuntimeState | undefined;
+  const publish = (state: PersistedServerRuntimeState) => {
+    published = state;
+    return persistServerRuntimeState({
+      path: statePath,
+      state: {
+        ...state,
+        ownerId,
+        ...(validatedDatabase === undefined ? {} : { validatedDatabase }),
+      },
+    });
   };
+  return {
+    stateDir,
+    publish,
+    recordValidatedDatabase: (record: ValidatedDatabaseRecord) =>
+      Effect.suspend(() => {
+        validatedDatabase = record;
+        return published === undefined ? Effect.void : publish(published);
+      }).pipe(
+        Effect.provide(services),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to record the validated database", { cause }),
+        ),
+      ),
+  } satisfies HeldOwnership & { readonly publish: unknown };
 });

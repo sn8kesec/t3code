@@ -104,7 +104,9 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
     ServerOwnership.acquireServerOwnership(serverRuntimeStatePath).pipe(
       Effect.provide(ProcessRunner.layer),
       Effect.catchTags({ ServerAlreadyRunningError: ifServerRuns }),
-      Effect.andThen(locally),
+      Effect.flatMap((ownership) =>
+        locally.pipe(Effect.provideService(ServerOwnership.CurrentOwnership, ownership)),
+      ),
       // The lock proves the recorded server is gone; drop its record once the change lands.
       Effect.tap(() => clearPersistedServerRuntimeState(serverRuntimeStatePath)),
       Effect.scoped,
