@@ -78,4 +78,28 @@ describe("clientPersistenceStorage", () => {
     expect(readBrowserClientSettings()).toEqual(settings);
     expect(write).not.toHaveBeenCalled();
   });
+
+  it("keeps notification overrides across a reload, and reads older settings without them", async () => {
+    const testWindow = getTestWindow();
+    const { writeBrowserClientSettings } = await import("./clientPersistenceStorage");
+    const notificationOverrides = {
+      projects: { "one\u0000project": "mute" as const },
+      threads: { "two\u0000project": "sound" as const },
+    };
+    writeBrowserClientSettings({ ...DEFAULT_CLIENT_SETTINGS, notificationOverrides });
+    vi.resetModules();
+    const reloaded = await import("./clientPersistenceStorage");
+    expect(reloaded.readBrowserClientSettings()?.notificationOverrides).toEqual(
+      notificationOverrides,
+    );
+
+    testWindow.localStorage.setItem(
+      "t3code:client-settings:v1",
+      JSON.stringify({ notificationMode: "sound" }),
+    );
+    expect(reloaded.readBrowserClientSettings()?.notificationOverrides).toEqual({
+      projects: {},
+      threads: {},
+    });
+  });
 });

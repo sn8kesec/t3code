@@ -6,14 +6,46 @@ import {
   type PullRequestReviewGuideResult,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { guideRunKey, useGuideRunStore } from "./guideRunStore";
 import { startGuideRunNotifications } from "./PullRequestGuideRunCoordinator";
 
 const guides = vi.hoisted(() => ({
   family: null as unknown as (key: string) => unknown,
+  settings: {
+    notificationMode: "off",
+    inAppNotificationsEnabled: false,
+    notificationOverrides: { projects: {}, threads: {} },
+  } as {
+    notificationMode: string;
+    inAppNotificationsEnabled: boolean;
+    notificationOverrides: { projects: Record<string, string>; threads: Record<string, string> };
+  },
+  settingsListeners: new Set<() => void>(),
+  sound: vi.fn(),
+  toast: vi.fn(),
+  closeToast: vi.fn(),
 }));
+vi.mock(import("~/hooks/useSettings"), async (original) => ({
+  ...(await original()),
+  getClientSettings: (() => guides.settings) as never,
+  subscribeClientSettings: ((listener: () => void) => {
+    guides.settingsListeners.add(listener);
+    return () => guides.settingsListeners.delete(listener);
+  }) as never,
+}));
+vi.mock(import("~/threadNotifications"), async (original) => ({
+  ...(await original()),
+  playNotificationSound: guides.sound,
+}));
+vi.mock(import("../../ui/toast"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    toastManager: { ...actual.toastManager, add: guides.toast, close: guides.closeToast } as never,
+  };
+});
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   return {
@@ -43,6 +75,15 @@ const idle = { guide: null, run: null } as unknown as PullRequestReviewGuideResu
 
 function setup() {
   useGuideRunStore.setState({ watches: {} });
+  guides.settings = {
+    notificationMode: "off",
+    inAppNotificationsEnabled: false,
+    notificationOverrides: { projects: {}, threads: {} },
+  };
+  guides.settingsListeners.clear();
+  guides.sound.mockReset();
+  guides.toast.mockClear();
+  guides.closeToast.mockReset();
   const registry = AtomRegistry.make();
   const refresh = vi.spyOn(registry, "refresh");
   const refreshed = () =>
@@ -119,4 +160,103 @@ it("does not report the previous run's failure when a Running answer starts a wa
   registry.set(atom, AsyncResult.success(idle));
   expect(useGuideRunStore.getState().watches[key]).toBe(undefined);
   stop();
+});
+
+class TestNotification extends EventTarget {
+  static permission = "granted";
+  static sent: TestNotification[] = [];
+  close = vi.fn();
+  constructor(readonly title: string) {
+    super();
+    TestNotification.sent.push(this);
+  }
+}
+
+describe("guide alerts follow the project's notification level", () => {
+  const ready = {
+    guide: { generatedAt: "2026-12-13T00:00:00.000Z" },
+    run: null,
+  } as unknown as PullRequestReviewGuideResult;
+  const projectEntry = `${environmentId}\u0000project-1`;
+
+  function settleGuide(input: {
+    readonly mode: string;
+    readonly project?: string;
+    readonly looking?: boolean;
+  }) {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers();
+    const app = setup();
+    TestNotification.sent = [];
+    guides.settings = {
+      ...guides.settings,
+      notificationMode: input.mode,
+      notificationOverrides: {
+        projects: input.project === undefined ? {} : { [projectEntry]: input.project },
+        threads: {},
+      },
+    };
+    const atom = guideAtom(`${environmentId}:1`);
+    app.registry.set(atom, AsyncResult.success(running));
+    app.watch(1);
+    // Unit tests have no DOM: the coordinator reads focus and whether the guide is on screen.
+    vi.stubGlobal("Notification", TestNotification);
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    vi.stubGlobal("document", {
+      visibilityState: "visible",
+      hasFocus: () => input.looking === true,
+      querySelector: () => null,
+    });
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    app.registry.set(atom, AsyncResult.success(ready));
+    return {
+      ...app,
+      changeSettings: (change: Partial<typeof guides.settings>) => {
+        guides.settings = { ...guides.settings, ...change };
+        for (const listener of guides.settingsListeners) listener();
+      },
+    };
+  }
+
+  it.each([
+    { project: undefined, mode: "notifications", sent: 1, sound: 0 },
+    { project: "mute", mode: "notifications", sent: 0, sound: 0 },
+    { project: "sound", mode: "notifications", sent: 0, sound: 1 },
+    { project: "notifications-and-sound", mode: "sound", sent: 1, sound: 1 },
+    { project: undefined, mode: "off", sent: 0, sound: 0 },
+    { project: "notifications-and-sound", mode: "off", sent: 0, sound: 0 },
+  ])(
+    "project $project under global $mode sends $sent notifications and $sound sounds",
+    ({ project, mode, sent, sound }) => {
+      // The project is never loaded here: a saved override applies by id alone.
+      const app = settleGuide(project === undefined ? { mode } : { mode, project });
+      expect(TestNotification.sent.map(({ title }) => title)).toEqual(
+        sent === 1 ? ["Review guide ready"] : [],
+      );
+      expect(guides.sound).toHaveBeenCalledTimes(sound);
+      app.stop();
+    },
+  );
+
+  it("global Off also silences the in-app banner while looking", () => {
+    const app = settleGuide({ mode: "off", looking: true });
+    expect(guides.toast).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it("closes the project's open notification and banner when the project is muted", () => {
+    const shown = settleGuide({ mode: "notifications" });
+    shown.changeSettings({
+      notificationOverrides: { projects: { [projectEntry]: "mute" }, threads: {} },
+    });
+    expect(TestNotification.sent[0]?.close).toHaveBeenCalled();
+    shown.stop();
+
+    guides.toast.mockReturnValueOnce("guide-toast");
+    const banner = settleGuide({ mode: "notifications", looking: true });
+    expect(guides.toast).toHaveBeenCalledTimes(1);
+    banner.changeSettings({ notificationMode: "off" });
+    expect(guides.closeToast).toHaveBeenCalledWith("guide-toast");
+    banner.stop();
+  });
 });

@@ -36,13 +36,24 @@ function fakeTimers(): Disposable {
 
 function harness() {
   const notify = vi.fn();
-  const gate = createThreadNotificationGate<string>(notify);
+  const held = {
+    captured: 0,
+    discarded: [] as number[],
+    delivered: [] as Array<number | undefined>,
+  };
+  const gate = createThreadNotificationGate<string, number>(
+    (key, kind, token) => {
+      held.delivered.push(token);
+      notify(key, kind);
+    },
+    { capture: () => ++held.captured, discard: (token) => held.discarded.push(token) },
+  );
   let prior: ThreadNotificationObservation | undefined;
   const observe = (next: ThreadNotificationObservation, options = visible) => {
     gate.observe("thread", prior, next, options);
     prior = next;
   };
-  return { gate, notify, observe };
+  return { gate, held, notify, observe };
 }
 
 describe("createThreadNotificationGate", () => {
@@ -175,7 +186,7 @@ describe("createThreadNotificationGate", () => {
 
   it("notifies a wake's completion once after the grace when no run follows, even across a pause", () => {
     using _timers = fakeTimers();
-    const { gate, notify, observe } = harness();
+    const { gate, held, notify, observe } = harness();
     observe(waking);
     observe(woke(1));
     gate.pause();
@@ -187,6 +198,8 @@ describe("createThreadNotificationGate", () => {
     expect(notify).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(notify.mock.calls).toEqual([["thread", "completion"]]);
+    // Eligibility was captured when the completion happened, not again after the pause.
+    expect(held.delivered).toEqual([1]);
     observe({ ...woke(1) });
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     expect(notify).toHaveBeenCalledTimes(1);
@@ -194,12 +207,13 @@ describe("createThreadNotificationGate", () => {
 
   it("drops a pending wake completion when the thread is snoozed", () => {
     using _timers = fakeTimers();
-    const { notify, observe } = harness();
+    const { held, notify, observe } = harness();
     observe(waking);
     observe(woke(1));
     observe({ ...woke(1) }, snoozed);
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     expect(notify).not.toHaveBeenCalled();
+    expect(held.discarded).toEqual([1]);
   });
 
   it("drops a pending wake completion when the thread is removed or the gate is cleared", () => {

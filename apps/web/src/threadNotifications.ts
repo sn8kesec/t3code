@@ -113,6 +113,17 @@ export function unlockNotificationAudio() {
   }
 }
 
+/** Unlocks from a gesture, then reports whether sound can play; a browser can keep it locked. */
+export async function prepareNotificationAudio(): Promise<boolean> {
+  unlockNotificationAudio();
+  await audioContext?.resume().catch(() => undefined);
+  return audioContext?.state === "running";
+}
+
+export function isNotificationAudioReady(): boolean {
+  return audioContext?.state === "running";
+}
+
 export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,

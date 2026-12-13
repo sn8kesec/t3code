@@ -1,16 +1,21 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import { threadNotificationTag } from "../threadNotifications";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
+  overrides: { projects: {}, threads: {} } as {
+    projects: Record<string, string>;
+    threads: Record<string, string>;
+  },
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
@@ -76,6 +81,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    notificationOverrides: state.overrides,
   })) as never,
 }));
 vi.mock(import("../threadNotifications"), async (original) => ({
@@ -112,6 +118,8 @@ class TestNotification extends EventTarget {
 
 const thread = {
   id: "thread",
+  projectId: "project",
+  lastErrorClass: null as string | null,
   title: "Test thread",
   archivedAt: null as string | null,
   hasPendingApprovals: false,
@@ -129,7 +137,8 @@ function toV2ThreadShell(input: typeof thread) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
-    projectId: "project",
+    projectId: input.projectId,
+    lastErrorClass: input.lastErrorClass,
     title: input.title,
     providerInstanceId: "codex",
     modelSelection: { instanceId: "codex", model: "gpt-5.4" },
@@ -199,6 +208,7 @@ function setup() {
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
+  state.overrides = { projects: {}, threads: {} };
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
@@ -466,4 +476,234 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+const completedAt = (second: number) => ({
+  latestTurn: {
+    turnId: `turn-${second}`,
+    state: "completed",
+    completedAt: `2026-09-13T07:00:${String(second).padStart(2, "0")}.000Z`,
+  },
+});
+const EVENTS = {
+  completion: completedAt(1),
+  failure: { latestTurn: { turnId: "turn", state: "error", completedAt: null } },
+  "usage limit": {
+    lastErrorClass: "usage_limit",
+    latestTurn: { turnId: "turn", state: "error", completedAt: null },
+  },
+  input: { hasPendingUserInput: true },
+  approval: { hasPendingApprovals: true },
+} satisfies Record<string, Partial<typeof thread>>;
+const TITLES = {
+  completion: "Thread completed",
+  failure: "Thread failed",
+  "usage limit": "Usage limit reached",
+  input: "Input needed",
+  approval: "Approval needed",
+};
+const threadEntry = (environmentId = "one", threadId = "thread") =>
+  `${environmentId}\u0000${threadId}`;
+const projectEntry = (environmentId = "one", projectId = "project") =>
+  `${environmentId}\u0000${projectId}`;
+const sentTitles = () => TestNotification.sent.map(({ title }) => title);
+
+describe("notification overrides", () => {
+  it.each([
+    { scope: "thread", level: "mute", os: false, sound: false },
+    { scope: "thread", level: "notifications", os: true, sound: false },
+    { scope: "thread", level: "sound", os: false, sound: true },
+    { scope: "thread", level: "notifications-and-sound", os: true, sound: true },
+    { scope: "project", level: "mute", os: false, sound: false },
+    { scope: "project", level: "notifications", os: true, sound: false },
+    { scope: "project", level: "sound", os: false, sound: true },
+    { scope: "project", level: "notifications-and-sound", os: true, sound: true },
+  ])(
+    "a $scope set to $level replaces both channels of the global mode, and global Off silences it",
+    async ({ scope, level, os, sound }) => {
+      await using app = setup();
+      state.mode = "notifications";
+      state.overrides =
+        scope === "thread"
+          ? { projects: {}, threads: { [threadEntry()]: level } }
+          : { projects: { [projectEntry()]: level }, threads: {} };
+      app.start();
+      state.shells.set("one", shell(EVENTS.approval));
+      expect(sentTitles()).toEqual(os ? ["Approval needed"] : []);
+      expect(state.sound).toHaveBeenCalledTimes(sound ? 1 : 0);
+
+      state.mode = "off";
+      app.changeSettings();
+      state.shells.set("one", shell({ ...EVENTS.approval, pendingRequestId: "request-2" }));
+      expect(sentTitles()).toEqual(os ? ["Approval needed"] : []);
+      expect(state.sound).toHaveBeenCalledTimes(sound ? 1 : 0);
+    },
+  );
+
+  it.each(Object.keys(EVENTS) as Array<keyof typeof EVENTS>)(
+    "routes a %s from the thread: its own level unmutes a muted project",
+    async (event) => {
+      await using app = setup();
+      state.mode = "sound";
+      state.overrides = {
+        projects: { [projectEntry()]: "mute" },
+        threads: { [threadEntry("one", "loud")]: "notifications" },
+      };
+      app.start();
+      state.shells.set("one", shell({}, { id: "loud" }));
+      state.shells.set("one", shell(EVENTS[event], { ...EVENTS[event], id: "loud" }));
+      expect(sentTitles()).toEqual([TITLES[event]]);
+      expect(TestNotification.sent[0]?.options.tag).toBe(
+        threadNotificationTag(EnvironmentId.make("one"), ThreadId.make("loud")),
+      );
+      expect(state.sound).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows banners only for levels with notifications, and global Off closes and stops them", async () => {
+    await using app = setup();
+    state.mode = "sound";
+    state.inApp = true;
+    focused = true;
+    state.overrides = {
+      projects: {},
+      threads: {
+        [threadEntry("one", "quiet")]: "sound",
+        [threadEntry("one", "shown")]: "notifications",
+      },
+    };
+    state.toast.mockReturnValueOnce("shown-toast");
+    app.start();
+    state.shells.set("one", shell({ id: "quiet" }, { id: "shown" }));
+    state.shells.set(
+      "one",
+      shell({ ...EVENTS.approval, id: "quiet" }, { ...EVENTS.approval, id: "shown" }),
+    );
+    expect(state.toast).toHaveBeenCalledTimes(1);
+    expect(state.toast.mock.calls[0]?.[0]).toMatchObject({ title: "Approval needed" });
+
+    state.mode = "off";
+    app.changeSettings();
+    expect(state.closeToast).toHaveBeenCalledWith("shown-toast");
+    state.shells.set(
+      "one",
+      shell(
+        { ...EVENTS.approval, id: "quiet" },
+        { ...EVENTS.approval, id: "shown", pendingRequestId: "r2" },
+      ),
+    );
+    expect(state.toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys overrides by environment and id, so renames keep them and moved threads inherit anew", async () => {
+    await using app = setup();
+    state.mode = "notifications";
+    state.overrides = {
+      projects: { [projectEntry("one", "muted")]: "mute" },
+      threads: { [threadEntry("two")]: "mute" },
+    };
+    app.start();
+    state.shells.set("one", shell({ ...EVENTS.approval, title: "Renamed" }));
+    state.shells.set("two", shell({ ...EVENTS.approval, title: "Renamed" }));
+    expect(sentTitles()).toEqual(["Approval needed"]);
+
+    state.shells.set("one", shell({ projectId: "muted" }));
+    state.shells.set(
+      "one",
+      shell({ ...EVENTS.approval, projectId: "muted", pendingRequestId: "r2" }),
+    );
+    expect(sentTitles()).toEqual(["Approval needed"]);
+  });
+
+  it("drops a held background completion muted and unmuted before delivery, and never replays it", async () => {
+    await using app = setup();
+    using _timers = fakeTimers();
+    state.mode = "notifications-and-sound";
+    app.start();
+    const waking = (turnId: string, turnState: string, completedAt: string | null) => ({
+      status: "live",
+      snapshot: Option.some({
+        threads: [
+          {
+            ...toV2ThreadShell({
+              ...thread,
+              latestTurn: { turnId, state: turnState, completedAt },
+            }),
+            latestRunBackgroundWake: true,
+          },
+        ],
+      }),
+    });
+    state.shells.set("one", waking("wake", "running", null));
+    state.shells.set("one", waking("wake", "completed", "2026-09-13T07:00:09.000Z"));
+
+    state.overrides = { projects: {}, threads: { [threadEntry()]: "mute" } };
+    app.changeSettings();
+    state.overrides = { projects: {}, threads: {} };
+    app.changeSettings();
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(sentTitles()).toEqual([]);
+    expect(state.sound).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(sentTitles()).toEqual([]);
+  });
+
+  it("drops a sound muted and unmuted while its audio decodes", async () => {
+    await using app = setup();
+    state.mode = "sound";
+    app.start();
+    state.shells.set("one", shell(EVENTS.approval));
+    const shouldPlay = state.sound.mock.calls[0]?.[1] as () => boolean;
+    expect(shouldPlay()).toBe(true);
+    state.overrides = { projects: { [projectEntry()]: "mute" }, threads: {} };
+    app.changeSettings();
+    state.overrides = { projects: {}, threads: {} };
+    app.changeSettings();
+    expect(shouldPlay()).toBe(false);
+  });
+
+  it("muting one scope closes only its alerts and badge entries", async () => {
+    await using app = setup();
+    state.mode = "notifications";
+    app.start();
+    state.shells.set("one", shell({}, { id: "other", projectId: "elsewhere" }));
+    state.shells.set(
+      "one",
+      shell(EVENTS.approval, { ...EVENTS.approval, id: "other", projectId: "elsewhere" }),
+    );
+    state.shells.set("two", shell(EVENTS.approval));
+    expect(state.badge).toHaveBeenLastCalledWith(3);
+    const [muted, other, elsewhere] = TestNotification.sent;
+
+    state.overrides = { projects: { [projectEntry()]: "mute" }, threads: {} };
+    app.changeSettings();
+    expect(muted!.close).toHaveBeenCalled();
+    expect(other!.close).not.toHaveBeenCalled();
+    expect(elsewhere!.close).not.toHaveBeenCalled();
+    expect(state.badge).toHaveBeenLastCalledWith(2);
+
+    // Unmuting brings nothing back.
+    state.overrides = { projects: {}, threads: {} };
+    app.changeSettings();
+    expect(TestNotification.sent).toHaveLength(3);
+    expect(state.badge).toHaveBeenLastCalledWith(2);
+  });
+
+  it("starts and stops audio unlock listeners when an override changes and the global mode does not", async () => {
+    await using app = setup();
+    state.mode = "notifications";
+    app.start();
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(state.unlock).not.toHaveBeenCalled();
+
+    state.overrides = { projects: {}, threads: { [threadEntry()]: "sound" } };
+    app.changeSettings();
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(state.unlock).toHaveBeenCalledTimes(1);
+
+    state.overrides = { projects: {}, threads: {} };
+    app.changeSettings();
+    document.dispatchEvent(new Event("pointerdown"));
+    expect(state.unlock).toHaveBeenCalledTimes(1);
+  });
 });

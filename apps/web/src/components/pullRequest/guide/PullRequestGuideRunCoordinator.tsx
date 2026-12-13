@@ -4,13 +4,14 @@ import type { PullRequestReviewGuideResult } from "@t3tools/contracts";
 import { CircleAlertIcon, CircleCheckIcon } from "lucide-react";
 import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 
-import { getClientSettings } from "~/hooks/useSettings";
-import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
+import { getClientSettings, subscribeClientSettings } from "~/hooks/useSettings";
 import {
-  hasDesktopNotifications,
-  hasNotificationSound,
-  playNotificationSound,
-} from "~/threadNotifications";
+  createNotificationEligibility,
+  type NotificationScope,
+  resolveNotificationMode,
+} from "~/notificationOverrides";
+import { observedPullRequestTitle, pullRequestEnvironment } from "~/state/pullRequests";
+import { playNotificationSound } from "~/threadNotifications";
 
 import { toastManager } from "../../ui/toast";
 import { readPullRequestListPreferences } from "../pullRequestListPreferences";
@@ -25,11 +26,39 @@ function isGuideShown(runKey: string): boolean {
   return document.querySelector(`[data-guide-shown="${CSS.escape(runKey)}"]`) !== null;
 }
 
+type ToastId = ReturnType<typeof toastManager.add>;
+
+/** Open guide alerts, kept so an override change can close the ones its project no longer allows. */
+interface GuideAlerts {
+  readonly eligibility: ReturnType<typeof createNotificationEligibility>;
+  readonly toasts: Map<ToastId, NotificationScope>;
+  readonly notifications: Map<Notification, NotificationScope>;
+}
+
 /** Polls every watched guide run and announces each one when it settles. App-lifetime. */
 export function startGuideRunNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
 ): () => void {
+  const alerts: GuideAlerts = {
+    eligibility: createNotificationEligibility(),
+    toasts: new Map(),
+    notifications: new Map(),
+  };
+  const unsubscribeSettings = subscribeClientSettings(() => {
+    alerts.eligibility.refresh();
+    const settings = getClientSettings();
+    for (const [toastId, scope] of alerts.toasts) {
+      if (resolveNotificationMode(settings, scope).banner) continue;
+      alerts.toasts.delete(toastId);
+      toastManager.close(toastId);
+    }
+    for (const [notification, scope] of alerts.notifications) {
+      if (resolveNotificationMode(settings, scope).os) continue;
+      alerts.notifications.delete(notification);
+      notification.close();
+    }
+  });
   const running = new Map<string, () => void>();
   const sync = (watches: Readonly<Record<string, GuideRunWatch>>) => {
     for (const [key, stop] of running) {
@@ -39,7 +68,7 @@ export function startGuideRunNotifications(
     }
     for (const [key, watch] of Object.entries(watches)) {
       if (running.has(key)) continue;
-      const stop = watchGuideRun(registry, router, key, watch);
+      const stop = watchGuideRun(registry, router, alerts, key, watch);
       // The first read can settle the run before it is recorded as running.
       if (useGuideRunStore.getState().watches[key] === watch) running.set(key, stop);
       else stop();
@@ -51,6 +80,7 @@ export function startGuideRunNotifications(
   });
   return () => {
     unsubscribe();
+    unsubscribeSettings();
     for (const stop of running.values()) stop();
     running.clear();
   };
@@ -59,6 +89,7 @@ export function startGuideRunNotifications(
 function watchGuideRun(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
+  alerts: GuideAlerts,
   runKey: string,
   watch: GuideRunWatch,
 ): () => void {
@@ -88,6 +119,13 @@ function watchGuideRun(
     }
     const store = useGuideRunStore.getState();
     store.settle(runKey);
+    // A saved project override applies by id even while the project itself is not loaded.
+    const scope: NotificationScope = {
+      environmentId: watch.environmentId,
+      projectId: watch.reference.projectId,
+    };
+    const hold = alerts.eligibility.hold(() => resolveNotificationMode(getClientSettings(), scope));
+    const channels = hold.current();
     const looking = document.visibilityState === "visible" && document.hasFocus();
     if (looking && isGuideShown(runKey)) return;
 
@@ -110,14 +148,22 @@ function watchGuideRun(
         },
       });
     };
-    const mode = getClientSettings().notificationMode;
-    if (hasNotificationSound(mode)) {
-      void playNotificationSound(failure === null ? "completion" : "input", () =>
-        hasNotificationSound(getClientSettings().notificationMode),
-      );
+    if (channels.sound) {
+      void Promise.resolve(
+        playNotificationSound(
+          failure === null ? "completion" : "input",
+          () => hold.current().sound,
+        ),
+      ).finally(hold.release);
+    } else {
+      hold.release();
     }
     if (looking) {
-      const toastId = toastManager.add({
+      if (!channels.banner) return;
+      const toastId: ToastId = toastManager.add({
+        onRemove: (): void => {
+          alerts.toasts.delete(toastId);
+        },
         type: failure === null ? "success" : "error",
         title,
         description: failure === null ? body : `${body}: ${failure}`,
@@ -138,17 +184,21 @@ function watchGuideRun(
           },
         },
       });
+      alerts.toasts.set(toastId, scope);
       return;
     }
     if (
-      !hasDesktopNotifications(mode) ||
+      !channels.os ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
       return;
     try {
       const notification = new Notification(title, { body, tag: `guide:${runKey}`, silent: true });
+      alerts.notifications.set(notification, scope);
+      notification.addEventListener("close", () => alerts.notifications.delete(notification));
       notification.addEventListener("click", () => {
+        alerts.notifications.delete(notification);
         notification.close();
         window.focus();
         open();

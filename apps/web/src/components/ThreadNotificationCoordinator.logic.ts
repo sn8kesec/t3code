@@ -36,30 +36,42 @@ export function isSnoozedForNotification(
   return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
 }
 
-export function createThreadNotificationGate<Key>(
-  notify: (key: Key, kind: ThreadNotificationKind) => void,
+/**
+ * `hold` captures what a held completion may use when it happens, so a later delivery can drop
+ * channels that lapsed in between; immediate notifications pass `undefined` and capture on delivery.
+ */
+export function createThreadNotificationGate<Key, Held = never>(
+  notify: (key: Key, kind: ThreadNotificationKind, held: Held | undefined) => void,
+  hold?: { readonly capture: (key: Key) => Held; readonly discard: (held: Held) => void },
 ) {
   // The newest completion already notified, or deliberately skipped.
   const handled = new Map<Key, number>();
   // Wake completions waiting out the grace, by completion time; no timer while paused.
   const releases = new Map<
     Key,
-    { readonly at: number; readonly timer: ReturnType<typeof setTimeout> | undefined }
+    {
+      readonly at: number;
+      readonly timer: ReturnType<typeof setTimeout> | undefined;
+      readonly held: Held | undefined;
+    }
   >();
-  const release = (key: Key, at: number) => {
+  const release = (key: Key, at: number, held = hold?.capture(key)) => {
     const timer = setTimeout(() => {
       releases.delete(key);
       handled.set(key, at);
-      notify(key, "completion");
+      notify(key, "completion", held);
     }, RELEASED_COMPLETION_GRACE_MS);
-    releases.set(key, { at, timer });
+    releases.set(key, { at, timer, held });
   };
   const skip = (key: Key, at: number | null) => {
     if (at !== null && at > (handled.get(key) ?? -Infinity)) handled.set(key, at);
   };
   const cancel = (key: Key) => {
-    clearTimeout(releases.get(key)?.timer);
+    const pending = releases.get(key);
+    if (!pending) return;
+    clearTimeout(pending.timer);
     releases.delete(key);
+    if (pending.held !== undefined) hold?.discard(pending.held);
   };
   // Attention keys with a request id seen since the thread last stopped needing attention.
   const attended = new Map<Key, Set<string>>();
@@ -90,7 +102,7 @@ export function createThreadNotificationGate<Key>(
       const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
       if (pending?.at === next.completedAt && !silenced) {
-        if (pending.timer === undefined) release(key, pending.at);
+        if (pending.timer === undefined) release(key, pending.at, pending.held);
         return;
       }
       cancel(key);
@@ -99,7 +111,7 @@ export function createThreadNotificationGate<Key>(
       const fresh = attend(key, prior, next);
       if (!prior || options.archived) return;
       if (fresh) {
-        notify(key, "input");
+        notify(key, "input", undefined);
         return;
       }
       const at = next.completedAt;
@@ -109,13 +121,13 @@ export function createThreadNotificationGate<Key>(
         return;
       }
       handled.set(key, at);
-      notify(key, "completion");
+      notify(key, "completion", undefined);
     },
     /** Stops grace timers while the snapshot is stale; the next observation restarts or drops them. */
     pause(): void {
-      for (const [key, { at, timer }] of releases) {
-        clearTimeout(timer);
-        releases.set(key, { at, timer: undefined });
+      for (const [key, pending] of releases) {
+        clearTimeout(pending.timer);
+        releases.set(key, { ...pending, timer: undefined });
       }
     },
     /** Forgets threads that left the snapshot. */
