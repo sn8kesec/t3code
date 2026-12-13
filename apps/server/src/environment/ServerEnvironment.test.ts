@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off - writes a WAL-mode store the way SQLite leaves one.
+import * as NodeSqlite from "node:sqlite";
+import * as NodePath from "node:path";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
@@ -17,6 +21,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -327,6 +332,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(second.capabilities.serverResolvedCommandContext).toBe(true);
       expect(second.capabilities.projectProviderInstanceOverrides).toBe(true);
       expect(second.capabilities.agentActivityPublishing).toBe(false);
+    }),
+  );
+
+  it.effect("describes the database without opening the store before the guarded open", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-server-environment-test-",
+      });
+      const { dbPath } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+      yield* fileSystem.makeDirectory(NodePath.dirname(dbPath), { recursive: true });
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      db.exec("PRAGMA journal_mode = WAL; CREATE TABLE kept (id INTEGER)");
+      db.close();
+      const before = yield* fileSystem.readDirectory(NodePath.dirname(dbPath));
+
+      const descriptor = yield* Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        return yield* serverEnvironment.getDescriptor;
+      }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
+
+      expect(descriptor.databaseMigration).toBe(BUILD_MIGRATION_HEAD);
+      const after = yield* fileSystem.readDirectory(NodePath.dirname(dbPath));
+      expect(after.filter((name) => name.startsWith("statev2"))).toEqual(
+        before.filter((name) => name.startsWith("statev2")),
+      );
     }),
   );
 

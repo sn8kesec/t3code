@@ -229,6 +229,18 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
     }),
   );
 
+  it.effect("restarts a WAL-mode store that was closed cleanly", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(storeIn(directory))));
+      assert.equal(NodeFS.readFileSync(storeIn(directory))[18], 2);
+      assert.isFalse(NodeFS.existsSync(`${storeIn(directory)}-wal`));
+      const before = fileState(directory);
+      assert.equal((yield* guardAndPrepare(directory)).kind, "current");
+      assert.deepEqual(fileState(directory), before);
+    }),
+  );
+
   it.effect.each<readonly [string, (directory: string) => void]>([
     ["an absent main file", () => {}],
     ["a zero-byte main file", (directory) => NodeFS.writeFileSync(storeIn(directory), "")],
