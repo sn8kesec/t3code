@@ -416,13 +416,18 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
       // A killed run's leftover goes on the next start.
       NodeFS.mkdirSync(NodePath.join(directory, `${DatabaseGuard.SNAPSHOT_PREFIX}abandoned`));
       let seen: ReadonlyArray<string> = [];
+      let modes: ReadonlyArray<number> = [];
       const recordSnapshots = () =>
         Effect.sync(() => {
           seen = snapshots();
+          modes = seen.map(
+            (entry) => NodeFS.statSync(NodePath.join(directory, entry)).mode & 0o777,
+          );
         });
 
       yield* guardAndPrepare(directory, { afterSnapshot: recordSnapshots });
       assert.lengthOf(seen, 1);
+      assert.deepEqual(modes, [0o700]);
       assert.deepEqual(snapshots(), []);
 
       const db = new NodeSqlite.DatabaseSync(storeIn(directory));
