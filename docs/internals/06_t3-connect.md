@@ -36,6 +36,11 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   under a different key until unlinked, resolves endpoints only from its own managed allocations,
   and never follows redirects on health or mint requests.
 
+## Agent activity filter
+
+The relay fans one state per thread out to every device of the linked user, so the host is the only place a thread can be filtered, and a filter covers alerts, widgets and live activity together. Excluding a thread does not clear its existing relay row: the host sends a content-free removal (`state: null`), which is the only publish allowed past the filter. The host keeps a durable list of threads whose live state may have reached the relay, so removals still happen after a restart, a timed-out publish, or archiving
+([`AgentAwarenessRelay.ts`](../../apps/server/src/relay/AgentAwarenessRelay.ts)). Unlink keeps the filter, so relinking never widens a restricted host.
+
 ## Link, allocation, and tunnel lifetimes
 
 - CLI authorization, desired exposure, and a running connector have separate lifetimes: linking can
