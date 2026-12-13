@@ -47,8 +47,13 @@ const ICONS: Record<string, LucideIcon> = {
   trash: Trash2Icon,
 };
 
-// The palette has its own rows for these, and no inline title editor for rename.
-const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
+// The palette has its own rows for these, and no inline title editor for rename. Notification
+// levels are left to the thread menus for now.
+const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
+  "rename",
+  "project-settings",
+  "notifications",
+]);
 
 const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   settle: "thread.settle",

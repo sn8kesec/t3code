@@ -56,7 +56,11 @@ import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { useClientSettings } from "./useSettings";
+import {
+  applyThreadNotificationChoice,
+  threadNotificationMenuState,
+} from "../notificationOverrideActions";
+import { getClientSettings, useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
 function failureToast(title: string, error: unknown) {
@@ -160,6 +164,10 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest,
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      notifications: threadNotificationMenuState(getClientSettings(), {
+        ...threadRef,
+        projectId: thread.projectId,
+      }),
     });
     const canRepair =
       configLoaded &&
@@ -180,6 +188,7 @@ export function useThreadActionMenu(input: {
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
+      if (applyThreadNotificationChoice(action, threadRef)) return;
       if (action.startsWith("reattach:")) {
         const destination = destinations.find((project) => `reattach:${project.id}` === action);
         if (!destination) return;

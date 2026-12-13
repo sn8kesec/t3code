@@ -159,7 +159,14 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
+import {
+  applyProjectNotificationChoice,
+  applyThreadNotificationChoice,
+  projectNotificationMenuState,
+  threadNotificationMenuState,
+} from "../notificationOverrideActions";
+import { buildNotificationOverrideMenuItem } from "./notificationOverrideMenu.logic";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -1385,6 +1392,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt("Pin project"), icon: "pin" },
                   ]
                 : []),
+              buildNotificationOverrideMenuItem(
+                projectNotificationMenuState(
+                  getClientSettings(),
+                  scopeProjectRef(group.environmentId, group.id),
+                  group.memberProjectRefs,
+                ),
+              ),
               { id: "project-settings", label: gt("Project settings"), icon: "settings" },
               ...(projectSort === "manual"
                 ? [{ id: "reset-project-order", label: gt("Reset project order") }]
@@ -1397,7 +1411,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             source,
           ),
         );
-        if (clicked._tag === "Failure") return;
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (
+          applyProjectNotificationChoice(clicked.value, [
+            scopeProjectRef(group.environmentId, group.id),
+            ...group.memberProjectRefs,
+          ])
+        )
+          return;
         switch (clicked.value) {
           case "new-thread":
             startThreadInProjectFolder(group);
@@ -2931,6 +2952,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               canRename: !fromSearch,
+              notifications: threadNotificationMenuState(getClientSettings(), {
+                ...threadRef,
+                projectId: thread.projectId,
+              }),
               supports: {
                 settlement: configLoaded,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -2945,6 +2970,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (applyThreadNotificationChoice(clicked.value, threadRef)) return;
         if (
           threadActionRequiresOperate(clicked.value) &&
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value))

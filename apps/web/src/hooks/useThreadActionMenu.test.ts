@@ -121,6 +121,10 @@ vi.mock("./useSettings", () => ({
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
     }),
+  getClientSettings: () => ({
+    notificationMode: "notifications",
+    notificationOverrides: { projects: {}, threads: {} },
+  }),
 }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,

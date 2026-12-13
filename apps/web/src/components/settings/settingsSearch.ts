@@ -794,6 +794,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
+    id: "notification-overrides",
+    title: msg("Project and thread notifications"),
+    to: "/settings/general",
+    searchTerms: [msg("notification override mute project thread sound reset")],
+  },
+  {
     id: "language",
     title: msg("Language"),
     to: "/settings/general",

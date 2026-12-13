@@ -3,6 +3,12 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import {
+  buildNotificationOverrideMenuItem,
+  isNotificationOverrideMenuId,
+  type NotificationOverrideMenuId,
+  type NotificationOverrideMenuState,
+} from "./notificationOverrideMenu.logic";
 
 export type ThreadActionMenuId =
   | "find"
@@ -32,7 +38,8 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
-  | "delete";
+  | "delete"
+  | NotificationOverrideMenuId;
 
 export type DraftActionMenuId =
   | "copy"
@@ -129,10 +136,13 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** This device's alert level for the thread; omitted where the menu has no such entry. */
+  readonly notifications?: NotificationOverrideMenuState;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (isNotificationOverrideMenuId(action)) return false;
   return ![
     "find",
     "new-thread-on-branch",
@@ -292,6 +302,9 @@ export function buildThreadActionMenuItems(
             ],
           },
         ]
+      : []),
+    ...(state.notifications
+      ? [buildNotificationOverrideMenuItem(state.notifications, resolve)]
       : []),
     {
       id: "copy",
