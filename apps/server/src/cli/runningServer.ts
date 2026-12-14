@@ -2,6 +2,7 @@ import { type AuthEnvironmentScope, EnvironmentHttpApi } from "@t3tools/contract
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -87,13 +88,25 @@ const isUnanswered = (cause: unknown) =>
 /**
  * Makes a change through the running server, so the server applies it and its clients see it.
  * With no server, makes it locally while holding the ownership lock, so none starts midway.
+ * `auth` signs the CLI in to the server. It is built only for that attempt and released before a
+ * local change, so a store it opens is closed again before the change guards and opens it.
  */
-export const changeState = Effect.fn("RunningServer.changeState")(function* <A, E, R, E2, R2>({
+export const changeState = Effect.fn("RunningServer.changeState")(function* <
+  A,
+  E,
+  R,
+  E2,
+  R2,
+  EA,
+  RA,
+>({
   scopes,
+  auth,
   viaServer,
   locally,
 }: {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly auth: Layer.Layer<EnvironmentAuth.EnvironmentAuth, EA, RA>;
   readonly viaServer: (client: ServerClient) => Effect.Effect<A, E, R>;
   readonly locally: Effect.Effect<A, E2, R2>;
 }) {
@@ -126,6 +139,7 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
     Effect.flatMap(viaServer),
     Effect.timeout(REQUEST_TIMEOUT),
     Effect.scoped,
+    Effect.provide(auth),
     // A refused connection reached no server, so the lock decides whether one still runs.
     Effect.catchIf(neverConnected, (cause) =>
       changeLocally(() => Effect.fail(new RunningServerUnreachableError({ origin, cause }))),

@@ -113,9 +113,26 @@ const startDrivenWriter = (databasePath: string) =>
       }),
   ).pipe(
     Effect.map((child) => ({
+      // Fails as soon as the writer exits or a pipe breaks, so a lost writer cannot hang a check.
       commit: Effect.callback<void>((resume) => {
-        child.stdout?.once("data", () => resume(Effect.void));
+        const settle = (outcome: Effect.Effect<void>) => {
+          child.stdout?.off("data", committed);
+          child.stdout?.off("error", broke);
+          child.stdin?.off("error", broke);
+          child.off("exit", exited);
+          resume(outcome);
+        };
+        const committed = () => settle(Effect.void);
+        const broke = (error: Error) => settle(Effect.die(error));
+        const exited = (code: number | null) =>
+          settle(Effect.die(new Error(`The writer exited with ${code}`)));
+        if (child.exitCode !== null || child.signalCode !== null) return exited(child.exitCode);
+        child.stdout?.once("data", committed);
+        child.stdout?.once("error", broke);
+        child.stdin?.once("error", broke);
+        child.once("exit", exited);
         child.stdin?.write("commit\n");
+        return Effect.sync(() => settle(Effect.interrupt));
       }),
     })),
   );
@@ -385,8 +402,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer))("service pr
           },
         });
         const elapsed = (yield* Clock.currentTimeMillis) - started;
-        // @effect-diagnostics-next-line globalConsoleInEffect:off -- Effect logs are dropped in tests; this shows what the guard saw on a coarse-timestamp filesystem.
-        console.info("Store identities around each write in a check window", windows);
         expect(windows).toHaveLength(5);
         for (const window of windows) {
           expect(window.after, JSON.stringify(windows)).not.toEqual(window.before);

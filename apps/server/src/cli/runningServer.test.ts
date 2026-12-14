@@ -61,6 +61,7 @@ const changeWithLockHeld = Effect.fn("test.changeWithLockHeld")(function* () {
   let ranLocally = false;
   const failure = yield* RunningServer.changeState({
     scopes: [],
+    auth: environmentAuth,
     viaServer: (client) =>
       client.auth
         .revokePairingLink({ headers: {}, payload: { id: "cli-test" } })

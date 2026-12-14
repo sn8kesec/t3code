@@ -53,10 +53,12 @@ interface ObservedProcess {
 const DARWIN_PS_LINE = /^\s*(\d+)\s+(\S+)\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(.*)$/;
 
 // A sandbox can refuse the spawn itself: Node then throws EPERM from spawn() instead of emitting
-// "error", and the spawner raises the throw as a defect.
+// "error", and the spawner raises the throw as a defect. Node names the syscall "spawn" or
+// "spawn <file>".
 const isSpawnRefused = (defect: unknown) =>
   Predicate.hasProperty(defect, "syscall") &&
-  defect.syscall === "spawn" &&
+  Predicate.isString(defect.syscall) &&
+  /^spawn(?: |$)/.test(defect.syscall) &&
   Predicate.hasProperty(defect, "code") &&
   defect.code === "EPERM";
 

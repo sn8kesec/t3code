@@ -40,7 +40,6 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { discoverFolders, mergeProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { type CliAuthLocationFlags, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
-import * as ServerOwnership from "../serverOwnership.ts";
 import * as RunningServer from "./runningServer.ts";
 
 type ProjectMutationTarget = {
@@ -236,12 +235,10 @@ const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.lay
         Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layer)),
       ),
     ),
+    // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
+    Layer.provideMerge(SqlitePersistence.layerConfig),
+    Layer.provide(DatabaseGuard.layerCurrentOwnership),
   );
-
-// Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
-const layerGuardedDatabase = SqlitePersistence.layerConfig.pipe(
-  Layer.provide(DatabaseGuard.layerCurrentOwnership),
-);
 
 const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   "normalizeWorkspaceRootForProjectCommand",
@@ -358,6 +355,9 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
   return yield* Effect.gen(function* () {
     const output = yield* RunningServer.changeState({
       scopes: AuthStandardClientScopes,
+      auth: EnvironmentAuth.layerRuntime.pipe(
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+      ),
       viaServer: Effect.fn("project.viaServer")(function* (client) {
         return yield* run({
           snapshot: yield* client.projects.snapshot({ headers: {} }),
@@ -370,32 +370,20 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
       locally: Effect.promise(() => import("../orchestration-v2/runtimeLayer.ts")).pipe(
         Effect.flatMap(({ layerProjectService }) =>
           Effect.gen(function* () {
-            const mutate = Effect.gen(function* () {
-              const projects = yield* ProjectService.ProjectService;
-              return yield* run({
-                snapshot: yield* projects.snapshot,
-                dispatch: (command) =>
-                  projectMutationOperation(projects, command).pipe(Effect.asVoid),
-              });
+            const projects = yield* ProjectService.ProjectService;
+            return yield* run({
+              snapshot: yield* projects.snapshot,
+              dispatch: (command) =>
+                projectMutationOperation(projects, command).pipe(Effect.asVoid),
             });
-            const runtime = makeProjectCliRuntimeLayer(layerProjectService);
-            const settings = Layer.mergeAll(
-              ServerConfig.layer(config),
-              Layer.succeed(References.MinimumLogLevel, minimumLogLevel),
-            );
-            // This command's own connection took the lock and ran the guard; a second open would
-            // check the store while that connection's checkpoints still write to it.
-            if (
-              ServerOwnership.lockHeldByThisProcess(config.serverRuntimeStatePath) !== undefined
-            ) {
-              return yield* mutate.pipe(Effect.provide(runtime.pipe(Layer.provide(settings))));
-            }
-            return yield* mutate.pipe(
-              Effect.provide(
-                runtime.pipe(Layer.provideMerge(layerGuardedDatabase), Layer.provide(settings)),
+          }).pipe(
+            Effect.provide(
+              makeProjectCliRuntimeLayer(layerProjectService).pipe(
+                Layer.provide(ServerConfig.layer(config)),
+                Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
               ),
-            );
-          }),
+            ),
+          ),
         ),
       ),
     });
@@ -403,7 +391,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
   }).pipe(
     Effect.scoped,
     Effect.provide(
-      Layer.mergeAll(EnvironmentAuth.layerRuntime, WorkspacePaths.layer).pipe(
+      WorkspacePaths.layer.pipe(
         Layer.provideMerge(FetchHttpClient.layer),
         Layer.provideMerge(ServerConfig.layer(config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),

@@ -115,8 +115,8 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
   );
 });
 
-const spawnError = (code: string) =>
-  Object.assign(new Error(`spawn ${code}`), { code, errno: -1, syscall: "spawn" });
+const spawnError = (code: string, syscall = "spawn") =>
+  Object.assign(new Error(`${syscall} ${code}`), { code, errno: -1, syscall });
 
 describe("RelayClientLedger when ps cannot run on macOS", () => {
   // Every spawn of ps ends this way, so the ledger decides without seeing any process.
@@ -158,6 +158,13 @@ describe("RelayClientLedger when ps cannot run on macOS", () => {
         }),
     },
     {
+      label: "a sandbox refuses the spawn of /bin/ps by name",
+      spawn: () =>
+        Effect.sync(() => {
+          throw spawnError("EPERM", "spawn /bin/ps");
+        }),
+    },
+    {
       label: "ps fails to start",
       spawn: () =>
         Effect.fail(
@@ -179,6 +186,7 @@ describe("RelayClientLedger when ps cannot run on macOS", () => {
 
   it.effect.each([
     { label: "another spawn errno", defect: spawnError("E2BIG") },
+    { label: "EPERM from another call", defect: spawnError("EPERM", "spawnSync /bin/ps") },
     { label: "a bug", defect: new TypeError("not a spawn refusal") },
   ])("still fails startup on $label", ({ defect }) =>
     Effect.gen(function* () {
