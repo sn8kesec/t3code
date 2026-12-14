@@ -1007,8 +1007,12 @@ export const acquireOwnershipAndGuard = Effect.fn("DatabaseGuard.acquireOwnershi
     config: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
     options: GuardOptions = {},
   ) {
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    // Claimed once the guard passes: a refused start leaves no owner-id lock and no runtime change.
+    const { claim, ...ownership } = yield* ServerOwnership.lockServerOwnership(
+      config.serverRuntimeStatePath,
+    );
     const guarded = yield* guardDatabase(config.dbPath, ownership, options);
+    yield* claim;
     return { ownership, guarded };
   },
 );

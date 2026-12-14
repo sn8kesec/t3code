@@ -1018,6 +1018,7 @@ const layerMakeServer = Layer.unwrap(
     // may open. The guard runs under that ownership, before the V1 import and the persistence layer.
     const { ownership, guarded: guardedDatabase } =
       yield* DatabaseGuard.acquireOwnershipAndGuard(config);
+    yield* ServerConfig.prepareServerDirectories(config);
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);

@@ -190,8 +190,9 @@ const openOwnershipLock = (stateDir: string, lockPath = ownershipLockPath(stateD
       }
       const db = new NodeSqlite.DatabaseSync(lockPath);
       try {
-        // An idle service launcher probes this lock for a moment; wait out that probe.
-        db.exec("PRAGMA busy_timeout = 250; BEGIN EXCLUSIVE;");
+        // An idle service launcher probes this lock for a moment; wait out that probe. The lock
+        // never holds data, so it keeps its journal in memory: no -journal file beside it.
+        db.exec("PRAGMA busy_timeout = 250; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE;");
         const identity = NodeFS.statSync(lockPath, { bigint: true });
         return {
           db,
@@ -293,10 +294,12 @@ export const requireNoPreLockOwner = Effect.fn("requireNoPreLockOwner")(function
   return previous;
 });
 
-/** Hold an exclusive lock on the state directory until the scope closes. */
-export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
-  statePath: string,
-) {
+/**
+ * Hold an exclusive lock on the state directory until the scope closes. Nothing else is written
+ * until `claim`, so a start refused before it leaves the directory as it found it, apart from an
+ * empty lock file.
+ */
+export const lockServerOwnership = Effect.fn("lockServerOwnership")(function* (statePath: string) {
   const stateDir = NodePath.dirname(statePath);
   const random = yield* SecureRandom.SecureRandom;
   const ownerId = yield* random
@@ -316,22 +319,24 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   );
 
   const previous = yield* requireNoPreLockOwner(statePath);
-  // Readers trust a record only while its owner-id lock is held; this one is before any check.
-  yield* Effect.acquireRelease(
-    openOwnershipLock(stateDir, ownerLockPath(stateDir, ownerId)),
-    ({ db }) =>
-      Effect.sync(() => {
-        db.close();
-        NodeFS.rmSync(ownerLockPath(stateDir, ownerId), { force: true });
-      }),
-  );
-  yield* removeStaleOwnerLocks(stateDir, ownerId);
-  if (Option.isSome(previous) && previous.value.validatedDatabase !== undefined) {
-    const { validatedDatabase: _stale, ...rest } = previous.value;
-    yield* persistServerRuntimeState({ path: statePath, state: rest }).pipe(
-      Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })),
+  const claim = Effect.gen(function* () {
+    // Readers trust a record only while its owner-id lock is held; this one is before any record.
+    yield* Effect.acquireRelease(
+      openOwnershipLock(stateDir, ownerLockPath(stateDir, ownerId)),
+      ({ db }) =>
+        Effect.sync(() => {
+          db.close();
+          NodeFS.rmSync(ownerLockPath(stateDir, ownerId), { force: true });
+        }),
     );
-  }
+    yield* removeStaleOwnerLocks(stateDir, ownerId);
+    if (Option.isSome(previous) && previous.value.validatedDatabase !== undefined) {
+      const { validatedDatabase: _stale, ...rest } = previous.value;
+      yield* persistServerRuntimeState({ path: statePath, state: rest }).pipe(
+        Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })),
+      );
+    }
+  });
 
   yield* Effect.gen(function* () {
     let lost = lock.replacedDuringAcquire;
@@ -382,6 +387,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   };
   return {
     stateDir,
+    claim,
     publish,
     recordValidatedDatabase: (record: ValidatedDatabaseRecord) =>
       Effect.suspend(() => {
@@ -393,5 +399,14 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
           Effect.logWarning("Failed to record the validated database", { cause }),
         ),
       ),
-  } satisfies HeldOwnership & { readonly publish: unknown };
+  } satisfies HeldOwnership & { readonly claim: unknown; readonly publish: unknown };
+});
+
+/** Lock and claim the state directory until the scope closes. */
+export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
+  statePath: string,
+) {
+  const { claim, ...ownership } = yield* lockServerOwnership(statePath);
+  yield* claim;
+  return ownership;
 });
