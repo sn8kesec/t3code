@@ -105,6 +105,9 @@ const isSpawnRefused = (defect: unknown) =>
   Predicate.hasProperty(defect, "code") &&
   defect.code === "EPERM";
 
+// A failed observation proves nothing about the process, so it is "unknown", never "absent".
+type Observation = ObservedProcess | "absent" | "unknown";
+
 const groupExists = (pgid: number) => {
   try {
     signalProcessGroup(pgid, 0);
@@ -172,16 +175,25 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
         ),
       );
 
-  const observe = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
-    if (platform === "linux") return observeLinux(pid).pipe(Effect.orElseSucceed(() => undefined));
-    if (platform === "darwin") {
-      return psDarwin(["-p", String(pid)]).pipe(
-        Effect.map((found) => found.find((candidate) => candidate.pid === pid)),
-        Effect.orElseSucceed(() => undefined),
-        unlessSpawnRefused<ObservedProcess | undefined>(undefined),
+  const observe = (pid: number): Effect.Effect<Observation> => {
+    if (platform === "linux") {
+      return observeLinux(pid).pipe(
+        Effect.map((found): Observation => found ?? "unknown"),
+        Effect.catch((error) =>
+          Effect.succeed<Observation>(error.reason._tag === "NotFound" ? "absent" : "unknown"),
+        ),
       );
     }
-    return Effect.undefined;
+    if (platform === "darwin") {
+      return psDarwin(["-p", String(pid)]).pipe(
+        Effect.map(
+          (found): Observation => found.find((candidate) => candidate.pid === pid) ?? "absent",
+        ),
+        Effect.orElseSucceed((): Observation => "unknown"),
+        unlessSpawnRefused<Observation>("unknown"),
+      );
+    }
+    return Effect.succeed("unknown");
   };
 
   const observeGroup = (pgid: number): Effect.Effect<ReadonlyArray<ObservedProcess>> => {
@@ -208,11 +220,12 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
     return Effect.succeed([]);
   };
 
-  // "unknown" means the pid exists but could not be read, so nothing may be concluded about it.
+  // An owner that cannot be observed is gone only if its pid no longer exists at all.
   const ownerState = (identity: ProcessIdentity) =>
     observe(identity.pid).pipe(
       Effect.map((observed): "running" | "gone" | "unknown" => {
-        if (observed === undefined) return processExists(identity.pid) ? "unknown" : "gone";
+        if (observed === "unknown") return processExists(identity.pid) ? "unknown" : "gone";
+        if (observed === "absent") return "gone";
         return !observed.zombie && observed.startTime === identity.startTime ? "running" : "gone";
       }),
     );
@@ -220,7 +233,9 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
   const ownerPid = input.ownerPid ?? process.pid;
   const ownerProcess = yield* observe(ownerPid);
   const owner =
-    ownerProcess === undefined ? undefined : { pid: ownerPid, startTime: ownerProcess.startTime };
+    typeof ownerProcess === "string"
+      ? undefined
+      : { pid: ownerPid, startTime: ownerProcess.startTime };
 
   const track: OpenCodeServerLedger["Service"]["track"] = Effect.fn("OpenCodeServerLedger.track")(
     function* (server) {
@@ -229,7 +244,7 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
       // Any live member identifies a leaderless group; pgid cannot be reused while members remain.
       const leader = yield* observe(pgid);
       const members =
-        leader !== undefined && !leader.zombie && leader.pgid === pgid
+        typeof leader !== "string" && !leader.zombie && leader.pgid === pgid
           ? [leader]
           : (yield* observeGroup(pgid)).filter((candidate) => !candidate.zombie);
       const member = members.find((candidate) => runsServe(candidate, server.args)) ?? members[0];
@@ -283,8 +298,10 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
     entry: OpenCodeServerEntry,
   ) {
     const observed = yield* observe(entry.pid);
-    if (observed === undefined) return !processExists(entry.pid);
+    // Without an observation, only a group that no longer exists may be forgotten.
+    if (observed === "unknown") return !processExists(entry.pid) && !groupExists(entry.pgid);
     if (
+      observed === "absent" ||
       observed.zombie ||
       observed.startTime !== entry.startTime ||
       observed.pgid !== entry.pgid ||

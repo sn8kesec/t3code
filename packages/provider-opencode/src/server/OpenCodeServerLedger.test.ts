@@ -360,6 +360,92 @@ describe.skipIf(observedPlatforms.length === 0)(
       }).pipe(Effect.provide(NodeServices.layer)),
     );
 
+    const refusals = {
+      "a typed PermissionDenied": () =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "ChildProcess",
+            method: "spawn",
+          }),
+        ),
+      "a synchronous spawn EPERM": () =>
+        Effect.sync(() => {
+          throw spawnError("EPERM");
+        }),
+    };
+    const situations = [
+      { owner: "alive", unobservable: ["owner"], reaped: false },
+      { owner: "alive", unobservable: ["owner", "server"], reaped: false },
+      { owner: "dead", unobservable: ["server"], reaped: false },
+      { owner: "dead", unobservable: ["owner", "server"], reaped: false },
+      // The recorded leader is gone, but the rest of its group may still be the server.
+      { owner: "dead", unobservable: ["server"], reaped: false, leaderExited: true },
+      // Controls: a visible owner keeps its record, and a vanished owner's pid proves it is gone.
+      { owner: "alive", unobservable: ["server"], reaped: false },
+      { owner: "dead", unobservable: ["owner"], reaped: true },
+    ] as const;
+
+    it.live.each(
+      (Object.keys(refusals) as Array<keyof typeof refusals>).flatMap((refusal) =>
+        situations.map((situation) => {
+          const { owner, unobservable, reaped } = situation;
+          const leaderExited = "leaderExited" in situation;
+          const name = `${reaped ? "stops" : "keeps"} the group of a ${owner === "alive" ? "live" : "dead"} owner${leaderExited ? " without its leader" : ""} when ps for the ${unobservable.join(" and ")} fails with ${refusal}`;
+          return [name, { owner, unobservable, reaped, refusal, leaderExited }] as const;
+        }),
+      ),
+    )("%s", ([, { owner, unobservable, reaped, refusal, leaderExited }]) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const directory = path.join(stateDir, "opencode-servers");
+        const server = yield* spawnGroup(SERVE_ARGS);
+        if (owner === "alive") {
+          const previousServer = yield* spawnGroup([]);
+          const previousLedger = yield* OpenCodeServerLedger.make({
+            stateDir,
+            ownerPid: previousServer.pid,
+          });
+          yield* Effect.asVoid(
+            previousLedger.track({ pid: server.pid, port: 4096, args: SERVE_ARGS }),
+          );
+        } else {
+          yield* recordFromDeadServer(stateDir, server);
+        }
+        const recorded = JSON.parse(
+          yield* fs.readFileString(path.join(directory, `${server.pid}.json`)),
+        ) as { readonly pid: number; readonly owner: { readonly pid: number } };
+        if (leaderExited) {
+          expect(recorded.pid).toBe(server.pid);
+          process.kill(recorded.pid, "SIGKILL");
+          yield* server.exited;
+        }
+        const hidden = new Set(
+          unobservable.map((role) => String(role === "owner" ? recorded.owner.pid : recorded.pid)),
+        );
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          command._tag === "StandardCommand" &&
+          command.args.some((arg) => typeof arg === "string" && hidden.has(arg))
+            ? refusals[refusal]()
+            : real.spawn(command),
+        );
+
+        const ledger = yield* OpenCodeServerLedger.make({ stateDir }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        yield* ledger.reapOrphans;
+
+        expect(groupExists(server.pid)).toBe(!reaped);
+        expect(yield* fs.readDirectory(directory)).toEqual(reaped ? [] : [`${server.pid}.json`]);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
+    );
+
     it.effect("starts when ps never answers", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
