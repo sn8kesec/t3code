@@ -39,8 +39,9 @@ const LOCK_TIMEOUT_MS = 10_000;
 const LOCK_RETRY_MS = 2;
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-// Serializes each read-modify-write across sender processes. Barriers never fire inside it, so
-// a crashed sender cannot leave the lock behind.
+// Serializes each read-modify-write across sender processes. It is crash-safe only at the
+// controlled barriers, which never fire inside it; a process killed while holding the lock
+// leaves a stale lock file, and later writers time out on it.
 const withLock = <A>(file: string, body: () => A): A => {
   const lock = `${file}.lock`;
   for (let waitedMs = 0; ; waitedMs += LOCK_RETRY_MS) {
