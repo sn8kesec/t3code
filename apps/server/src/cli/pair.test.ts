@@ -32,6 +32,8 @@ import {
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
+import { PINNED_SCHEMA_DIGEST } from "../persistence/SchemaManifestPreflight.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -752,22 +754,35 @@ describe("auth session revoke", () => {
         if (recorded) {
           // A port just released has no listener, so connecting to it is refused.
           const port = yield* (yield* NetService.NetService).reserveLoopbackPort("127.0.0.1");
+          const state = {
+            ...baseState,
+            pid: process.pid,
+            port,
+            origin: `http://127.0.0.1:${port}`,
+          };
+          // An owner id skips the legacy liveness probe, so only the lock decides.
           yield* persistServerRuntimeState({
             path: statePath,
-            // An owner id skips the legacy liveness probe, so only the lock decides.
-            state: {
-              ...baseState,
-              pid: process.pid,
-              ownerId: "test-owner",
-              port,
-              origin: `http://127.0.0.1:${port}`,
-            },
+            state: { ...state, ownerId: "test-owner" },
           });
-        }
-        if (lockHeld) {
-          yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
-            Effect.provide(ProcessRunner.layer),
-          );
+          if (lockHeld) {
+            // Like a started server: it holds the lock and records the database it checked.
+            const ownership = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
+              Effect.provide(ProcessRunner.layer),
+            );
+            const dbPath = NodeFS.realpathSync(
+              NodePath.join(baseDir, "userdata", "statev2.sqlite"),
+            );
+            const { dev, ino } = NodeFS.statSync(dbPath, { bigint: true });
+            yield* ownership.recordValidatedDatabase({
+              path: dbPath,
+              dev: String(dev),
+              ino: String(ino),
+              manifestDigest: PINNED_SCHEMA_DIGEST,
+              migrationHead: BUILD_MIGRATION_HEAD,
+            });
+            yield* ownership.publish(state);
+          }
         }
 
         const requests: Array<{ readonly path: string; readonly body: unknown }> = [];

@@ -18,7 +18,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 import { runMigrations } from "./Migrations.ts";
-import { initializeV2Database } from "./initializeV2Database.ts";
+import { importLegacyDatabase, V2DatabaseImportError } from "./initializeV2Database.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -48,7 +48,9 @@ it.effect(
       yield* seed;
       const original = NodeFS.readFileSync(sourcePath);
       const config = yield* ServerConfig.ServerConfig;
-      const layerDatabase = SqlitePersistence.layerConfig.pipe(
+      // A CLI open: it takes ownership, imports V1 through the guard, and the second open below
+      // passes the guard on the published store.
+      const layerDatabase = SqlitePersistence.layerCliConfig.pipe(
         Layer.provide(ServerConfig.layer({ ...config, dbPath: destinationPath })),
       );
       const layerStores = Layer.mergeAll(
@@ -83,8 +85,7 @@ it.effect(
           yield* sql`SELECT imported_message_count, transcript_imported_at FROM orchestration_v2_legacy_imports`;
         assert.equal(imported[0]?.imported_message_count, 6);
         assert.isNotNull(imported[0]?.transcript_imported_at);
-        yield* sql`CREATE TABLE v2_work (text TEXT)`;
-        yield* sql`INSERT INTO v2_work VALUES ('Keep V2 work')`;
+        yield* sql`UPDATE projection_projects SET title = 'Keep V2 work'`;
       }).pipe(Effect.provide(layerImporter));
       assert.deepEqual(NodeFS.readFileSync(sourcePath), original);
       const v1 = new NodeSqlite.DatabaseSync(sourcePath);
@@ -107,12 +108,14 @@ it.effect(
       }
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        assert.equal((yield* sql`SELECT text FROM v2_work`)[0]?.text, "Keep V2 work");
+        assert.equal((yield* sql`SELECT title FROM projection_projects`)[0]?.title, "Keep V2 work");
         assert.equal((yield* sql`SELECT title FROM projection_threads`)[0]?.title, "V1 thread");
       }).pipe(Effect.provide(layerDatabase));
     }).pipe(
       Effect.provide(
-        ServerConfig.layerTest(directory, directory).pipe(Layer.provideMerge(NodeServices.layer)),
+        ServerConfig.layerTest(directory, directory).pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
       ),
       Effect.ensuring(
         Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
@@ -121,13 +124,29 @@ it.effect(
   },
 );
 
+const verified = () => Effect.void;
+
+/** The guard's part of an import: a byte copy of the V1 main file and WAL. */
+const copyOf = (sourcePath: string) => ({
+  path: sourcePath,
+  copyInto: (destination: string) =>
+    Effect.sync(() => {
+      NodeFS.copyFileSync(sourcePath, destination);
+      if (NodeFS.existsSync(`${sourcePath}-wal`)) {
+        NodeFS.copyFileSync(`${sourcePath}-wal`, `${destination}-wal`);
+      }
+    }),
+});
+
 it.effect("includes committed WAL data and does not publish a failed snapshot", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-snapshot-"));
   const sourcePath = NodePath.join(directory, "state.sqlite");
   const destinationPath = NodePath.join(directory, "statev2.sqlite");
   return Effect.gen(function* () {
     NodeFS.writeFileSync(sourcePath, "invalid SQLite");
-    const failure = yield* Effect.flip(initializeV2Database(destinationPath));
+    const failure = yield* Effect.flip(
+      importLegacyDatabase(destinationPath, copyOf(sourcePath), verified),
+    );
     assert.isFalse(Predicate.isTagged(failure.cause, "V2DatabaseImportError"));
     assert.isFalse(NodeFS.existsSync(destinationPath));
     NodeFS.unlinkSync(sourcePath);
@@ -136,7 +155,7 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
       source.exec(
         "PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('committed'); CREATE TABLE dropped(blob BLOB); INSERT INTO dropped VALUES (randomblob(65536)); DROP TABLE dropped; BEGIN; INSERT INTO messages VALUES ('uncommitted');",
       );
-      yield* initializeV2Database(destinationPath);
+      yield* importLegacyDatabase(destinationPath, copyOf(sourcePath), verified);
       const copy = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
       try {
         assert.deepEqual(
@@ -166,26 +185,54 @@ it.effect("starts fresh without V1 and never imports over existing V2 state", ()
   const destinationPath = NodePath.join(directory, "userdata", "statev2.sqlite");
   return Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    const layerDatabase = SqlitePersistence.layerConfig.pipe(
+    const layerDatabase = SqlitePersistence.layerCliConfig.pipe(
       Layer.provide(ServerConfig.layer({ ...config, dbPath: destinationPath })),
     );
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`CREATE TABLE v2_work (text TEXT)`;
-      yield* sql`INSERT INTO v2_work VALUES ('fresh V2 work')`;
+      yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('fresh', 'fresh V2 work', '/tmp/fresh', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`;
     }).pipe(Effect.provide(layerDatabase));
     const sourcePath = NodePath.join(NodePath.dirname(destinationPath), "state.sqlite");
     assert.isFalse(NodeFS.existsSync(sourcePath));
     NodeFS.writeFileSync(sourcePath, "This source must never be opened once V2 exists");
-    yield* initializeV2Database(destinationPath);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      assert.equal((yield* sql`SELECT text FROM v2_work`)[0]?.text, "fresh V2 work");
+      assert.equal((yield* sql`SELECT title FROM projection_projects`)[0]?.title, "fresh V2 work");
     }).pipe(Effect.provide(layerDatabase));
+    const failure = yield* Effect.flip(
+      importLegacyDatabase(destinationPath, copyOf(sourcePath), verified),
+    );
+    assert.instanceOf(failure, V2DatabaseImportError);
   }).pipe(
     Effect.provide(
-      ServerConfig.layerTest(directory, directory).pipe(Layer.provideMerge(NodeServices.layer)),
+      ServerConfig.layerTest(directory, directory).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
     ),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
+  );
+});
+
+it.effect("publishes nothing when the imported copy fails verification", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-unverified-"));
+  const sourcePath = NodePath.join(directory, "state.sqlite");
+  const destinationPath = NodePath.join(directory, "statev2.sqlite");
+  return Effect.gen(function* () {
+    yield* runMigrations({ toMigrationInclusive: 52 }).pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: sourcePath })),
+    );
+    const original = NodeFS.readFileSync(sourcePath);
+    const failure = yield* Effect.flip(
+      importLegacyDatabase(destinationPath, copyOf(sourcePath), () =>
+        Effect.fail("not exact" as const),
+      ),
+    );
+    assert.equal(failure, "not exact");
+    assert.deepEqual(NodeFS.readdirSync(directory), ["state.sqlite"]);
+    assert.deepEqual(NodeFS.readFileSync(sourcePath), original);
+  }).pipe(
+    Effect.provide(NodeServices.layer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
@@ -202,13 +249,15 @@ it.effect("removes copies left by a killed start, but not one that is still runn
     }
     NodeFS.mkdirSync(NodePath.join(directory, unrelated));
     const destinationPath = NodePath.join(directory, "statev2.sqlite");
-    NodeFS.writeFileSync(destinationPath, "existing V2 database");
-    yield* initializeV2Database(destinationPath);
+    const sourcePath = NodePath.join(directory, "state.sqlite");
+    const source = new NodeSqlite.DatabaseSync(sourcePath);
+    source.exec("CREATE TABLE v1 (id INTEGER)");
+    source.close();
+    yield* importLegacyDatabase(destinationPath, copyOf(sourcePath), verified);
     assert.deepEqual(
       NodeFS.readdirSync(directory).sort(),
-      [running, unrelated, "statev2.sqlite"].sort(),
+      [running, unrelated, "state.sqlite", "statev2.sqlite"].sort(),
     );
-    assert.equal(NodeFS.readFileSync(destinationPath, "utf8"), "existing V2 database");
   }).pipe(
     Effect.provide(NodeServices.layer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),

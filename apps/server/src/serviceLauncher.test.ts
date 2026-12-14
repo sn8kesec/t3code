@@ -1655,9 +1655,14 @@ if (context.update?.status === "pending") {
       }),
   );
 
-  it.effect.each(["wal", "delete"] as const)(
-    "backs up a %s-mode database (online when WAL) and restores its final state",
-    (journalMode) =>
+  // The online copy opens the store, so it runs only once its live owner recorded validating it.
+  it.effect.each([
+    ["wal", true],
+    ["wal", false],
+    ["delete", true],
+  ] as const)(
+    "backs up a %s-mode database (online when WAL and validated: %s) and restores its final state",
+    ([journalMode, validated]) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -1677,9 +1682,16 @@ if (context.update?.status === "pending") {
       `);
         seed.close();
 
-        const encoded = JSON.stringify({ root, databasePath, observationsPath, journalMode });
+        const encoded = JSON.stringify({
+          root,
+          databasePath,
+          observationsPath,
+          journalMode,
+          validated,
+        });
         const childSource = `
-import { readdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 const paths = ${encoded};
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
@@ -1692,6 +1704,19 @@ if (context.update?.status === "pending") {
   trial.close();
   process.exit(1);
 } else if (context.update === undefined) {
+  let ownerLock;
+  if (paths.validated) {
+    const ownerId = randomUUID();
+    const userdata = paths.root + "/userdata";
+    ownerLock = new DatabaseSync(userdata + "/server-owner." + ownerId + ".sqlite");
+    ownerLock.exec("BEGIN EXCLUSIVE");
+    const real = realpathSync(paths.databasePath);
+    const stats = lstatSync(real, { bigint: true });
+    writeFileSync(userdata + "/server-runtime.json", JSON.stringify({
+      ownerId,
+      validatedDatabase: { path: real, dev: String(stats.dev), ino: String(stats.ino) },
+    }));
+  }
   const db = new DatabaseSync(paths.databasePath);
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec("PRAGMA journal_mode = " + paths.journalMode + ";");
@@ -1699,6 +1724,7 @@ if (context.update?.status === "pending") {
   const writer = setInterval(() => insert.run("written while serving"), 1);
   process.once("SIGTERM", () => {
     clearInterval(writer);
+    ownerLock?.close();
     insert.run("last write before stopping");
     const backupRoot = paths.root + "/runtime/db-backup";
     writeFileSync(paths.observationsPath, JSON.stringify({
@@ -1745,13 +1771,14 @@ if (context.update?.status === "pending") {
         const state = yield* Effect.promise(() => readServiceState(statePath));
         assert.equal(state.update?.status, "rolled-back");
         const observed = JSON.parse(yield* fs.readFileString(observationsPath));
-        // A WAL database's main file is copied before the server is asked to stop; others fall back offline.
-        assert.deepEqual(observed.backupsAtStop, journalMode === "wal" ? [["database"]] : []);
+        const online = journalMode === "wal" && validated;
+        // A validated WAL database's main file is copied before the server is asked to stop; others fall back offline.
+        assert.deepEqual(observed.backupsAtStop, online ? [["database"]] : []);
         assert.isAbove(observed.rows, 501);
-        // Only the online copy holds no -shm: the offline fallback copies the one the server left.
+        // The offline copy is taken after the server's close has checkpointed its WAL away.
         assert.deepEqual(
           JSON.parse(yield* fs.readFileString(`${observationsPath}.trial`)),
-          journalMode === "wal" ? ["database", "database-wal"] : ["database"],
+          online ? ["database", "database-wal"] : ["database"],
         );
         const restored = new NodeSqlite.DatabaseSync(databasePath);
         try {

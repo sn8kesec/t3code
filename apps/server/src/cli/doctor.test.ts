@@ -1,8 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -11,13 +14,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { Command } from "effect/cli";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
+import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
+import { PINNED_SCHEMA_DIGEST } from "../persistence/SchemaManifestPreflight.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -34,6 +39,10 @@ const layerHost = Layer.mergeAll(
   Layer.succeed(HostProcess.Environment, {}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+/** A database on this build's exact schema, which the guard passes. */
+const makeCurrentStore = (dbPath: string) =>
+  Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(dbPath)));
+
 it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -46,10 +55,7 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
     yield* fs.writeFileString(upload, "partial upload");
     yield* fs.utimes(upload, 0, 0);
     yield* TestClock.setTime(2 * 60 * 60 * 1_000);
-    yield* SqlClient.SqlClient.pipe(
-      Effect.flatMap((sql) => sql`CREATE TABLE fixture (id INTEGER)`),
-      Effect.provide(NodeSqliteClient.layer({ filename: path.join(stateDir, "statev2.sqlite") })),
-    );
+    yield* makeCurrentStore(path.join(stateDir, "statev2.sqlite"));
 
     yield* Command.runWith(doctorCommand, { version: "0.0.0" })([
       "--base-dir",
@@ -71,8 +77,10 @@ it.effect("doctor --dry-run leaves the data directory and uploads alone", () =>
 
     assert.isTrue(yield* fs.exists(upload));
     assert.deepEqual(yield* fs.readDirectory(baseDir), ["userdata"]);
+    // The empty ownership lock is the only file a dry run may add: it inspects under ownership.
     assert.deepEqual((yield* fs.readDirectory(stateDir)).toSorted(), [
       "attachments",
+      "server-owner.sqlite",
       "statev2.sqlite",
     ]);
   }).pipe(Effect.provide(Layer.mergeAll(layerHost, NetService.layer))),
@@ -86,6 +94,8 @@ it.effect(
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-" });
       const serverRuntimeStatePath = path.join(stateDir, "server-runtime.json");
+      const dbPath = path.join(stateDir, "statev2.sqlite");
+      yield* makeCurrentStore(dbPath);
       const calls: string[] = [];
       const services =
         yield* Effect.context<Effect.Services<ReturnType<typeof acquireServerOwnership>>>();
@@ -149,29 +159,51 @@ it.effect(
         "server started",
       ]);
 
-      calls.length = 0;
       const state = yield* makePersistedServerRuntimeState({
         config: { host: undefined, devUrl: undefined },
         port: 3773,
       });
-      const refused = yield* Effect.scoped(
-        acquireServerOwnership(serverRuntimeStatePath).pipe(
-          Effect.tap((owner) => owner.publish(state)),
-          Effect.andThen(doctor(false)),
-        ),
-      ).pipe(Effect.flip);
-      assert.equal(
-        refused.message,
-        `Stop T3 Code server process ${state.pid}, which the background service did not start, before repairing the database.`,
-      );
+      const refusedBy = (validated: boolean) =>
+        Effect.scoped(
+          acquireServerOwnership(serverRuntimeStatePath).pipe(
+            Effect.tap((owner) => owner.publish(state)),
+            Effect.tap((owner) => {
+              if (!validated) return Effect.void;
+              const { dev, ino } = NodeFS.statSync(dbPath, { bigint: true });
+              return owner.recordValidatedDatabase({
+                path: NodePath.join(NodeFS.realpathSync(stateDir), "statev2.sqlite"),
+                dev: String(dev),
+                ino: String(ino),
+                manifestDigest: PINNED_SCHEMA_DIGEST,
+                migrationHead: BUILD_MIGRATION_HEAD,
+              });
+            }),
+            Effect.andThen(doctor(false)),
+          ),
+        ).pipe(Effect.flip);
+      const stopServer = `Stop T3 Code server process ${state.pid}, which the background service did not start, before repairing the database.`;
+
+      // A server that checked its database lets doctor inspect it, but not repair it.
+      calls.length = 0;
+      assert.equal((yield* refusedBy(true)).message, stopServer);
       assert.deepEqual(calls, ["pause", "resume"]);
+
+      // One that has not, for example one still starting, stops doctor before it reads anything.
+      calls.length = 0;
+      assert.equal((yield* refusedBy(false)).message, stopServer);
+      assert.deepEqual(calls, []);
     }).pipe(Effect.provide(layerHost)),
 );
 
 it.effect("reports sizes just under the next unit in that unit", () =>
   Effect.gen(function* () {
+    const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+    yield* makeCurrentStore(NodePath.join(stateDir, "statev2.sqlite"));
     yield* runDoctor(
-      { dbPath: "/test/statev2.sqlite", serverRuntimeStatePath: "/test/server-runtime.json" },
+      {
+        dbPath: NodePath.join(stateDir, "statev2.sqlite"),
+        serverRuntimeStatePath: NodePath.join(stateDir, "server-runtime.json"),
+      },
       { fix: false, dryRun: true },
     ).pipe(
       Effect.provide(
@@ -190,7 +222,9 @@ it.effect("reports sizes just under the next unit in that unit", () =>
         ),
       ),
     );
-    const [summary] = yield* TestConsole.logLines;
+    const summary = (yield* TestConsole.logLines).find(
+      (line) => typeof line === "string" && line.startsWith("Database:"),
+    );
     assert.strictEqual(summary, "Database: 1.00 GiB, 1.0 MiB reclaimable.");
   }).pipe(Effect.provide(Layer.merge(layerHost, TestConsole.layer))),
 );
@@ -206,6 +240,7 @@ it.effect("warns how long reclaiming can take and reports each step with its ela
     ] as const;
     const stateDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
     const path = yield* Path.Path;
+    yield* makeCurrentStore(path.join(stateDir, "statev2.sqlite"));
     yield* runDoctor(
       {
         dbPath: path.join(stateDir, "statev2.sqlite"),

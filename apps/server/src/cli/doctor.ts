@@ -2,11 +2,13 @@ import { DATABASE_COMPACTION_RECOMMENDED_BYTES } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
+import * as DatabaseGuard from "../persistence/DatabaseGuard.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -42,7 +44,7 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
   readonly dbPath: string;
   readonly serverRuntimeStatePath: string;
 }) {
-  yield* ServerOwnership.holdServerOwnershipLock(paths.serverRuntimeStatePath).pipe(
+  return yield* ServerOwnership.holdServerOwnershipLock(paths.serverRuntimeStatePath).pipe(
     Effect.catchTags({
       ServerAlreadyRunningError: Effect.fn("runDoctor.nameServerHolder")(function* (cause) {
         const owner = yield* readPersistedServerRuntimeState(paths.serverRuntimeStatePath).pipe(
@@ -62,13 +64,33 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
   );
 });
 
+/**
+ * Inspects a private snapshot of a database the guard passes, under the ownership lock. A running
+ * server's database is read in place, as before, only once that server recorded checking it.
+ */
+const inspectGuarded = Effect.fn("runDoctor.inspectGuarded")(function* (paths: {
+  readonly dbPath: string;
+  readonly serverRuntimeStatePath: string;
+}) {
+  const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+  const fs = yield* FileSystem.FileSystem;
+  if (!(yield* fs.exists(paths.dbPath))) {
+    return yield* new DatabaseMaintenance.DatabaseMissingError({ path: paths.dbPath });
+  }
+  return yield* DatabaseGuard.readGuardedStore(paths, lockServerHome(paths), (file) =>
+    file === null
+      ? Effect.fail(new DatabaseMaintenance.DatabaseMissingError({ path: paths.dbPath }))
+      : maintenance.inspect(paths.dbPath, file),
+  );
+});
+
 export const runDoctor = Effect.fn("runDoctor")(function* (
   paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
   options: { readonly fix: boolean; readonly dryRun: boolean; readonly interactive?: boolean },
 ) {
   const databasePath = paths.dbPath;
   const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
-  const status = yield* maintenance.inspect(databasePath);
+  const status = yield* inspectGuarded(paths);
   yield* Console.log(
     `Database: ${formatBytes(status.databaseBytes)}, ${formatBytes(status.reclaimableBytes)} reclaimable.`,
   );
@@ -171,7 +193,9 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     // Report the repair before restarting, which can fail independently.
     yield* service.withStopped(
       lockServerHome(paths).pipe(
-        Effect.andThen(maintenance.compact(databasePath, reportStep)),
+        Effect.flatMap((ownership) =>
+          DatabaseMaintenance.compactGuarded(paths, ownership, reportStep),
+        ),
         Effect.tap((result) =>
           Clock.monotonicTimeNanos.pipe(
             Effect.flatMap((now) =>

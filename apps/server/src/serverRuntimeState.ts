@@ -22,6 +22,18 @@ export const PersistedServerRuntimeState = Schema.Struct({
   startedAt: Schema.String,
   serviceManaged: Schema.optional(Schema.Boolean),
   serverVersion: Schema.optional(Schema.String),
+  // The database this server checked against its schema manifest before opening it. A CLI opens a
+  // database a running server owns only when this names that same file, that same schema and the
+  // live owner (see validatedOwner.ts).
+  validatedDatabase: Schema.optional(
+    Schema.Struct({
+      path: Schema.String,
+      dev: Schema.String,
+      ino: Schema.String,
+      manifestDigest: Schema.String,
+      migrationHead: Schema.Number,
+    }),
+  ),
   // The managed policy this server loaded at startup, null for none; absent from older servers.
   managedPolicy: Schema.optional(
     Schema.NullOr(

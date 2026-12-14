@@ -3,9 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { BUILD_MIGRATION_HEAD, recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { skippedV2Migrations } from "../persistence/Migrations.ts";
-import { reconciledV2PreviewHistory } from "../persistence/reconcileV2PreviewMigration.ts";
+import * as DatabaseGuard from "../persistence/DatabaseGuard.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,
@@ -36,11 +34,15 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
-export function runServicePreflight(input: {
+/**
+ * Whether this build can take over the database: a supported launcher, and a store its startup
+ * guard accepts, judged on a private snapshot so the running server's files are never opened.
+ */
+export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(function* (input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
-}): ServicePreflightResult {
+}) {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
   if (!isSupportedLauncherProtocol(launcherProtocol)) {
@@ -55,42 +57,27 @@ export function runServicePreflight(input: {
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
-    };
+    } satisfies ServicePreflightResult;
   }
 
-  const recorded = recordedMigrations(input.databasePath);
-  if (recorded === null) {
+  const refusal = yield* DatabaseGuard.checkStoreWithoutOwnership(input.databasePath).pipe(
+    Effect.as(undefined),
+    Effect.catchIf(Schema.is(DatabaseGuard.DatabaseGuardRefusedError), (error) =>
+      Effect.succeed(error.message),
+    ),
+    Effect.catchCause(() =>
+      Effect.succeed(`Could not read this database to confirm t3@${version} supports it.`),
+    ),
+  );
+  if (refusal !== undefined) {
     return {
       status: "blocked",
       version,
-      reason: `Could not read this database to confirm t3@${version} supports it.`,
-    };
+      reason: `t3@${version} would not start on this database. ${refusal}`,
+    } satisfies ServicePreflightResult;
   }
-  const newer = recorded
-    .filter(({ id }) => id > BUILD_MIGRATION_HEAD)
-    .map(({ id, name }) => `${id}_${name}`);
-  if (newer.length > 0) {
-    return {
-      status: "blocked",
-      version,
-      reason: `This database has migrations that t3@${version} does not know: ${newer.join(", ")}. A newer build wrote them, and running t3@${version} on this database is not safe. Stay on the newer release, or wait for a release that includes these migrations.`,
-    };
-  }
-
-  // Startup reconciles V2 preview ids before it checks the history, so check what it will see.
-  const reconciled = reconciledV2PreviewHistory(recorded);
-  const incompatible =
-    reconciled === null ? ["an unexpected V2 preview history"] : skippedV2Migrations(reconciled);
-  if (incompatible.length > 0) {
-    return {
-      status: "blocked",
-      version,
-      reason: `This database has incompatible migration history: ${incompatible.join(", ")}. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
-    };
-  }
-
-  return { status: "ready", version, launcherProtocol };
-}
+  return { status: "ready", version, launcherProtocol } satisfies ServicePreflightResult;
+});
 
 function decodeServicePreflightResult(
   value: unknown,

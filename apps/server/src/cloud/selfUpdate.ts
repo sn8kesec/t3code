@@ -30,7 +30,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
-import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -166,7 +166,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       serverVersion: packageJson.version,
       targetVersion: input.targetVersion,
       targetDatabaseMigration: input.targetDatabaseMigration,
-      databaseMigration: () => databaseMigrationHead(serverConfig.dbPath),
+      // The guard opened this server's store only at exactly this head; reading it adds nothing.
+      databaseMigration: () => BUILD_MIGRATION_HEAD,
     });
 
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(

@@ -16,6 +16,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { isSqlError } from "effect/sql/SqlError";
 
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
+import * as DatabaseGuard from "./DatabaseGuard.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 
 export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingError>()(
@@ -96,7 +98,11 @@ export type DatabaseCompactStep = "prune-events" | "vacuum" | "rebuild-search" |
 export class DatabaseMaintenance extends Context.Service<
   DatabaseMaintenance,
   {
-    readonly inspect: (databasePath: string) => Effect.Effect<
+    /** `readFrom` is a private snapshot of the database to read in its place. */
+    readonly inspect: (
+      databasePath: string,
+      readFrom?: string,
+    ) => Effect.Effect<
       {
         readonly databaseBytes: number;
         readonly reclaimableBytes: number;
@@ -183,10 +189,10 @@ const make = Effect.gen(function* () {
   });
 
   const readLegacyOnlyRecords = Effect.fn("DatabaseMaintenance.readLegacyOnlyRecords")(function* (
-    databasePath: string,
+    currentPath: string,
   ) {
     const sql = yield* SqlClient.SqlClient;
-    const currentUri = `${NodeURL.pathToFileURL(databasePath).href}?mode=ro`;
+    const currentUri = `${NodeURL.pathToFileURL(currentPath).href}?mode=ro`;
     yield* sql`ATTACH DATABASE ${currentUri} AS current_v2`;
     const [counts] = yield* sql<LegacyOnlyRecords>`
       SELECT
@@ -206,10 +212,10 @@ const make = Effect.gen(function* () {
   });
 
   const inspect = Effect.fn("DatabaseMaintenance.inspect")(
-    function* (databasePath: string) {
+    function* (databasePath: string, readFrom: string = databasePath) {
       yield* locate(databasePath);
       const storage = yield* readStorage.pipe(
-        Effect.provide(NodeSqliteClient.layer({ filename: databasePath, readonly: true })),
+        Effect.provide(NodeSqliteClient.layer({ filename: readFrom, readonly: true })),
       );
       const legacy = legacyPath(databasePath);
       const legacyDatabaseBytes = (yield* fs.exists(legacy))
@@ -218,7 +224,7 @@ const make = Effect.gen(function* () {
       const legacyOnlyRecords =
         legacyDatabaseBytes === null
           ? null
-          : yield* readLegacyOnlyRecords(databasePath).pipe(
+          : yield* readLegacyOnlyRecords(readFrom).pipe(
               Effect.provide(NodeSqliteClient.layer({ filename: legacy, readonly: true })),
               Effect.orElseSucceed(() => null),
             );
@@ -326,17 +332,54 @@ export const reclaimFiles = (path: Path.Path, databasePath: string) => ({
   failure: path.join(path.dirname(databasePath), "reclaim-failed"),
 });
 
+/**
+ * Compacts only a database the guard passes, under the ownership lock and with the originals
+ * re-checked just before the writable open.
+ */
+export const compactGuarded = Effect.fn("DatabaseMaintenance.compactGuarded")(function* (
+  paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
+  ownership: ServerOwnership.HeldOwnership,
+  onStep?: (step: DatabaseCompactStep) => Effect.Effect<void>,
+) {
+  const maintenance = yield* DatabaseMaintenance;
+  // The snapshot goes before VACUUM, which needs that space; the identity re-check stays.
+  const { dbPath, kind, recheck } = yield* DatabaseGuard.withGuardedSnapshot(
+    paths.dbPath,
+    ownership,
+    Effect.succeed,
+  );
+  if (kind !== "current") return yield* new DatabaseMissingError({ path: dbPath });
+  yield* recheck;
+  return yield* maintenance.compact(dbPath, onStep);
+});
+
 /** Runs a repair that Settings requested. The server calls this on exit, once its database is closed. */
 export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedReclaim")(
-  function* (databasePath: string) {
+  function* (paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string }) {
+    const databasePath = paths.dbPath;
     const fs = yield* FileSystem.FileSystem;
     const files = reclaimFiles(yield* Path.Path, databasePath);
     if (!(yield* fs.exists(files.request))) return;
     // One attempt per request, so a repair killed midway (it rolls back) cannot delay later exits.
     yield* fs.remove(files.request, { force: true });
     yield* Effect.logInfo("Reclaiming database space before the restart. This can take minutes.");
-    const maintenance = yield* DatabaseMaintenance;
-    yield* maintenance.compact(databasePath).pipe(
+    // The server's ownership ended with it, so take it again and check the database once more.
+    const guarded = ServerOwnership.holdServerOwnershipLock(paths.serverRuntimeStatePath).pipe(
+      Effect.flatMap((ownership) => compactGuarded(paths, ownership)),
+      Effect.catchTags({
+        ServerAlreadyRunningError: (cause) =>
+          Effect.fail(new DatabaseInUseError({ path: databasePath, cause })),
+        // A checkpoint just after the server exits changes the files; that is worth a retry.
+        DatabaseGuardRefusedError: (cause) =>
+          Effect.fail(
+            cause.classification === "changed"
+              ? new DatabaseInUseError({ path: databasePath, cause })
+              : cause,
+          ),
+      }),
+      Effect.scoped,
+    );
+    yield* guarded.pipe(
       // Worker threads and agent processes can hold the file for a moment after the server stops.
       Effect.retry({
         times: 10,

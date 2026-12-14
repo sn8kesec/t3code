@@ -38,12 +38,3 @@ export function recordedMigrations(
     }
   }
 }
-
-/** Highest migration the database holds once this build's startup migrations have run. A newer
- * build may have recorded more than this build knows. Undefined when the database is unreadable. */
-export function databaseMigrationHead(databasePath: string): number | undefined {
-  const recorded = recordedMigrations(databasePath);
-  return recorded === null
-    ? undefined
-    : Math.max(BUILD_MIGRATION_HEAD, ...recorded.map(({ id }) => id));
-}

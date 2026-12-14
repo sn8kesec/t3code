@@ -11,6 +11,7 @@ import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isNoCopyOnWrite, markNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import { liveOwnerValidated } from "./validatedOwner.ts";
 
 import type {
   PendingServiceUpdate,
@@ -559,6 +560,12 @@ async function startOnlineDatabaseBackup(
     await discardStaging();
     await NodeFSP.mkdir(stagingDir, { recursive: true, mode: 0o700 });
     dbPath = await NodeFSP.realpath(pending.dbPath);
+    // Opens the store only while the live server that owns it has recorded validating it (any
+    // build's schema: this only reads). Otherwise the offline backup copies the files after the
+    // stop, without opening them.
+    if (!liveOwnerValidated(NodePath.join(baseDir, "userdata", "server-runtime.json"), dbPath)) {
+      throw new Error("no live server recorded checking this database.");
+    }
     snapshot = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
     const mode = String(snapshot.prepare("PRAGMA journal_mode").get()?.journal_mode);
     if (mode.toLowerCase() !== "wal") throw new Error(`journal_mode is ${mode}, not wal.`);

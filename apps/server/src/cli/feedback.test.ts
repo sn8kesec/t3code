@@ -162,16 +162,24 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
     yield* fs.writeFileString(path.join(damaged, "userdata", "statev2.sqlite"), "not a database");
     yield* expectOneLine(["list"], damaged, "Could not read this machine's feedback reports: ");
 
-    // A database from before agent feedback, with no table for it, lists nothing.
-    const older = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feedback-cli-" });
-    yield* fs.makeDirectory(path.join(older, "userdata"), { recursive: true });
-    yield* turnOn(older);
-    const olderDatabase = new NodeSqlite.DatabaseSync(
-      path.join(older, "userdata", "statev2.sqlite"),
+    // A database this build does not recognize is refused in one line and left unchanged.
+    const unknown = yield* fs.makeTempDirectoryScoped({ prefix: "t3-feedback-cli-" });
+    yield* fs.makeDirectory(path.join(unknown, "userdata"), { recursive: true });
+    yield* turnOn(unknown);
+    const unknownPath = path.join(unknown, "userdata", "statev2.sqlite");
+    const unknownDatabase = new NodeSqlite.DatabaseSync(unknownPath);
+    unknownDatabase.exec("CREATE TABLE projection_projects (project_id TEXT)");
+    unknownDatabase.close();
+    const unknownBytes = yield* fs.readFile(unknownPath);
+    yield* expectOneLine(
+      ["list"],
+      unknown,
+      "Could not read this machine's feedback reports: Refused (unknown)",
     );
-    olderDatabase.exec("CREATE TABLE projection_projects (project_id TEXT)");
-    olderDatabase.close();
-    expect(yield* listJson(older)).toEqual([]);
+    expect(yield* fs.readFile(unknownPath)).toEqual(unknownBytes);
+    expect(yield* fs.readDirectory(path.join(unknown, "userdata"))).not.toContain(
+      "statev2.sqlite-wal",
+    );
 
     // On, the list prints each stored report whole, trace included, with no server running.
     yield* turnOn(baseDir);

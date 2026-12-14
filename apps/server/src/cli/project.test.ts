@@ -108,7 +108,7 @@ const withProjectService = <A, E>(
           Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),
         ),
       ),
-      Layer.provideMerge(SqlitePersistence.layerConfig),
+      Layer.provideMerge(SqlitePersistence.layerCliConfig),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Layer.provide(ServerConfig.layer(config)),
       Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),
@@ -453,7 +453,7 @@ const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersisten
       ProjectionStore.layer,
       EventStore.layer,
     ).pipe(
-      Layer.provideMerge(SqlitePersistence.layerConfig),
+      Layer.provideMerge(SqlitePersistence.layerCliConfig),
       Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Layer.provide(ServerConfig.layer(config)),
       Layer.provide(Layer.succeed(References.MinimumLogLevel, config.logLevel)),

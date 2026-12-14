@@ -9,6 +9,9 @@ import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
+import * as DatabaseGuard from "../persistence/DatabaseGuard.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerOwnership from "../serverOwnership.ts";
 import { readFeedbackReports } from "../feedback/FeedbackList.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -62,12 +65,24 @@ const listReports = Effect.fn("cli.feedback.listReports")(function* (flags: CliA
     // Settings first, from the file alone, so Off never opens the database.
     const { agentFeedback } = yield* ServerSettings.readServerSettingsFromDisk;
     if (agentFeedback.mode === "off") return yield* new FeedbackOffError({});
-    const { dbPath } = yield* ServerConfig.ServerConfig;
+    const { dbPath, serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
     if (!(yield* fs.exists(dbPath))) return [];
-    // Read-only: no setup, no migrations, no writes, whether or not a server runs.
-    return yield* readFeedbackReports.pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
+    // Read-only, and only a store the guard passes: no setup, no migrations, no writes.
+    return yield* DatabaseGuard.readGuardedStore(
+      { dbPath, serverRuntimeStatePath },
+      ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath).pipe(
+        Effect.catchTags({
+          ServerAlreadyRunningError: ({ stateDir }) =>
+            Effect.fail(new SqlitePersistence.DatabaseNotValidatedError({ stateDir })),
+        }),
+      ),
+      (file) =>
+        file === null
+          ? Effect.succeed([])
+          : readFeedbackReports.pipe(
+              Effect.provide(NodeSqliteClient.layer({ filename: file, readonly: true })),
+            ),
     );
   }).pipe(
     Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),

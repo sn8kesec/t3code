@@ -98,17 +98,24 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
   readonly locally: Effect.Effect<A, E2, R2>;
 }) {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
-  const changeLocally = <E3>(
+  const changeLocally = Effect.fn("RunningServer.changeLocally")(function* <E3>(
     ifServerRuns: (error: ServerOwnership.ServerAlreadyRunningError) => Effect.Effect<never, E3>,
-  ) =>
-    ServerOwnership.acquireServerOwnership(serverRuntimeStatePath).pipe(
-      Effect.provide(ProcessRunner.layer),
-      Effect.catchTags({ ServerAlreadyRunningError: ifServerRuns }),
-      Effect.andThen(locally),
-      // The lock proves the recorded server is gone; drop its record once the change lands.
-      Effect.tap(() => clearPersistedServerRuntimeState(serverRuntimeStatePath)),
-      Effect.scoped,
+  ) {
+    // This CLI's own database connection may already hold the lock.
+    const alreadyHeld = ServerOwnership.lockHeldByThisProcess(serverRuntimeStatePath);
+    const ownership =
+      alreadyHeld ??
+      (yield* ServerOwnership.acquireServerOwnership(serverRuntimeStatePath).pipe(
+        Effect.provide(ProcessRunner.layer),
+        Effect.catchTags({ ServerAlreadyRunningError: ifServerRuns }),
+      ));
+    const result = yield* locally.pipe(
+      Effect.provideService(ServerOwnership.CurrentOwnership, ownership),
     );
+    // The lock proves the recorded server is gone; drop its record once the change lands.
+    yield* clearPersistedServerRuntimeState(serverRuntimeStatePath);
+    return result;
+  }, Effect.scoped);
 
   const running = yield* readLiveServerRuntimeState(serverRuntimeStatePath);
   if (Option.isNone(running)) return yield* changeLocally(Effect.fail);

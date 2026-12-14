@@ -6,10 +6,12 @@ import * as NodeSqlite from "node:sqlite";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 
@@ -32,6 +34,7 @@ import {
   legacyOwnerStartTimeCommand,
 } from "./legacyServerOwner.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import { isLockHeld, OWNER_LOCK_FILE, ownerLockPath } from "./validatedOwner.ts";
 import {
   clearPersistedServerRuntimeState,
   isProcessAlive,
@@ -176,10 +179,9 @@ const ownershipLockPath = (stateDir: string) => NodePath.join(stateDir, "server-
  * holds data and must never be unlinked: the OS releases it when the process
  * exits, even on SIGKILL, so a crashed owner never blocks the next start.
  */
-const openOwnershipLock = (stateDir: string) =>
+const openOwnershipLock = (stateDir: string, lockPath = ownershipLockPath(stateDir)) =>
   Effect.try({
     try: () => {
-      const lockPath = ownershipLockPath(stateDir);
       NodeFS.mkdirSync(stateDir, { recursive: true });
       let before = NodeFS.statSync(lockPath, { bigint: true, throwIfNoEntry: false });
       if (before === undefined) {
@@ -208,30 +210,63 @@ const openOwnershipLock = (stateDir: string) =>
   });
 
 /** Whether a running server holds the ownership lock. Read-only, so it never creates the lock file. */
-export const isServerOwnershipHeld = (statePath: string): boolean => {
-  let db: NodeSqlite.DatabaseSync | undefined;
-  try {
-    db = new NodeSqlite.DatabaseSync(ownershipLockPath(NodePath.dirname(statePath)), {
-      readOnly: true,
-      timeout: 0,
-    });
-    db.prepare("SELECT 1 FROM sqlite_schema").get();
-    return false;
-  } catch (cause) {
-    return isSqliteBusy(cause);
-  } finally {
-    db?.close();
-  }
-};
+export const isServerOwnershipHeld = (statePath: string): boolean =>
+  isLockHeld(ownershipLockPath(NodePath.dirname(statePath)));
+
+/** A crashed owner leaves its owner-id lock and journal; only the current owner removes them. */
+const removeStaleOwnerLocks = (stateDir: string, ownerId: string) =>
+  Effect.sync(() => {
+    for (const entry of NodeFS.readdirSync(stateDir)) {
+      const lock = OWNER_LOCK_FILE.exec(entry)?.[1];
+      if (lock === undefined) continue;
+      const lockPath = NodePath.join(stateDir, lock);
+      if (lockPath === ownerLockPath(stateDir, ownerId) || isLockHeld(lockPath)) continue;
+      NodeFS.rmSync(NodePath.join(stateDir, entry), { force: true });
+    }
+  }).pipe(Effect.ignore({ log: true }));
+
+export type ValidatedDatabaseRecord = NonNullable<PersistedServerRuntimeState["validatedDatabase"]>;
+
+/** Returned only while this process holds the ownership lock, for work that must run under it. */
+export interface HeldOwnership {
+  readonly stateDir: string;
+  /** Tells later CLI commands that this owner checked its database before opening it. */
+  readonly recordValidatedDatabase: (record: ValidatedDatabaseRecord) => Effect.Effect<void>;
+}
+
+/** The ownership this process holds while a CLI command changes state locally. */
+export class CurrentOwnership extends Context.Service<CurrentOwnership, HeldOwnership>()(
+  "t3/serverOwnership/CurrentOwnership",
+) {}
+
+const locksHeldByThisProcess = new Map<string, HeldOwnership>();
 
 /** Hold only the ownership lock until the scope closes, without claiming the runtime state. */
 export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(function* (
   statePath: string,
 ) {
-  yield* Effect.acquireRelease(openOwnershipLock(NodePath.dirname(statePath)), ({ db }) =>
-    Effect.sync(() => db.close()),
+  const stateDir = NodePath.dirname(statePath);
+  // A CLI or doctor never publishes runtime state, so no other process ever trusts its open.
+  const held: HeldOwnership = { stateDir, recordValidatedDatabase: () => Effect.void };
+  yield* Effect.acquireRelease(
+    openOwnershipLock(stateDir).pipe(
+      Effect.tap(() => Effect.sync(() => locksHeldByThisProcess.set(stateDir, held))),
+    ),
+    ({ db }) =>
+      Effect.sync(() => {
+        locksHeldByThisProcess.delete(stateDir);
+        db.close();
+      }),
   );
+  return held;
 });
+
+/**
+ * The lock this process already holds through `holdServerOwnershipLock`, for example for a CLI's
+ * own database connection. A second lock in the same process would refuse itself.
+ */
+export const lockHeldByThisProcess = (statePath: string): HeldOwnership | undefined =>
+  locksHeldByThisProcess.get(NodePath.dirname(statePath));
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
@@ -264,6 +299,22 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     (yield* legacyOwnerIsLive(previous.value))
   ) {
     return yield* new ServerAlreadyRunningError({ stateDir });
+  }
+  // Readers trust a record only while its owner-id lock is held; this one is before any check.
+  yield* Effect.acquireRelease(
+    openOwnershipLock(stateDir, ownerLockPath(stateDir, ownerId)),
+    ({ db }) =>
+      Effect.sync(() => {
+        db.close();
+        NodeFS.rmSync(ownerLockPath(stateDir, ownerId), { force: true });
+      }),
+  );
+  yield* removeStaleOwnerLocks(stateDir, ownerId);
+  if (Option.isSome(previous) && previous.value.validatedDatabase !== undefined) {
+    const { validatedDatabase: _stale, ...rest } = previous.value;
+    yield* persistServerRuntimeState({ path: statePath, state: rest }).pipe(
+      Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })),
+    );
   }
   const olderServiceHome = yield* olderBootServiceHome(stateDir);
   if (olderServiceHome !== undefined) {
@@ -303,8 +354,32 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     );
   }).pipe(Effect.forkScoped);
 
-  return {
-    publish: (state: PersistedServerRuntimeState) =>
-      persistServerRuntimeState({ path: statePath, state: { ...state, ownerId } }),
+  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  let validatedDatabase: ValidatedDatabaseRecord | undefined;
+  let published: PersistedServerRuntimeState | undefined;
+  const publish = (state: PersistedServerRuntimeState) => {
+    published = state;
+    return persistServerRuntimeState({
+      path: statePath,
+      state: {
+        ...state,
+        ownerId,
+        ...(validatedDatabase === undefined ? {} : { validatedDatabase }),
+      },
+    });
   };
+  return {
+    stateDir,
+    publish,
+    recordValidatedDatabase: (record: ValidatedDatabaseRecord) =>
+      Effect.suspend(() => {
+        validatedDatabase = record;
+        return published === undefined ? Effect.void : publish(published);
+      }).pipe(
+        Effect.provide(services),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to record the validated database", { cause }),
+        ),
+      ),
+  } satisfies HeldOwnership & { readonly publish: unknown };
 });
