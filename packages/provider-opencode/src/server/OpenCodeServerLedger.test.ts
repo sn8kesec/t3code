@@ -15,13 +15,31 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { vi } from "vite-plus/test";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 
 const SERVE_ARGS = ["serve", "--hostname=127.0.0.1", "--port=4096"];
+
+// A sandbox or another user's process can refuse the stop signals; the ledger must notice.
+const signals = vi.hoisted(() => ({ denied: false }));
+vi.mock("@t3tools/provider-core/server/processGroup", async () => {
+  const actual = await import("@t3tools/provider-core/server/processGroup");
+  return {
+    ...actual,
+    signalProcessGroup: (pid: number, signal: NodeJS.Signals | 0) => {
+      if (signals.denied && signal !== 0) {
+        throw Object.assign(new Error("kill EPERM"), { code: "EPERM", syscall: "kill" });
+      }
+      actual.signalProcessGroup(pid, signal);
+    },
+  };
+});
 
 const groupExists = (pgid: number) => {
   try {
@@ -207,7 +225,7 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
     }).pipe(provideHost),
   );
 
-  it.live("leaves a recycled pid alone when its start time does not match", () =>
+  it.live("leaves a recycled pid alone, and keeps its record while that group lives", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -222,11 +240,11 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
       yield* restarted.reapOrphans;
 
       expect(groupExists(unrelated.pid)).toBe(true);
-      expect(yield* fs.exists(entryPath)).toBe(false);
+      expect(yield* fs.exists(entryPath)).toBe(true);
     }).pipe(provideHost),
   );
 
-  it.live("leaves a serve process on another port alone", () =>
+  it.live("leaves a serve process on another port alone, and keeps its record while it lives", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -241,8 +259,29 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
       yield* restarted.reapOrphans;
 
       expect(groupExists(unrelated.pid)).toBe(true);
-      expect(yield* fs.exists(entryPath)).toBe(false);
+      expect(yield* fs.exists(entryPath)).toBe(true);
     }).pipe(provideHost),
+  );
+
+  it.live(
+    "keeps the record of a group that outlived its recorded leader, and signals nothing",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const server = yield* spawnGroup(SERVE_ARGS);
+        yield* recordFromDeadServer(stateDir, server);
+        const entryPath = path.join(stateDir, "opencode-servers", `${server.pid}.json`);
+        process.kill(server.pid, "SIGKILL");
+        yield* server.exited;
+
+        const restarted = yield* OpenCodeServerLedger.make({ stateDir });
+        yield* restarted.reapOrphans;
+
+        expect(groupExists(server.pid)).toBe(true);
+        expect(yield* fs.exists(entryPath)).toBe(true);
+      }).pipe(provideHost),
   );
 
   it.live("leaves the servers of a running T3 server alone", () =>
@@ -270,6 +309,7 @@ const spawnError = (code: string, syscall = "spawn") =>
 // A pid that no longer exists: a process that has already exited.
 const exitedPid = Effect.callback<number>((resume) => {
   const child = NodeChildProcess.spawn("/usr/bin/true", [], { stdio: "ignore" });
+  child.once("error", (cause) => resume(Effect.die(cause)));
   child.once("exit", () => resume(Effect.succeed(child.pid!)));
 });
 
@@ -478,6 +518,321 @@ describe.skipIf(observedPlatforms.length === 0)(
         expect(Exit.isFailure(made)).toBe(true);
         expect(Exit.isFailure(made) ? Cause.squash(made.cause) : undefined).toBe(defect);
       }).pipe(Effect.provide(NodeServices.layer)),
+    );
+  },
+);
+
+const psHandle = (result: {
+  readonly code: number;
+  readonly stdout?: string;
+  readonly stderr?: string;
+}) => {
+  const text = (value: string | undefined) =>
+    value === undefined || value === ""
+      ? Stream.empty
+      : Stream.succeed(new TextEncoder().encode(value));
+  return ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(900_000_201),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code)),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    stdin: Sink.drain,
+    stdout: text(result.stdout),
+    stderr: text(result.stderr),
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+};
+
+// Records `server` as tracked by a live or a dead owner, using the real ps.
+const recordServer = (
+  stateDir: string,
+  server: { readonly pid: number },
+  owner: "alive" | "dead",
+) =>
+  Effect.gen(function* () {
+    if (owner === "dead") return yield* recordFromDeadServer(stateDir, server);
+    const previousServer = yield* spawnGroup([]);
+    const previousLedger = yield* OpenCodeServerLedger.make({
+      stateDir,
+      ownerPid: previousServer.pid,
+    });
+    yield* Effect.asVoid(previousLedger.track({ pid: server.pid, port: 4096, args: SERVE_ARGS }));
+  });
+
+const readRecord = (stateDir: string, pgid: number) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    return JSON.parse(
+      yield* fs.readFileString(path.join(stateDir, "opencode-servers", `${pgid}.json`)),
+    ) as { readonly pid: number; readonly owner: { readonly pid: number } };
+  });
+
+describe.skipIf(observedPlatforms.length === 0)(
+  "OpenCodeServerLedger reading ps output on macOS",
+  () => {
+    const OTHER_ROW = "    1     1 Ss   Mon Jan  1 00:00:00 2024     /sbin/launchd\n";
+    const results = {
+      "exit 1 with no output": { code: 1 },
+      "exit 1 with a message on stderr": {
+        code: 1,
+        stderr: "ps: kvm_getprocs: Operation not permitted\n",
+      },
+      "exit 2 with no output": { code: 2 },
+      "exit 143 (killed by SIGTERM)": { code: 143 },
+      "exit 0 with an unparseable row": { code: 0, stdout: "PID PGID STAT STARTED COMMAND\n" },
+      "exit 0 with no rows": { code: 0 },
+      "exit 0 with rows for other processes only": { code: 0, stdout: OTHER_ROW },
+    } as const;
+    const cases = [
+      // Exit 1 with nothing printed is how ps reports that no process matched.
+      { owner: "alive", unreadable: "owner", result: "exit 1 with no output", reaped: true },
+      {
+        owner: "alive",
+        unreadable: "owner",
+        result: "exit 1 with a message on stderr",
+        reaped: false,
+      },
+      { owner: "alive", unreadable: "owner", result: "exit 2 with no output", reaped: false },
+      {
+        owner: "alive",
+        unreadable: "owner",
+        result: "exit 143 (killed by SIGTERM)",
+        reaped: false,
+      },
+      {
+        owner: "alive",
+        unreadable: "owner",
+        result: "exit 0 with an unparseable row",
+        reaped: false,
+      },
+      { owner: "alive", unreadable: "owner", result: "exit 0 with no rows", reaped: false },
+      {
+        owner: "alive",
+        unreadable: "owner",
+        result: "exit 0 with rows for other processes only",
+        reaped: false,
+      },
+      { owner: "dead", unreadable: "server", result: "exit 2 with no output", reaped: false },
+      {
+        owner: "dead",
+        unreadable: "server",
+        result: "exit 0 with an unparseable row",
+        reaped: false,
+      },
+      { owner: "dead", unreadable: "server", result: "exit 1 with no output", reaped: false },
+    ] as const;
+
+    it.live.each(
+      cases.map(
+        (row) =>
+          [
+            `${row.reaped ? "stops" : "keeps"} the group of a ${row.owner === "alive" ? "live" : "dead"} owner when ps for the ${row.unreadable} gives ${row.result}`,
+            row,
+          ] as const,
+      ),
+    )("%s", ([, { owner, unreadable, result, reaped }]) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const server = yield* spawnGroup(SERVE_ARGS);
+        yield* recordServer(stateDir, server, owner);
+        const recorded = yield* readRecord(stateDir, server.pid);
+        const target = String(unreadable === "owner" ? recorded.owner.pid : recorded.pid);
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          command._tag === "StandardCommand" && command.args.includes(target)
+            ? Effect.succeed(psHandle(results[result]))
+            : real.spawn(command),
+        );
+
+        const ledger = yield* OpenCodeServerLedger.make({ stateDir }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        yield* ledger.reapOrphans;
+
+        expect(groupExists(server.pid)).toBe(!reaped);
+        expect(yield* fs.readDirectory(`${stateDir}/opencode-servers`)).toEqual(
+          reaped ? [] : [`${server.pid}.json`],
+        );
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
+    );
+  },
+);
+
+describe.each(observedPlatforms)("OpenCodeServerLedger stopping as %s", (platform) => {
+  it.live("keeps the record when stopping the group is denied", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+      const server = yield* spawnGroup(SERVE_ARGS);
+      yield* recordFromDeadServer(stateDir, server);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          signals.denied = true;
+        }),
+        () =>
+          Effect.sync(() => {
+            signals.denied = false;
+          }),
+      );
+
+      const restarted = yield* OpenCodeServerLedger.make({ stateDir });
+      yield* restarted.reapOrphans;
+
+      expect(groupExists(server.pid)).toBe(true);
+      expect(yield* fs.readDirectory(`${stateDir}/opencode-servers`)).toEqual([
+        `${server.pid}.json`,
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provide(NodeServices.layer),
+    ),
+  );
+});
+
+describe.skipIf(observedPlatforms.length === 0)(
+  "OpenCodeServerLedger tracking without proof",
+  () => {
+    // Counts ps runs that look at the tracked group; the rest go to the real spawner.
+    const countingPs = (pgid: number, refuse: boolean) =>
+      Effect.gen(function* () {
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const runs: Array<ReadonlyArray<string>> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return real.spawn(command);
+          const args = command.args.filter((arg) => typeof arg === "string");
+          if (!args.includes(String(pgid)) && !args.includes("-A")) return real.spawn(command);
+          runs.push(args);
+          return refuse && args.includes(String(pgid))
+            ? Effect.succeed(psHandle({ code: 1, stderr: "ps: Operation not permitted\n" }))
+            : real.spawn(command);
+        });
+        return { runs, spawner };
+      });
+
+    it.live("runs no ps when the owner is unproven", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const server = yield* spawnGroup(SERVE_ARGS);
+        const { runs, spawner } = yield* countingPs(server.pid, false);
+        const ledger = yield* OpenCodeServerLedger.make({
+          stateDir,
+          ownerPid: yield* exitedPid,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+        yield* Effect.asVoid(ledger.track({ pid: server.pid, port: 4096, args: SERVE_ARGS }));
+
+        expect(runs).toEqual([]);
+        expect(yield* fs.exists(`${stateDir}/opencode-servers/${server.pid}.json`)).toBe(false);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
+    );
+
+    it.live("does not list every process when the leader cannot be read", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const server = yield* spawnGroup(SERVE_ARGS);
+        const { runs, spawner } = yield* countingPs(server.pid, true);
+        const ledger = yield* OpenCodeServerLedger.make({ stateDir }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* Effect.asVoid(ledger.track({ pid: server.pid, port: 4096, args: SERVE_ARGS }));
+
+        expect(runs.filter((args) => args.includes("-A"))).toEqual([]);
+        expect(yield* fs.exists(`${stateDir}/opencode-servers/${server.pid}.json`)).toBe(false);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provide(NodeServices.layer),
+      ),
+    );
+  },
+);
+
+describe.skipIf(observedPlatforms.length === 0)(
+  "OpenCodeServerLedger reading /proc on Linux",
+  () => {
+    const START_TIME = "12345";
+    const COMMAND = `opencode ${SERVE_ARGS.join(" ")}`;
+    // Fields after the command name: state, ppid, pgrp, ..., starttime is the 20th.
+    const stat = (pid: number) =>
+      `${pid} (opencode) S 1 ${pid} ${pid} 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 ${START_TIME} 0 0`;
+
+    it.live.each([
+      [
+        "stops the group when /proc has no entry for the owner",
+        { owner: "NotFound", reaped: true },
+      ],
+      [
+        "keeps the group when reading the owner's /proc entry is denied",
+        { owner: "PermissionDenied", reaped: false },
+      ],
+    ] as const)("%s", ([, { owner: ownerRead, reaped }]) =>
+      Effect.gen(function* () {
+        const real = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* real.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const directory = path.join(stateDir, "opencode-servers");
+        const owner = yield* spawnGroup([]);
+        const server = yield* spawnGroup(SERVE_ARGS);
+        yield* real.makeDirectory(directory, { recursive: true });
+        yield* real.writeFileString(
+          path.join(directory, `${server.pid}.json`),
+          JSON.stringify({
+            version: 1,
+            pgid: server.pid,
+            pid: server.pid,
+            startTime: START_TIME,
+            command: COMMAND,
+            args: SERVE_ARGS,
+            port: 4096,
+            stateDir,
+            owner: { pid: owner.pid, startTime: START_TIME },
+          }),
+        );
+        const procFs: FileSystem.FileSystem = {
+          ...real,
+          readFileString: (file, encoding) => {
+            if (file === `/proc/${owner.pid}/stat`) {
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: ownerRead,
+                  module: "FileSystem",
+                  method: "readFileString",
+                  pathOrDescriptor: file,
+                }),
+              );
+            }
+            if (file === `/proc/${server.pid}/stat`) return Effect.succeed(stat(server.pid));
+            if (file === `/proc/${server.pid}/cmdline`) {
+              return Effect.succeed(`${COMMAND.replaceAll(" ", "\0")}\0`);
+            }
+            return real.readFileString(file, encoding);
+          },
+        };
+
+        const ledger = yield* OpenCodeServerLedger.make({ stateDir }).pipe(
+          Effect.provideService(FileSystem.FileSystem, procFs),
+        );
+        yield* ledger.reapOrphans;
+
+        expect(groupExists(server.pid)).toBe(!reaped);
+        expect(yield* real.readDirectory(directory)).toEqual(reaped ? [] : [`${server.pid}.json`]);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(NodeServices.layer),
+      ),
     );
   },
 );
