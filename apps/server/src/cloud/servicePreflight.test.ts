@@ -4,21 +4,29 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as DatabaseGuard from "../persistence/DatabaseGuard.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import { generateMigrationHistoryFixture } from "../persistence/migrationHistory/syntheticFixtures.ts";
 
-import { runServicePreflight } from "./servicePreflight.ts";
+import packageJson from "../../package.json" with { type: "json" };
+import * as ProcessRunner from "../processRunner.ts";
+import { PinnedRuntimePreflightBlockedError } from "./pinnedRuntime.ts";
+import { runServicePreflight, runStagedServicePreflight } from "./servicePreflight.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 const filesOf = (directory: string) =>
@@ -45,6 +53,7 @@ const until = Date.now() + Number(forMs);
 let rows = 0;
 insert.run(process.pid + "-" + rows++);
 NodeFS.writeSync(1, "writing\\n");
+// Back to back: a gap between writes lets a snapshot through, and that one is rightly ready.
 while (Date.now() < until) insert.run(process.pid + "-" + rows++);
 db.close();
 `;
@@ -60,9 +69,12 @@ const startWriter = (databasePath: string, forMs: number) =>
       child.stdout.once("data", () => resume(Effect.succeed(child)));
       child.once("exit", (code) => resume(Effect.die(new Error(`The writer exited with ${code}`))));
     }),
+    // Waits for the exit, so the temporary directory goes only after the writer.
     (child) =>
-      Effect.sync(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill();
+      Effect.callback<void>((resume) => {
+        if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.void);
+        child.once("exit", () => resume(Effect.void));
+        child.kill();
       }),
   );
 
@@ -188,6 +200,99 @@ it.layer(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer))("service pr
       expect(writes).toBe(3);
       db.close();
     }).pipe(TestClock.withLive),
+  );
+
+  it.effect.each([["ready"], ["blocked"]] as const)(
+    "the preflight command prints exactly one JSON value for a %s store",
+    ([expected]) =>
+      Effect.gen(function* () {
+        const current = yield* missingDatabase;
+        yield* runMigrations().pipe(Effect.provide(NodeSqliteClient.layer({ filename: current })));
+        if (expected === "blocked") {
+          const db = new NodeSqlite.DatabaseSync(current);
+          db.exec("ALTER TABLE chief_coordination_supervisors ADD COLUMN drift_note TEXT");
+          db.close();
+        }
+        const home = NodePath.dirname(current);
+        const { stdout, stderr } = yield* Effect.promise(
+          () =>
+            new Promise<{ stdout: string; stderr: string }>((resolve, reject) =>
+              NodeChildProcess.execFile(
+                process.execPath,
+                [
+                  NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)),
+                  "__service-preflight",
+                  "--database-path",
+                  current,
+                  "--launcher-protocol",
+                  String(SERVICE_LAUNCHER_PROTOCOL),
+                ],
+                {
+                  encoding: "utf8",
+                  env: { ...process.env, T3CODE_HOME: home, T3CODE_TELEMETRY_ENABLED: "false" },
+                },
+                (error, stdout, stderr) => (error ? reject(error) : resolve({ stdout, stderr })),
+              ),
+            ),
+        );
+        // The updater decodes all of stdout as one JSON value.
+        const lines = stdout.trim().split("\n");
+        expect(lines, stderr).toHaveLength(1);
+        expect(JSON.parse(stdout)).toMatchObject({ status: expected });
+        expect(stdout + stderr).not.toContain(DatabaseGuard.SNAPSHOT_PREFIX);
+      }),
+  );
+
+  it.effect.each([["absent"], ["current"], ["future"]] as const)(
+    "the staged preflight runs the real command and decodes its answer (%s store)",
+    ([store]) =>
+      Effect.gen(function* () {
+        const databasePath = yield* missingDatabase;
+        const home = NodePath.dirname(databasePath);
+        if (store !== "absent") {
+          yield* runMigrations().pipe(
+            Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
+          );
+        }
+        if (store === "future") {
+          const db = new NodeSqlite.DatabaseSync(databasePath);
+          db.exec(
+            "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'FromNightly')",
+          );
+          db.close();
+        }
+        // A staged runtime's entry point: this checkout's CLI, with its home kept here.
+        const versionDir = NodePath.join(home, "runtime");
+        const entryPath = NodePath.join(versionDir, "t3");
+        NodeFS.mkdirSync(versionDir);
+        NodeFS.writeFileSync(
+          entryPath,
+          [
+            "#!/bin/sh",
+            `export T3CODE_HOME=${JSON.stringify(home)} T3CODE_TELEMETRY_ENABLED=false`,
+            `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)))} "$@"`,
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const outcome = yield* runStagedServicePreflight({
+          runner,
+          runtime: { versionDir, entryPath, sentinelPath: NodePath.join(versionDir, "ready") },
+          targetVersion: packageJson.version,
+          databasePath,
+          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+        }).pipe(Effect.exit);
+        if (store === "future") {
+          expect(Exit.isFailure(outcome)).toBe(true);
+          const failure = Exit.isFailure(outcome) ? Cause.squash(outcome.cause) : undefined;
+          expect(failure).toBeInstanceOf(PinnedRuntimePreflightBlockedError);
+          expect(String(Predicate.hasProperty(failure, "reason") ? failure.reason : "")).toContain(
+            "Refused (future)",
+          );
+        } else {
+          expect(Exit.isSuccess(outcome), String(outcome)).toBe(true);
+        }
+      }).pipe(Effect.provide(ProcessRunner.layer)),
   );
 
   it.effect(

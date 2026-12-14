@@ -126,10 +126,10 @@ it.effect(
 
 const verified = () => Effect.void;
 
-/** The guard's part of an import: a byte copy of the V1 main file and WAL. */
-/** The caller's private directory for the import, as the guard gives it one. */
-const workDirectory = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-work-"));
+/** The caller's private directory for the import, inside the test's own, which it removes. */
+const workDirectory = (directory: string) => NodeFS.mkdtempSync(NodePath.join(directory, ".work-"));
 
+/** The guard's part of an import: a byte copy of the V1 main file and WAL. */
 const copyOf = (sourcePath: string) => ({
   path: sourcePath,
   copyInto: (destination: string) =>
@@ -148,7 +148,7 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
   return Effect.gen(function* () {
     NodeFS.writeFileSync(sourcePath, "invalid SQLite");
     const failure = yield* Effect.flip(
-      importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, workDirectory()),
+      importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, workDirectory(directory)),
     );
     assert.isFalse(Predicate.isTagged(failure.cause, "V2DatabaseImportError"));
     assert.isFalse(NodeFS.existsSync(destinationPath));
@@ -158,7 +158,12 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
       source.exec(
         "PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('committed'); CREATE TABLE dropped(blob BLOB); INSERT INTO dropped VALUES (randomblob(65536)); DROP TABLE dropped; BEGIN; INSERT INTO messages VALUES ('uncommitted');",
       );
-      yield* importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, workDirectory());
+      yield* importLegacyDatabase(
+        destinationPath,
+        copyOf(sourcePath),
+        verified,
+        workDirectory(directory),
+      );
       const copy = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
       try {
         assert.deepEqual(
@@ -204,7 +209,7 @@ it.effect("starts fresh without V1 and never imports over existing V2 state", ()
       assert.equal((yield* sql`SELECT title FROM projection_projects`)[0]?.title, "fresh V2 work");
     }).pipe(Effect.provide(layerDatabase));
     const failure = yield* Effect.flip(
-      importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, workDirectory()),
+      importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, workDirectory(directory)),
     );
     assert.instanceOf(failure, V2DatabaseImportError);
   }).pipe(
@@ -231,11 +236,14 @@ it.effect("publishes nothing when the imported copy fails verification", () => {
         destinationPath,
         copyOf(sourcePath),
         () => Effect.fail("not exact" as const),
-        workDirectory(),
+        workDirectory(directory),
       ),
     );
     assert.equal(failure, "not exact");
-    assert.deepEqual(NodeFS.readdirSync(directory), ["state.sqlite"]);
+    assert.deepEqual(
+      NodeFS.readdirSync(directory).filter((entry) => !entry.startsWith(".work-")),
+      ["state.sqlite"],
+    );
     assert.deepEqual(NodeFS.readFileSync(sourcePath), original);
   }).pipe(
     Effect.provide(NodeServices.layer),
@@ -262,7 +270,12 @@ it.effect("leaves every import-named directory it did not record, even a dead on
     const source = new NodeSqlite.DatabaseSync(sourcePath);
     source.exec("CREATE TABLE v1 (id INTEGER)");
     source.close();
-    yield* importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, workDirectory());
+    yield* importLegacyDatabase(
+      destinationPath,
+      copyOf(sourcePath),
+      verified,
+      workDirectory(directory),
+    );
     for (const name of others) {
       assert.equal(
         NodeFS.readFileSync(NodePath.join(directory, name, "keep"), "utf8"),

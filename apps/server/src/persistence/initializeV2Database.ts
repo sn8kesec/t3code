@@ -57,6 +57,10 @@ export const importLegacyDatabase = Effect.fn("importLegacyDatabase")(function* 
   return yield* Effect.gen(function* () {
     const privateSource = path.join(workDirectory, "source.sqlite");
     yield* source.copyInto(privateSource);
+    // A copy keeps a read-only V1's mode, and the worker writes the copy's header.
+    for (const file of [privateSource, `${privateSource}-wal`]) {
+      if (yield* fs.exists(file)) yield* fs.chmod(file, 0o600);
+    }
     const snapshotPath = path.join(workDirectory, "snapshot.sqlite");
     yield* Effect.callback<void, V2DatabaseImportError>((resume) => {
       const fail = (cause: unknown) =>

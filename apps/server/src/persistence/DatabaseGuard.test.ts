@@ -2,14 +2,17 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -215,6 +218,19 @@ const frozenLegacy = Effect.fn("test.frozenLegacy")(function* (
   } finally {
     db.close();
   }
+});
+
+const markerWrites = vi.hoisted(() => ({ fail: undefined as Error | undefined }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFS>();
+  const writeFileSync: typeof actual.writeFileSync = (file, ...rest) => {
+    if (markerWrites.fail !== undefined && String(file).endsWith("schema-guard-marker")) {
+      throw markerWrites.fail;
+    }
+    return actual.writeFileSync(file, ...rest);
+  };
+  return { ...actual, writeFileSync };
 });
 
 const testLayer = Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer);
@@ -637,20 +653,12 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
           linked,
           NodeFS.readFileSync(NodePath.join(target, DatabaseGuard.SNAPSHOT_MARKER), "utf8"),
         );
-        const outside = yield* makeCase();
+        const unexpected = abandonedSnapshot(directory);
+        NodeFS.writeFileSync(NodePath.join(unexpected, "notes.txt"), "someone else's");
         const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
-        const record: Array<unknown> = JSON.parse(NodeFS.readFileSync(recordPath, "utf8"));
-        const { dev, ino } = NodeFS.lstatSync(outside, { bigint: true });
-        const outsideMarker = NodeCrypto.randomUUID();
-        NodeFS.writeFileSync(NodePath.join(outside, DatabaseGuard.SNAPSHOT_MARKER), outsideMarker);
-        record.push({
-          name: `../${NodePath.basename(outside)}`,
-          dev: String(dev),
-          ino: String(ino),
-          marker: outsideMarker,
-        });
-        NodeFS.writeFileSync(recordPath, JSON.stringify(record));
         const kept = [
+          NodePath.join(unexpected, "notes.txt"),
+          NodePath.join(unexpected, "store.sqlite"),
           notes,
           backup,
           nested,
@@ -671,10 +679,261 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
         assert.isFalse(NodeFS.existsSync(abandoned));
         assert.isFalse(NodeFS.existsSync(target));
         // The link's target was a recorded snapshot of its own; the link itself stays.
-        for (const entry of [...kept, linked, outside]) {
+        for (const entry of [...kept, linked]) {
           assert.isDefined(NodeFS.lstatSync(entry, { throwIfNoEntry: false }), entry);
         }
-        assert.isFalse(NodeFS.existsSync(recordPath));
+        // Each directory it kept stays listed; only those removed leave the record.
+        const listed: Array<{ readonly name: string }> = JSON.parse(
+          NodeFS.readFileSync(recordPath, "utf8"),
+        );
+        assert.sameMembers(
+          listed.map((entry) => entry.name),
+          [replaced, remarked, shared, linked, unexpected].map((entry) => NodePath.basename(entry)),
+        );
+      }),
+  );
+
+  it.effect.each([
+    ["invalid JSON", (record: string) => NodeFS.writeFileSync(record, "{not json")],
+    ["another format", (record: string) => NodeFS.writeFileSync(record, `{"snapshots":[]}`)],
+    [
+      "an entry outside the folder",
+      (record: string) =>
+        NodeFS.writeFileSync(
+          record,
+          JSON.stringify([{ name: "../elsewhere", dev: "1", ino: "2", marker: "m" }]),
+        ),
+    ],
+    [
+      "a symlink",
+      (record: string) => {
+        const target = `${NodePath.dirname(record)}/notes.json`;
+        NodeFS.writeFileSync(target, "[]");
+        NodeFS.symlinkSync(target, record);
+      },
+    ],
+    [
+      "a hard link",
+      (record: string) => {
+        NodeFS.writeFileSync(record, "[]");
+        NodeFS.linkSync(record, `${NodePath.dirname(record)}/notes.json`);
+      },
+    ],
+    ["a directory", (record: string) => NodeFS.mkdirSync(record)],
+  ] as const)("keeps a snapshot record that is %s, and refuses", ([, make]) =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(storeIn(directory));
+      const abandoned = abandonedSnapshot(directory);
+      const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
+      NodeFS.rmSync(recordPath);
+      make(recordPath);
+      const recordBefore = NodeFS.lstatSync(recordPath, { bigint: true });
+
+      const refused = yield* expectRefused(directory, "snapshot-record");
+      assert.include(refused.message, recordPath);
+      assert.include(refused.message, "Move it aside and retry");
+      const recordAfter = NodeFS.lstatSync(recordPath, { bigint: true });
+      assert.deepEqual(
+        [recordAfter.ino, recordAfter.nlink, recordAfter.mtimeNs],
+        [recordBefore.ino, recordBefore.nlink, recordBefore.mtimeNs],
+      );
+      assert.isTrue(NodeFS.existsSync(NodePath.join(abandoned, "store.sqlite")));
+    }),
+  );
+
+  it.effect("never writes through a snapshot record swapped for a link during the check", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(storeIn(directory));
+      const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
+      const target = NodePath.join(directory, "notes.json");
+      NodeFS.writeFileSync(target, "someone else's");
+      yield* guardAndPrepare(directory, {
+        afterSnapshot: () =>
+          Effect.sync(() => {
+            NodeFS.rmSync(recordPath);
+            NodeFS.symlinkSync(target, recordPath);
+          }),
+      });
+      assert.equal(NodeFS.readFileSync(target, "utf8"), "someone else's");
+      assert.isTrue(NodeFS.lstatSync(recordPath).isSymbolicLink());
+    }),
+  );
+
+  it.effect.each([["owned"], ["unowned"]] as const)(
+    "leaves a snapshot directory replaced during the check (%s)",
+    ([ownership]) =>
+      Effect.gen(function* () {
+        const directory = yield* makeCase();
+        yield* migratedStore(storeIn(directory));
+        let snapshot = "";
+        const moved = NodePath.join(directory, "moved-aside");
+        const options: DatabaseGuard.GuardOptions = {
+          afterSnapshot: (snapshotDirectory) =>
+            Effect.sync(() => {
+              snapshot = snapshotDirectory;
+              NodeFS.renameSync(snapshotDirectory, moved);
+              NodeFS.mkdirSync(snapshotDirectory, { mode: 0o700 });
+              NodeFS.copyFileSync(
+                NodePath.join(moved, DatabaseGuard.SNAPSHOT_MARKER),
+                NodePath.join(snapshotDirectory, DatabaseGuard.SNAPSHOT_MARKER),
+              );
+              NodeFS.writeFileSync(NodePath.join(snapshotDirectory, "store.sqlite"), "theirs");
+            }),
+        };
+        yield* Effect.exit(
+          ownership === "owned"
+            ? guardAndPrepare(directory, options).pipe(Effect.asVoid)
+            : DatabaseGuard.checkStoreWithoutOwnership(storeIn(directory), options).pipe(
+                Effect.asVoid,
+              ),
+        );
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(snapshot, "store.sqlite"), "utf8"),
+          "theirs",
+        );
+        assert.isTrue(NodeFS.existsSync(moved));
+      }),
+  );
+
+  it.effect.each([["owned"], ["unowned"]] as const)(
+    "keeps its own snapshot directory once it holds a file it did not make (%s)",
+    ([ownership]) =>
+      Effect.gen(function* () {
+        const directory = yield* makeCase();
+        yield* migratedStore(storeIn(directory));
+        let snapshot = "";
+        const options: DatabaseGuard.GuardOptions = {
+          afterSnapshot: (snapshotDirectory) =>
+            Effect.sync(() => {
+              snapshot = snapshotDirectory;
+              NodeFS.writeFileSync(NodePath.join(snapshotDirectory, "notes.txt"), "theirs");
+            }),
+        };
+        yield* ownership === "owned"
+          ? guardAndPrepare(directory, options).pipe(Effect.asVoid)
+          : DatabaseGuard.checkStoreWithoutOwnership(storeIn(directory), options).pipe(
+              Effect.asVoid,
+            );
+        assert.equal(NodeFS.readFileSync(NodePath.join(snapshot, "notes.txt"), "utf8"), "theirs");
+        // Kept, and an owner keeps it listed; the preflight records nothing.
+        const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
+        assert.deepEqual(
+          NodeFS.existsSync(recordPath)
+            ? JSON.parse(NodeFS.readFileSync(recordPath, "utf8")).map(
+                (entry: { readonly name: string }) => entry.name,
+              )
+            : [],
+          ownership === "owned" ? [NodePath.basename(snapshot)] : [],
+        );
+      }),
+  );
+
+  it.effect("refuses the V1 import before publishing when a companion appears during it", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      const legacy = NodePath.join(directory, "state.sqlite");
+      yield* migratedStore(legacy, 54);
+      const wal = `${storeIn(directory)}-wal`;
+      const refused = yield* Effect.flip(
+        guardAndPrepare(directory, {
+          copyMode: "copy",
+          copyFile: async (source, target, mode) => {
+            await NodeFSP.copyFile(source, target, mode);
+            // The import's own copy of V1: another program starts a log beside the store.
+            if (NodePath.basename(target) === "source.sqlite") NodeFS.writeFileSync(wal, "theirs");
+          },
+        }),
+      );
+      assert.instanceOf(refused, DatabaseGuard.DatabaseGuardRefusedError);
+      assert.equal(refused.classification, "changed");
+      assert.isFalse(NodeFS.existsSync(storeIn(directory)));
+      assert.equal(NodeFS.readFileSync(wal, "utf8"), "theirs");
+    }),
+  );
+
+  it.effect.each([
+    ["win32", true],
+    ["darwin", false],
+  ] as const)("on %s, a recorded snapshot that is not 0700 is removed: %s", ([platform, removed]) =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(storeIn(directory));
+      const abandoned = abandonedSnapshot(directory);
+      // As Windows reports any directory.
+      NodeFS.chmodSync(abandoned, 0o777);
+      yield* guardAndPrepare(directory).pipe(Effect.provideService(HostProcess.Platform, platform));
+      assert.equal(!NodeFS.existsSync(abandoned), removed);
+      const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
+      // A kept directory stays listed.
+      assert.equal(NodeFS.existsSync(recordPath), !removed);
+    }),
+  );
+
+  it.effect("fails the V1 import cleanly when its directory's marker cannot be written", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(NodePath.join(directory, "state.sqlite"), 54);
+      const outcome = yield* Effect.exit(
+        guardAndPrepare(directory, {
+          // The guard's own check has written its marker; the import's is next.
+          afterSnapshot: () =>
+            Effect.sync(() => {
+              markerWrites.fail = Object.assign(new Error("no space left on device"), {
+                code: "ENOSPC",
+              });
+            }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              markerWrites.fail = undefined;
+            }),
+          ),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(outcome));
+      if (Exit.isFailure(outcome)) {
+        assert.isFalse(Cause.hasDies(outcome.cause), Cause.pretty(outcome.cause));
+        assert.isTrue(
+          Cause.prettyErrors(outcome.cause).some((error) => error.name === "V2DatabaseImportError"),
+          Cause.pretty(outcome.cause),
+        );
+      }
+      assert.deepEqual(
+        NodeFS.readdirSync(directory).filter((entry) =>
+          entry.startsWith(DatabaseGuard.SNAPSHOT_PREFIX),
+        ),
+        [],
+      );
+      assert.isFalse(NodeFS.existsSync(storeIn(directory)));
+    }),
+  );
+
+  it.effect.each(AUTO_VACUUM_MODES)(
+    "imports a read-only V1 database with WAL-only rows (auto_vacuum %s)",
+    (autoVacuum) =>
+      Effect.gen(function* () {
+        const directory = yield* makeCase();
+        yield* frozenLegacy(
+          directory,
+          30,
+          `INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES ('read-only', 'Read-only V1 project', '/tmp/v1', '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+          autoVacuum,
+        );
+        const files = ["state.sqlite", "state.sqlite-wal"].map((name) =>
+          NodePath.join(directory, name),
+        );
+        for (const file of files) NodeFS.chmodSync(file, 0o400);
+        const before = files.map((file) => NodeFS.readFileSync(file));
+        assert.equal((yield* guardAndPrepare(directory)).kind, "import-v1");
+        assert.equal((yield* guardAndPrepare(directory)).kind, "current");
+        assert.deepEqual(
+          files.map((file) => NodeFS.readFileSync(file)),
+          before,
+        );
+        for (const file of files) assert.equal(NodeFS.statSync(file).mode & 0o777, 0o400);
       }),
   );
 
@@ -815,7 +1074,13 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
       const failure = yield* expectRefused(directory, classification);
       assert.equal(failure.dbPath, legacy);
       assert.equal(failure.legacyImportInto, storeIn(directory));
-      assert.include(failure.message, `the V1 database at ${legacy}`);
+      assert.include(
+        failure.message,
+        classification === "not-v1"
+          ? `${legacy} is not a V1 database`
+          : `the V1 database at ${legacy}`,
+      );
+      assert.notInclude(failure.message, "is a V2 database, not a V1 one");
       assert.include(failure.message, "no V2 database was created");
       // The converter is named only for a history it accepts.
       if (classification === "known-upgradable") {
