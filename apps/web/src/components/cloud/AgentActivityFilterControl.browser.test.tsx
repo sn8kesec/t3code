@@ -29,7 +29,7 @@ function topLevel(id: string, title: string, overrides: object = {}) {
 
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useThreadShells: (() => [
+  useQuietThreadShells: (() => [
     topLevel("chief", "Chief"),
     topLevel("worker", "Worker"),
     topLevel("archived", "Archived", { archivedAt: "2026-12-01T00:00:00.000Z" }),
@@ -42,6 +42,11 @@ vi.mock(import("../../state/entities"), async (original) => ({
       },
     }),
   ]) as never,
+}));
+
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: (() => true) as never,
 }));
 
 vi.mock(import("../../state/query"), async (original) => ({

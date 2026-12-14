@@ -1492,7 +1492,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Publish agent activity"),
     to: "/settings/access",
     targetId: "connections-environment",
-    searchTerms: [msg("mobile push notifications live activities cloud tunnel")],
+    searchTerms: [
+      msg("mobile push notifications live activities cloud tunnel"),
+      msg("filter chief only selected threads"),
+    ],
     cloudOnly: true,
   },
   {

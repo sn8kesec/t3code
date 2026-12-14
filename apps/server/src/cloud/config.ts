@@ -89,6 +89,25 @@ export function agentActivityFilterIncludes(
   }
 }
 
+/** The filter that publishes only what both publish, so a fallback never widens either. */
+export function narrowestAgentActivityFilter(
+  a: AgentActivityFilter,
+  b: AgentActivityFilter,
+): AgentActivityFilter {
+  if (a.mode === "none" || b.mode === "none") return AGENT_ACTIVITY_FILTER_NONE;
+  if (a.mode === "all") return b;
+  if (b.mode === "all") return a;
+  return {
+    mode: "selected",
+    threads: a.threads.filter((thread) =>
+      b.threads.some(
+        (other) =>
+          other.environmentId === thread.environmentId && other.threadId === thread.threadId,
+      ),
+    ),
+  };
+}
+
 export function describeAgentActivityFilter(filter: AgentActivityFilter): string {
   switch (filter.mode) {
     case "all":

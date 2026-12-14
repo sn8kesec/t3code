@@ -1,5 +1,6 @@
 import {
   type AgentActivityFilter,
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   isListedThreadLineage,
   type ThreadId,
@@ -7,9 +8,10 @@ import {
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 
-import { useThreadShells } from "../../state/entities";
+import { useQuietThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
@@ -31,23 +33,29 @@ export function AgentActivityFilterControl({
   readonly onChange: (filter: AgentActivityFilter) => void;
 }) {
   const gt = useGT();
-  const threads = useThreadShells();
+  const threads = useQuietThreadShells();
+  const canReadOrchestration = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const { data: chiefStatus } = useEnvironmentQuery(
-    serverEnvironment.chiefInboxStatus({ environmentId, input: {} }),
+    canReadOrchestration ? serverEnvironment.chiefInboxStatus({ environmentId, input: {} }) : null,
   );
-  const candidates = threads.filter(
-    (thread) =>
-      thread.environmentId === environmentId &&
-      thread.archivedAt === null &&
-      thread.deletedAt === null &&
-      isListedThreadLineage(thread.lineage),
+  const candidates = new Map(
+    threads
+      .filter(
+        (thread) =>
+          thread.environmentId === environmentId &&
+          thread.archivedAt === null &&
+          thread.deletedAt === null &&
+          isListedThreadLineage(thread.lineage),
+      )
+      .map((thread) => [thread.id, thread] as const),
   );
   const selectedIds = value.mode === "selected" ? value.threads.map((t) => t.threadId) : [];
+  const selected = new Set(selectedIds);
   const titleOf = (threadId: ThreadId) =>
-    candidates.find((thread) => thread.id === threadId)?.title ?? gt("Unavailable thread");
-  const addable = candidates.filter((thread) => !selectedIds.includes(thread.id));
+    candidates.get(threadId)?.title ?? gt("Unavailable thread");
+  const addable = [...candidates.values()].filter((thread) => !selected.has(thread.id));
   const chiefThreadId =
-    chiefStatus?.threadId != null && candidates.some((t) => t.id === chiefStatus.threadId)
+    chiefStatus?.threadId != null && candidates.has(chiefStatus.threadId)
       ? chiefStatus.threadId
       : null;
   const select = (threadIds: ReadonlyArray<ThreadId>) =>
@@ -114,7 +122,7 @@ export function AgentActivityFilterControl({
               {selectedIds.map((threadId) => (
                 <li
                   key={threadId}
-                  className="flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
+                  className="flex min-w-0 max-w-full items-center gap-1 rounded-md border px-2 py-0.5 text-xs"
                 >
                   <span className="truncate">{titleOf(threadId)}</span>
                   <Button

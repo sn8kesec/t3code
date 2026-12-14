@@ -183,6 +183,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly filter?: AgentActivityFilter;
     /** Runs while the payload is signed, after it is built and before it is sent. */
     readonly onSign?: () => Effect.Effect<void>;
+    /** Runs before a secret write lands. */
+    readonly onSecretWrite?: (name: string) => Effect.Effect<void>;
   } = {},
 ) {
   const values =
@@ -216,7 +218,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
         return Effect.succeed(Option.fromUndefinedOr(values.get(name)));
       }),
     create: (name, value) => Effect.sync(() => void values.set(name, value)),
-    set: (name, value) => Effect.sync(() => void values.set(name, value)),
+    set: (name, value) =>
+      (options.onSecretWrite?.(name) ?? Effect.void).pipe(
+        Effect.andThen(Effect.sync(() => void values.set(name, value))),
+      ),
     remove: (name) => Effect.sync(() => void values.delete(name)),
     getOrCreateRandom: unused,
   });
@@ -1607,6 +1612,67 @@ describe("agent activity filter", () => {
         ["running", null],
       );
       assert.deepEqual(trackedThreads(values), []);
+    }),
+  );
+
+  it.effect("rechecks the filter after recording the thread and before sending", () =>
+    Effect.gen(function* () {
+      const recording = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { relay, secrets, publications, values } = yield* makeTestRelay({
+        onSecretWrite: (name) =>
+          name === AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET
+            ? Deferred.succeed(recording, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            : Effect.void,
+      });
+      const publishing = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
+      yield* Deferred.await(recording);
+      yield* setFilter(secrets, { mode: "none" });
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(publishing);
+      assert.deepEqual(publications, []);
+
+      // The record may outlive the dropped send; it only ever leads to a removal.
+      yield* relay.publishThread(THREAD_ID);
+      assert.deepEqual(
+        publications.map((p) => p.state),
+        [null],
+      );
+      assert.deepEqual(trackedThreads(values), []);
+    }),
+  );
+
+  it.effect("removes selected threads archived or deleted before a restart", () =>
+    Effect.gen(function* () {
+      const shells = yield* twoRunningThreads();
+      const first = yield* makeTestRelay({
+        readShell: shells.readShell,
+        filter: select(THREAD_ID, SECOND_THREAD_ID),
+      });
+      yield* first.relay.publishThread(THREAD_ID);
+      yield* first.relay.publishThread(SECOND_THREAD_ID);
+      yield* shells.set(shell({ archivedAt: DateTime.makeUnsafe(NOW) }));
+      yield* shells.remove(SECOND_THREAD_ID);
+
+      const restarted = yield* makeTestRelay({
+        values: first.values,
+        readShell: shells.readShell,
+        // The active snapshot lists neither thread any more.
+        readCatchUpThreads: Effect.succeed([]),
+      });
+      yield* restarted.relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* restarted.relay.drain;
+      yield* TestClock.adjust("5 seconds");
+      yield* restarted.relay.drain;
+      assert.sameDeepMembers(
+        restarted.publications.map((p) => [threadOf(p), p.state]),
+        [
+          [THREAD_ID, null],
+          [SECOND_THREAD_ID, null],
+        ],
+      );
+      assert.deepEqual(trackedThreads(first.values), []);
     }),
   );
 

@@ -120,6 +120,8 @@ function ConfiguredConnectOnboardingDialog() {
   const [publishAgentActivity, setPublishAgentActivity] = useState(true);
   // Null until the server reports one; an older server would drop a filter it was sent.
   const [agentActivityFilter, setAgentActivityFilter] = useState<AgentActivityFilter | null>(null);
+  // Only a filter the user changed here is saved, so a stale prefill never overwrites the host's.
+  const [agentActivityFilterEdited, setAgentActivityFilterEdited] = useState(false);
   const [requireDeviceApproval, setRequireDeviceApproval] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
@@ -164,6 +166,7 @@ function ConfiguredConnectOnboardingDialog() {
       setExposeEnvironment(true);
       setPublishAgentActivity(true);
       setAgentActivityFilter(null);
+      setAgentActivityFilterEdited(false);
       setRequireDeviceApproval(false);
       setDontShowAgain(false);
       setStep(canManageRelay && controller.linkState.target !== null ? "publish" : "devices");
@@ -228,7 +231,9 @@ function ConfiguredConnectOnboardingDialog() {
     const ok = await controller.reconcileCloudState({
       managedTunnel: exposeEnvironment,
       publish: publishAgentActivity,
-      ...(agentActivityFilter === null ? {} : { agentActivityFilter }),
+      ...(agentActivityFilter !== null && agentActivityFilterEdited && publishAgentActivity
+        ? { agentActivityFilter }
+        : {}),
     });
     setIsApplying(false);
     if (!ok) return;
@@ -292,7 +297,10 @@ function ConfiguredConnectOnboardingDialog() {
                   : {
                       environmentId: primaryEnvironmentId,
                       value: agentActivityFilter,
-                      onChange: setAgentActivityFilter,
+                      onChange: (filter) => {
+                        setAgentActivityFilter(filter);
+                        setAgentActivityFilterEdited(true);
+                      },
                     }
               }
               requireDeviceApproval={

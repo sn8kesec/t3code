@@ -51,6 +51,8 @@ const withService = <A, E>(
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
     readonly failFilterWrite?: boolean;
+    /** Lets the first publish-switch write land and fails every later one, as a rollback would. */
+    readonly failActivityRestore?: boolean;
     readonly validateActivityFilter?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["validateActivityFilter"];
     readonly holdFirstRelayCall?: {
       readonly started: () => void;
@@ -81,6 +83,7 @@ const withService = <A, E>(
     ]);
     const relayCalls: Array<boolean> = [];
     const writes: Array<string> = [];
+    let activityWrites = 0;
     const catchUps = { count: 0 };
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
@@ -115,7 +118,10 @@ const withService = <A, E>(
         set: (name, value) =>
           (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
           (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
-          (options.failFilterWrite && name === AGENT_ACTIVITY_FILTER_SECRET)
+          (options.failFilterWrite && name === AGENT_ACTIVITY_FILTER_SECRET) ||
+          (options.failActivityRestore &&
+            name === PUBLISH_AGENT_ACTIVITY_SECRET &&
+            ++activityWrites > 1)
             ? Effect.fail(
                 new ServerSecretStore.SecretStorePersistError({
                   resource: name,
@@ -127,7 +133,11 @@ const withService = <A, E>(
                 stored.set(name, value);
               }),
         create: (name, value) => Effect.sync(() => void stored.set(name, value)),
-        remove: (name) => Effect.sync(() => void stored.delete(name)),
+        remove: (name) =>
+          Effect.sync(() => {
+            writes.push(name);
+            stored.delete(name);
+          }),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
@@ -274,6 +284,54 @@ it.effect("keeps a restricted filter through unlink, and reads a corrupt one as 
 
       stored.set(AGENT_ACTIVITY_FILTER_SECRET, encode("{not json"));
       assert.deepEqual((yield* link.linkState()).agentActivityFilter, { mode: "none" });
+    }),
+  ),
+);
+
+it.effect.each([
+  { name: "the switch goes back before the filter", failActivityRestore: false },
+  { name: "the filter only narrows when the switch cannot go back", failActivityRestore: true },
+])("rolls back a failed save so that $name", ({ failActivityRestore }) =>
+  withService(
+    { failHoldWrite: true, failActivityRestore },
+    ({ preferences, link, stored, writes }) =>
+      Effect.gen(function* () {
+        // A Chief-only host asks to publish everything, and the webhook save fails.
+        yield* preferences.update({ agentActivityFilter: chiefOnly });
+        writes.length = 0;
+        yield* preferences
+          .update({
+            publishAgentActivity: true,
+            holdWebhooksWhileOffline: true,
+            agentActivityFilter: { mode: "all" },
+          })
+          .pipe(Effect.flip);
+        assert.deepEqual(writes, [
+          AGENT_ACTIVITY_FILTER_SECRET,
+          PUBLISH_AGENT_ACTIVITY_SECRET,
+          ...(failActivityRestore ? [] : [PUBLISH_AGENT_ACTIVITY_SECRET]),
+          AGENT_ACTIVITY_FILTER_SECRET,
+        ]);
+        assert.deepEqual((yield* link.linkState()).agentActivityFilter, chiefOnly);
+        assert.equal(
+          decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)),
+          failActivityRestore ? "true" : "false",
+        );
+      }),
+  ),
+);
+
+it.effect("keeps a narrower new filter when the switch cannot go back", () =>
+  withService({ failHoldWrite: true, failActivityRestore: true }, ({ preferences, link }) =>
+    Effect.gen(function* () {
+      yield* preferences
+        .update({
+          publishAgentActivity: true,
+          holdWebhooksWhileOffline: true,
+          agentActivityFilter: chiefOnly,
+        })
+        .pipe(Effect.flip);
+      assert.deepEqual((yield* link.linkState()).agentActivityFilter, chiefOnly);
     }),
   ),
 );

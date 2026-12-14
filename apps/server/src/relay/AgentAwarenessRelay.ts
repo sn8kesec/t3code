@@ -36,6 +36,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -513,10 +514,12 @@ export const make = Effect.gen(function* () {
 
   const readActivityFilter = readAgentActivityFilter(secrets);
 
-  // Threads whose live state may have reached the relay. Only the publish worker changes it, so
-  // the cache and the secret cannot race; a restart reloads it to clear rows a filter now excludes.
+  // Threads whose live state may have reached the relay; a restart reloads it to clear rows the
+  // filter excludes or whose threads are gone. One lock covers the cold load and every update, so
+  // a late load cannot replace a newer set.
   let publishedThreads: Set<ThreadId> | undefined;
-  const readPublishedThreads = Effect.gen(function* () {
+  const publishedThreadsLock = yield* Semaphore.make(1);
+  const loadPublishedThreads = Effect.gen(function* () {
     if (publishedThreads !== undefined) return publishedThreads;
     const stored = yield* secrets.get(AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET);
     const decoded = Option.flatMap(stored, (bytes) =>
@@ -532,18 +535,25 @@ export const make = Effect.gen(function* () {
     secrets
       .set(AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET, encodeStoredPublishedThreads(next))
       .pipe(Effect.tap(() => Effect.sync(() => void (publishedThreads = next))));
-  const recordPublishedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const current = yield* readPublishedThreads;
-    if (current.has(threadId)) return;
-    yield* writePublishedThreads(new Set(current).add(threadId));
-  });
-  const forgetPublishedThread = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const current = yield* readPublishedThreads;
-    if (!current.has(threadId)) return;
-    const next = new Set(current);
-    next.delete(threadId);
-    yield* writePublishedThreads(next);
-  });
+  const readPublishedThreads = publishedThreadsLock.withPermits(1)(loadPublishedThreads);
+  const recordPublishedThread = (threadId: ThreadId) =>
+    publishedThreadsLock.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* loadPublishedThreads;
+        if (current.has(threadId)) return;
+        yield* writePublishedThreads(new Set(current).add(threadId));
+      }),
+    );
+  const forgetPublishedThread = (threadId: ThreadId) =>
+    publishedThreadsLock.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* loadPublishedThreads;
+        if (!current.has(threadId)) return;
+        const next = new Set(current);
+        next.delete(threadId);
+        yield* writePublishedThreads(next);
+      }),
+    );
 
   const makeRelayClient = (relayConfig: {
     readonly url: string;
@@ -663,15 +673,21 @@ export const make = Effect.gen(function* () {
         jti: yield* random.uuidV4(),
       }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
-      // The filter can change while the payload is built; only removals bypass it.
+      // The filter can change while the payload is built or tracked; only removals bypass it.
+      // Tracking comes first so a send that may land is always recorded, and the last check
+      // runs after it, with nothing between it and the send.
       if (input.state !== null) {
-        if (!agentActivityFilterIncludes(yield* readActivityFilter, environmentId, threadId)) {
-          yield* Effect.logDebug("agent activity publish dropped; thread excluded by filter", {
-            threadId,
-          });
-          return false;
-        }
+        const excluded = Effect.map(
+          readActivityFilter,
+          (filter) => !agentActivityFilterIncludes(filter, environmentId, threadId),
+        );
+        const dropped = Effect.logDebug(
+          "agent activity publish dropped; thread excluded by filter",
+          { threadId },
+        ).pipe(Effect.as(false));
+        if (yield* excluded) return yield* dropped;
         yield* recordPublishedThread(threadId);
+        if (yield* excluded) return yield* dropped;
       }
 
       yield* Effect.logInfo("publishing agent activity for thread", {
@@ -706,6 +722,12 @@ export const make = Effect.gen(function* () {
       return true;
     });
 
+    const filter = yield* readActivityFilter;
+    // A host set to publish nothing skips the thread reads entirely.
+    if (filter.mode === "none") {
+      yield* removeExcludedThread(threadId, environmentId, publishState);
+      return;
+    }
     // Read only this thread; full shell reads would make each activity event scale with all threads.
     const threadShell = yield* readAwarenessThread(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
@@ -717,7 +739,7 @@ export const make = Effect.gen(function* () {
       // Subagents and side chats have no relay rows to clear; per-event tombstones would needlessly redeliver user aggregates.
       return;
     }
-    if (!agentActivityFilterIncludes(yield* readActivityFilter, environmentId, threadId)) {
+    if (!agentActivityFilterIncludes(filter, environmentId, threadId)) {
       yield* removeExcludedThread(threadId, environmentId, publishState);
       return;
     }
@@ -810,7 +832,10 @@ export const make = Effect.gen(function* () {
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
         heldCompletions.delete(threadId);
-        if (!sent) return;
+        if (!sent) {
+          publishConfirmDeadlines.delete(threadId);
+          return;
+        }
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
           new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
@@ -1023,14 +1048,15 @@ export const make = Effect.gen(function* () {
       (thread) => readAwarenessThread(thread.id),
     );
     const filter = yield* readActivityFilter;
-    // Rows a restrictive filter now excludes are removed through the same worker, so a removal
-    // that fails retries like any publish.
-    const excludedPublishedThreadIds =
-      filter.mode === "all"
-        ? []
-        : [...(yield* readPublishedThreads)].filter(
-            (threadId) => !agentActivityFilterIncludes(filter, environmentId, threadId),
-          );
+    // A tracked row whose thread the filter excludes, or that is archived, deleted or no longer
+    // listed, is not in the active snapshot. Publishing it through the same worker sends its
+    // removal, which retries like any publish.
+    const listedThreadIds = new Set(activitySnapshot.threads.map((thread) => thread.id));
+    const stalePublishedThreadIds = [...(yield* readPublishedThreads)].filter(
+      (threadId) =>
+        !listedThreadIds.has(threadId) ||
+        !agentActivityFilterIncludes(filter, environmentId, threadId),
+    );
     const activeThreadIds = [
       ...new Set([
         ...resolveAgentAwarenessRelayActiveThreadIds({
@@ -1042,7 +1068,7 @@ export const make = Effect.gen(function* () {
             ...liveChildren.filter((thread) => thread !== null),
           ],
         }),
-        ...excludedPublishedThreadIds,
+        ...stalePublishedThreadIds,
       ]),
     ];
     if (activeThreadIds.length === 0) {

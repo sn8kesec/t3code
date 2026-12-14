@@ -85,6 +85,7 @@ import {
   decodeAgentActivityFilter,
   decodeConfirmedOrigin,
   encodeStoredAgentActivityFilter,
+  narrowestAgentActivityFilter,
   decodeRuntimeConfig,
   encodeConfirmedOriginJson,
   encodeEndpointRuntimeConfigJson,
@@ -1433,16 +1434,30 @@ const make = Effect.gen(function* () {
         Option.match(previous, {
           onNone: () => secrets.remove(name),
           onSome: (bytes) => secrets.set(name, bytes),
-        }).pipe(Effect.catch(rollbackFailed));
-      const rollBack = Effect.all(
-        [
-          ...(filter === undefined ? [] : [restore(AGENT_ACTIVITY_FILTER_SECRET, previousFilter)]),
-          ...(input.publishAgentActivity === undefined
-            ? []
-            : [restore(PUBLISH_AGENT_ACTIVITY_SECRET, previousActivity)]),
-        ],
-        { discard: true },
-      );
+        }).pipe(
+          Effect.as(true),
+          Effect.catch((cause) => rollbackFailed(cause).pipe(Effect.as(false))),
+        );
+      // The switch goes back first, so an older, wider filter never applies while publishing is
+      // still on. If the switch cannot go back, the filter only ever narrows.
+      const rollBack = Effect.gen(function* () {
+        const switchRestored =
+          input.publishAgentActivity === undefined ||
+          (yield* restore(PUBLISH_AGENT_ACTIVITY_SECRET, previousActivity));
+        if (filter === undefined) return;
+        if (switchRestored) {
+          yield* restore(AGENT_ACTIVITY_FILTER_SECRET, previousFilter);
+          return;
+        }
+        yield* secrets
+          .set(
+            AGENT_ACTIVITY_FILTER_SECRET,
+            encodeStoredAgentActivityFilter(
+              narrowestAgentActivityFilter(decodeAgentActivityFilter(previousFilter), filter),
+            ),
+          )
+          .pipe(Effect.catch(rollbackFailed));
+      });
       // The filter lands first so no later step can publish under the old, wider filter.
       if (filter !== undefined) {
         yield* secrets

@@ -678,6 +678,15 @@ function ConfiguredCloudLinkRow({
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
+  // Shown until the link state reloads, so a second edit builds on the saved filter.
+  const [savedAgentActivityFilter, setSavedAgentActivityFilter] = useState<{
+    readonly filter: AgentActivityFilter;
+    readonly over: AgentActivityFilter | undefined;
+  } | null>(null);
+  const shownAgentActivityFilter =
+    savedAgentActivityFilter !== null && savedAgentActivityFilter.over === agentActivityFilter
+      ? savedAgentActivityFilter.filter
+      : null;
 
   const disabledReason = canManageRelay
     ? null
@@ -777,7 +786,9 @@ function ConfiguredCloudLinkRow({
 
   const updateAgentActivityFilter = async (filter: AgentActivityFilter) => {
     setIsUpdatingPreference(true);
-    await saveAgentActivityFilter(filter);
+    setSavedAgentActivityFilter({ filter, over: agentActivityFilter });
+    const ok = await saveAgentActivityFilter(filter);
+    if (!ok) setSavedAgentActivityFilter(null);
     setIsUpdatingPreference(false);
   };
 
@@ -892,7 +903,7 @@ function ConfiguredCloudLinkRow({
           {agentActivityFilter === undefined ? null : (
             <AgentActivityFilterControl
               environmentId={environmentId}
-              value={agentActivityFilter}
+              value={shownAgentActivityFilter ?? agentActivityFilter}
               disabled={!canManageRelay || cloudLinkState.data === null || isBusy}
               onChange={(filter) => void updateAgentActivityFilter(filter)}
             />
