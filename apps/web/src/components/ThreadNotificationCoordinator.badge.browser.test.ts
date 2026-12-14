@@ -788,4 +788,20 @@ describe("notification overrides", () => {
     expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
     expect(state.badge).toHaveBeenLastCalledWith(0);
   });
+
+  it("a thread moved to another project and then gone from the list follows its new project's mute", async () => {
+    await using app = setup();
+    state.mode = "notifications";
+    app.start();
+    state.shells.set("one", shell({}, { id: "other" }));
+    state.shells.set("one", shell(EVENTS.approval, { id: "other" }));
+    state.shells.set("one", shell({ ...EVENTS.approval, projectId: "moved" }, { id: "other" }));
+    expect(state.badge).toHaveBeenLastCalledWith(1);
+    state.shells.set("one", shell({ id: "other" }));
+
+    state.overrides = { projects: { [projectEntry("one", "moved")]: "mute" }, threads: {} };
+    app.changeSettings();
+    expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+  });
 });

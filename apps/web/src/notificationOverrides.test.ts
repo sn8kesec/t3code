@@ -18,6 +18,7 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
   getClientSettings,
+  persistClientSettingsPatch,
 } from "./hooks/useSettings";
 import {
   applyThreadNotificationChoice,
@@ -46,6 +47,9 @@ function sharedStorage(initial: ClientSettings) {
   });
   return {
     read: () => stored,
+    write: (settings: ClientSettings) => {
+      stored = settings;
+    },
     writeFromOtherTab: (update: (settings: ClientSettings) => ClientSettings) => {
       stored = update(stored);
     },
@@ -264,3 +268,67 @@ it("a grouped project with mixed levels shows Off while the global setting is Of
     detail: "Global setting is Off",
   });
 });
+
+it("keeps an override in the snapshot and storage when a patch lands while it is written", async () => {
+  const storage = sharedStorage(DEFAULT_CLIENT_SETTINGS);
+  await ensureClientSettingsHydrated();
+  let patched: Promise<void> | undefined;
+  persistence.setClientSettings.mockImplementationOnce(async (settings) => {
+    storage.write(settings);
+    patched = persistClientSettingsPatch({ wordWrap: !DEFAULT_CLIENT_SETTINGS.wordWrap });
+  });
+  await setNotificationOverride("threads", ["this\u0000thread"], "mute");
+  await patched;
+
+  for (const settings of [getClientSettings(), storage.read()]) {
+    expect(settings.notificationOverrides.threads).toEqual({ "this\u0000thread": "mute" });
+    expect(settings.wordWrap).toBe(!DEFAULT_CLIENT_SETTINGS.wordWrap);
+  }
+});
+
+it.each([
+  { locks: false, survivors: 1 },
+  { locks: true, survivors: 2 },
+])(
+  "two tabs editing at once keep $survivors of their overrides when locks are $locks",
+  async ({ locks, survivors }) => {
+    let stored: ClientSettings = DEFAULT_CLIENT_SETTINGS;
+    // A write waits until both tabs have read, or until the other tab is waiting on the lock.
+    const bothRead = Promise.withResolvers<void>();
+    const otherWaiting = Promise.withResolvers<void>();
+    let reads: number | null = null;
+    persistence.getClientSettings.mockImplementation(async () => {
+      if (reads !== null && ++reads === 2) bothRead.resolve();
+      return stored;
+    });
+    persistence.setClientSettings.mockImplementation(async (settings) => {
+      await Promise.race([bothRead.promise, otherWaiting.promise]);
+      stored = settings;
+    });
+    let held = Promise.resolve();
+    const lockManager = {
+      request: vi.fn(async (_name: string, work: () => Promise<unknown>) => {
+        if (lockManager.request.mock.calls.length === 2) otherWaiting.resolve();
+        const result = held.then(work);
+        held = result.then(
+          () => undefined,
+          () => undefined,
+        );
+        return result;
+      }),
+    };
+    vi.stubGlobal("navigator", locks ? { locks: lockManager } : {});
+    vi.resetModules();
+    const otherTab = await import("./notificationOverrides");
+    await (await import("./hooks/useSettings")).ensureClientSettingsHydrated();
+    await ensureClientSettingsHydrated();
+    reads = 0;
+
+    await Promise.all([
+      setNotificationOverride("threads", ["this\u0000thread"], "mute"),
+      otherTab.setNotificationOverride("threads", ["other\u0000thread"], "sound"),
+    ]);
+    expect(Object.keys(stored.notificationOverrides.threads)).toHaveLength(survivors);
+    expect(lockManager.request).toHaveBeenCalledTimes(locks ? 2 : 0);
+  },
+);

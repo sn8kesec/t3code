@@ -247,6 +247,12 @@ export function persistClientSettingsPatch(
   });
 }
 
+// Serializes a read-modify-write of saved settings with other tabs and windows of this origin.
+function withClientSettingsLock<A>(work: () => Promise<A>): Promise<A> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  return locks ? locks.request("t3code:client-settings", work) : work();
+}
+
 /**
  * Reapply to newer snapshots after pending writes to avoid losing concurrent changes. With
  * `fromSaved`, the update also applies to what storage holds now, so a per-entry edit keeps
@@ -261,12 +267,28 @@ export async function persistClientSettingsUpdate(
     if (clientSettingsHydrationStatus !== "ready") {
       await hydrateClientSettings();
     }
+    if (fromSaved) {
+      return withClientSettingsLock(async () => {
+        const current = getClientSettingsSnapshot();
+        const saved = await ensureLocalApi().persistence.getClientSettings();
+        const base = saved ? { ...DEFAULT_CLIENT_SETTINGS, ...saved } : current;
+        const next = update(base);
+        if (next !== base) await persist(next);
+        const latest = getClientSettingsSnapshot();
+        if (latest === current) {
+          if (next !== latest) replaceClientSettingsSnapshot(next);
+          return next;
+        }
+        // A patch made meanwhile persists the snapshot after this, so the snapshot must carry the edit.
+        const applied = update(latest);
+        if (applied !== latest) replaceClientSettingsSnapshot(applied);
+        return applied;
+      });
+    }
     for (;;) {
       const current = getClientSettingsSnapshot();
-      const saved = fromSaved ? await ensureLocalApi().persistence.getClientSettings() : null;
-      const base = saved ? { ...DEFAULT_CLIENT_SETTINGS, ...saved } : current;
-      const next = update(base);
-      if (next === base) return current;
+      const next = update(current);
+      if (next === current) return current;
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);

@@ -299,7 +299,7 @@ export function startThreadNotifications(
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
-    let moved = false;
+    const moved: Array<NotificationState> = [];
     for (const rawThread of threads) {
       if (
         isShownUnderParent(
@@ -354,12 +354,21 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
-      if (prior !== undefined && prior.thread.projectId !== thread.projectId) moved = true;
+      if (prior !== undefined && prior.thread.projectId !== thread.projectId) moved.push(state);
     }
     entry.reconnecting = false;
     entry.previous = next;
     // A thread that moved into a muted project loses its held and open alerts as a mute would.
-    if (moved) {
+    if (moved.length > 0) {
+      // Recorded projects follow the move, for when the thread later leaves the list.
+      for (const { thread } of moved) {
+        for (const alert of pending.values()) {
+          if (alert.environmentId === environmentId && alert.threadId === thread.id)
+            alert.projectId = thread.projectId;
+        }
+        const open = openToasts.get(threadKey({ environmentId, threadId: thread.id }));
+        if (open) open.projectId = thread.projectId;
+      }
       eligibility.refresh();
       reconcileAlerts();
     }
