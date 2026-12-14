@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ServerConfig,
   type ThreadId,
   type ThreadPullRequestLink,
@@ -34,7 +35,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
+import { subscribeDynamicWithInput, subscriptionRetryDelay } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
@@ -46,6 +47,7 @@ import {
   sameThreadPullRequests,
 } from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+import { parseProjectKey } from "./entities.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
@@ -112,6 +114,8 @@ interface ShellSubscription {
   readonly session: RpcSession;
   /** What a snapshot from this subscription descends from; null when the server did not say. */
   readonly identity: ShellOriginIdentity | null;
+  /** The current attempt's input; each attempt, even on the same session, has its own. */
+  readonly input?: object;
 }
 
 function shellIdentity(
@@ -441,14 +445,28 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   });
 
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
-    entries: ReadonlyArray<readonly [RpcSession, OrchestrationV2ShellStreamItem]>,
+    entries: ReadonlyArray<readonly [object, OrchestrationV2ShellStreamItem]>,
   ) {
-    // Read under the lock: items buffered across a session change must not land on the
-    // rows the next session loaded.
+    // Read under the lock: items buffered from an ended attempt must not land on the rows
+    // the next attempt loaded.
     const subscription = yield* Ref.get(activeSubscription);
     yield* applyLocked(
-      entries.flatMap(([session, item]) => (session === subscription?.session ? [item] : [])),
+      entries.flatMap(([input, item]) =>
+        subscription?.input !== undefined && input === subscription.input ? [item] : [],
+      ),
       subscription?.identity ?? null,
+    );
+  }, snapshotWriteLock.withPermit);
+
+  // A transport failure retries on the same session after a backoff; until the next attempt
+  // synchronizes, the rows are no longer confirmed live.
+  const endAttempt = Effect.fn("EnvironmentShellState.endAttempt")(function* (input: object) {
+    const subscription = yield* Ref.get(activeSubscription);
+    if (subscription?.input !== input) return;
+    yield* Ref.set(activeSubscription, null);
+    yield* Ref.set(awaitingCompletion, false);
+    yield* SubscriptionRef.update(state, (current) =>
+      current.status === "live" ? { ...current, status: "synchronizing" as const } : current,
     );
   }, snapshotWriteLock.withPermit);
 
@@ -644,7 +662,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(
-    subscribeDynamicWithSession(
+    subscribeDynamicWithInput(
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
         const identity = yield* session.initialConfig.pipe(
@@ -705,23 +723,28 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
         };
-        if (Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")) {
-          return { ...omission, requestCompletionMarker: true as const };
-        }
-        return {
-          afterSequence: current.snapshot.value.snapshotSequence,
-          // Only rows the client already held may be refused; a cursor from the snapshot just
-          // loaded falls back to the socket snapshot, so a refusal cannot loop.
-          ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
-          // No stream item has touched the snapshot just loaded, so its identities still hold.
-          ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
-            ? { knownProjectIdentities: loaded.projectIdentities }
-            : {}),
-          ...omission,
-          requestCompletionMarker: true as const,
-        };
+        const input =
+          Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")
+            ? { ...omission, requestCompletionMarker: true as const }
+            : {
+                afterSequence: current.snapshot.value.snapshotSequence,
+                // Only rows the client already held may be refused; a cursor from the snapshot just
+                // loaded falls back to the socket snapshot, so a refusal cannot loop.
+                ...(resumingHeldRows ? { httpSnapshotFallback: true as const } : {}),
+                // No stream item has touched the snapshot just loaded, so its identities still hold.
+                ...(loaded?.kind === "snapshot" && loaded.projectIdentities !== undefined
+                  ? { knownProjectIdentities: loaded.projectIdentities }
+                  : {}),
+                ...omission,
+                requestCompletionMarker: true as const,
+              };
+        yield* Ref.update(activeSubscription, (subscription) =>
+          subscription?.session === session ? { ...subscription, input } : subscription,
+        );
+        return input;
       }),
       {
+        onAttemptEnd: endAttempt,
         // A defect parks the stream, so resubscribe after a backoff rather than wait for a wakeup.
         onDefect: (cause) =>
           setStreamError(Cause.squash(cause)).pipe(
@@ -861,6 +884,50 @@ export function createEnvironmentServerConfigsAtom(input: {
   }).pipe(Atom.withLabel("environment-server-configs"));
 }
 
+/** A tagged result, so no thread ID can read as "none" or "unknown". */
+export type ProjectLeadSignal =
+  | { readonly _tag: "Unknown" }
+  | { readonly _tag: "None" }
+  | { readonly _tag: "Lead"; readonly threadId: ThreadId };
+
+const UNKNOWN_LEAD: ProjectLeadSignal = { _tag: "Unknown" };
+const NO_LEAD: ProjectLeadSignal = { _tag: "None" };
+
+/**
+ * Only a shell this connection has finished synchronizing is trusted, so a value from an earlier
+ * connection or a cache reads as unknown. A server that does not publish Leads omits the field.
+ */
+export function projectLeadFromShellState(
+  state: EnvironmentShellState,
+  projectId: ProjectId,
+): ProjectLeadSignal {
+  if (state.status !== "live" || Option.isNone(state.snapshot)) return UNKNOWN_LEAD;
+  const project = state.snapshot.value.projects.find((candidate) => candidate.id === projectId);
+  if (project?.lead === undefined) return UNKNOWN_LEAD;
+  return project.lead === null ? NO_LEAD : { _tag: "Lead", threadId: project.lead.threadId };
+}
+
+/** Keyed by `projectKey`, so equal project IDs in two environments stay apart. */
+export function createProjectLeadAtom(
+  stateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>,
+) {
+  return Atom.family((key: string) => {
+    const { environmentId, projectId } = parseProjectKey(key);
+    let previous: ProjectLeadSignal = UNKNOWN_LEAD;
+    return Atom.make((get) => {
+      const next = projectLeadFromShellState(get(stateValueAtom(environmentId)), projectId);
+      // Every shell push recomputes this; an unchanged signal keeps its object.
+      if (
+        next._tag !== previous._tag ||
+        (next._tag === "Lead" && previous._tag === "Lead" && next.threadId !== previous.threadId)
+      ) {
+        previous = next;
+      }
+      return previous;
+    }).pipe(Atom.withLabel(`project-lead:${key}`));
+  });
+}
+
 /**
  * Every shell push replaces the state, so views that gate on load progress read these
  * primitives instead and stay put while threads stream.
@@ -905,11 +972,14 @@ export function createEnvironmentShellAtoms<R, E>(
 
   const { statusAtom, hasSnapshotAtom } = createEnvironmentShellProgressAtoms(stateValueAtom);
 
+  const projectLeadAtom = createProjectLeadAtom(stateValueAtom);
+
   return {
     stateAtom,
     stateValueAtom,
     statusAtom,
     hasSnapshotAtom,
+    projectLeadAtom,
   };
 }
 

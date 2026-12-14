@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   ModelSelection,
   type OrchestrationProjectShell,
+  OrchestrationProjectShellLead,
   type ProjectAssociationStatus,
   StoredProjectIcon,
   ProjectId,
@@ -65,8 +66,14 @@ const ProjectDbRow = Schema.Struct({
   trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
 
+const ProjectShellDbRow = Schema.Struct({
+  ...ProjectDbRow.fields,
+  lead: Schema.NullOr(Schema.fromJsonString(OrchestrationProjectShellLead)),
+});
+type ProjectShellRow = ProjectRow & { readonly lead: OrchestrationProjectShellLead | null };
+
 function toShell(
-  row: ProjectRow,
+  row: ProjectShellRow,
   associations?: ReadonlyArray<ProjectAssociationStatus>,
 ): OrchestrationProjectShell {
   return {
@@ -85,6 +92,7 @@ function toShell(
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
+    lead: row.lead,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -124,42 +132,62 @@ export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const encodeRow = Schema.encodeEffect(ProjectDbRow);
 
+  const SelectRequest = Schema.Struct({
+    projectId: Schema.optional(ProjectId),
+    projectIds: Schema.optional(Schema.Array(ProjectId)),
+    workspaceRoot: Schema.optional(Schema.String),
+    includeDeleted: Schema.Boolean,
+  });
+  const projectColumns = sql`
+    project.project_id AS "projectId",
+    project.title,
+    project.has_custom_title AS "hasCustomTitle",
+    project.workspace_root AS "workspaceRoot",
+    project.default_model_selection_json AS "defaultModelSelection",
+    project.default_thread_env_mode AS "defaultThreadEnvMode",
+    project.auto_pull AS "autoPull",
+    project.favicon_path AS "faviconPath",
+    project.project_icon_json AS "projectIcon",
+    project.scripts_json AS "scripts",
+    project.tracked_folders_json AS "trackedFolders",
+    project.pinned_at AS "pinnedAt",
+    project.archived_at AS "archivedAt",
+    project.created_at AS "createdAt",
+    project.updated_at AS "updatedAt",
+    project.deleted_at AS "deletedAt"
+  `;
+  const projectFilter = (request: typeof SelectRequest.Encoded) => sql`
+    WHERE ${sql.and([
+      ...(request.includeDeleted ? [] : [sql`project.deleted_at IS NULL`]),
+      ...(request.projectId === undefined ? [] : [sql`project.project_id = ${request.projectId}`]),
+      ...(request.projectIds === undefined
+        ? []
+        : [sql.in("project.project_id", request.projectIds)]),
+      ...(request.workspaceRoot === undefined
+        ? []
+        : [sql`project.workspace_root = ${request.workspaceRoot}`]),
+    ])}
+    ORDER BY project.created_at ASC, project.project_id ASC
+  `;
   const selectRows = SqlSchema.findAll({
-    Request: Schema.Struct({
-      projectId: Schema.optional(ProjectId),
-      projectIds: Schema.optional(Schema.Array(ProjectId)),
-      workspaceRoot: Schema.optional(Schema.String),
-      includeDeleted: Schema.Boolean,
-    }),
+    Request: SelectRequest,
     Result: ProjectDbRow,
     execute: (request) => sql`
-      SELECT
-        project_id AS "projectId",
-        title,
-        has_custom_title AS "hasCustomTitle",
-        workspace_root AS "workspaceRoot",
-        default_model_selection_json AS "defaultModelSelection",
-        default_thread_env_mode AS "defaultThreadEnvMode",
-        auto_pull AS "autoPull",
-        favicon_path AS "faviconPath",
-        project_icon_json AS "projectIcon",
-        scripts_json AS "scripts",
-        tracked_folders_json AS "trackedFolders",
-        pinned_at AS "pinnedAt",
-        archived_at AS "archivedAt",
-        created_at AS "createdAt",
-        updated_at AS "updatedAt",
-        deleted_at AS "deletedAt"
-      FROM projection_projects
-      WHERE ${sql.and([
-        ...(request.includeDeleted ? [] : [sql`deleted_at IS NULL`]),
-        ...(request.projectId === undefined ? [] : [sql`project_id = ${request.projectId}`]),
-        ...(request.projectIds === undefined ? [] : [sql.in("project_id", request.projectIds)]),
-        ...(request.workspaceRoot === undefined
-          ? []
-          : [sql`workspace_root = ${request.workspaceRoot}`]),
-      ])}
-      ORDER BY created_at ASC, project_id ASC
+      SELECT ${projectColumns} FROM projection_projects project ${projectFilter(request)}
+    `,
+  });
+  // Shells carry the authoritative Lead binding, read in the same query as their rows.
+  const selectShellRows = SqlSchema.findAll({
+    Request: SelectRequest,
+    Result: ProjectShellDbRow,
+    execute: (request) => sql`
+      SELECT ${projectColumns},
+        CASE WHEN lead.lead_thread_id IS NOT NULL THEN json_object(
+          'threadId', lead.lead_thread_id, 'revision', lead.revision
+        ) END AS "lead"
+      FROM projection_projects project
+      LEFT JOIN project_leads lead ON lead.project_id = project.project_id
+      ${projectFilter(request)}
     `,
   });
 
@@ -333,15 +361,21 @@ export const make = Effect.gen(function* () {
         ),
     ),
     getShell: Effect.fn("ProjectStoreV2.getShell")(function* (projectId) {
-      const row = yield* get(projectId);
-      if (Option.isNone(row)) return Option.none();
+      const [row] = yield* selectShellRows({ projectId, includeDeleted: false }).pipe(
+        NodeSqliteClient.readOnly,
+        mapError("get-shell"),
+      );
+      if (row === undefined) return Option.none();
       const associations = yield* readProjectAssociationsForShells(sql, [projectId]).pipe(
         mapError("get-shell"),
       );
-      return Option.some(toShell(row.value, associations.get(projectId)));
+      return Option.some(toShell(row, associations.get(projectId)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function* (options) {
-      const rows = yield* list(options);
+      const rows = yield* selectShellRows({
+        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+        includeDeleted: false,
+      }).pipe(NodeSqliteClient.readOnly, mapError("list-shells"));
       const associations = yield* readProjectAssociationsForShells(sql, options?.projectIds).pipe(
         mapError("list-shells"),
       );

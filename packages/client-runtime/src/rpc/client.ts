@@ -294,6 +294,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   ) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
+  /** Runs once an attempt's stream ends, fails, or is interrupted, before any retry. */
+  readonly onAttemptEnd?: (input: EnvironmentRpcInput<TTag>) => Effect.Effect<void>;
 }
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
@@ -363,7 +365,10 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                           }),
                         ),
                       );
-                      return stream.pipe(Stream.ensuring(completeObservation));
+                      return stream.pipe(
+                        Stream.ensuring(completeObservation),
+                        Stream.ensuring(options?.onAttemptEnd?.(input) ?? Effect.void),
+                      );
                     }),
                   ).pipe(
                     Stream.tapCause((cause) =>

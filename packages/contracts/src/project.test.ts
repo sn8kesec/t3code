@@ -220,3 +220,32 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
     assert.strictEqual(broken._tag, "Failure");
   }),
 );
+
+effectIt.effect("project shells with and without a Lead decode across versions", () =>
+  Effect.gen(function* () {
+    const { lead: _lead, ...previousFields } = OrchestrationProjectShell.fields;
+    const decodePreviousShell = Schema.decodeUnknownEffect(Schema.Struct(previousFields));
+    const wire = Schema.encodeUnknownEffect(Schema.toCodecJson(OrchestrationProjectShell));
+    const base = {
+      id: "project-1",
+      title: "Project",
+      workspaceRoot: "/tmp/project",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const lead = { threadId: "thread-lead", revision: 3 };
+
+    // Absent means the server does not publish Leads, which is not the same as no Lead.
+    assert.isFalse("lead" in (yield* decodeProjectShell(base)));
+    assert.isNull((yield* decodeProjectShell({ ...base, lead: null })).lead);
+    const withLead = yield* decodeProjectShell({ ...base, lead });
+    assert.deepEqual(withLead.lead, lead);
+    assert.deepEqual((yield* wire(withLead)) as unknown, { ...base, lead });
+
+    const previous = yield* decodePreviousShell({ ...base, lead });
+    assert.isFalse("lead" in previous);
+    assert.equal(previous.id, "project-1");
+  }),
+);

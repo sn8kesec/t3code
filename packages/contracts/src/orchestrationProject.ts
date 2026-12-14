@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
@@ -10,6 +16,13 @@ import {
   ProjectTrackedFolders,
   ReceivedProjectIcon,
 } from "./project.ts";
+
+/** The bound project Lead. A new revision on every binding change, even back to the same thread. */
+export const OrchestrationProjectShellLead = Schema.Struct({
+  threadId: ThreadId,
+  revision: NonNegativeInt,
+});
+export type OrchestrationProjectShellLead = typeof OrchestrationProjectShellLead.Type;
 
 export const OrchestrationProjectShell = Schema.Struct({
   id: ProjectId,
@@ -34,6 +47,9 @@ export const OrchestrationProjectShell = Schema.Struct({
   // Pinned projects lead project pickers; archived ones leave them. Optional so older servers decode.
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  // Null means no Lead. Absent means the server does not publish Leads, so clients must not
+  // read it as "no Lead". A new Lead's thread.created can arrive one batch before this names it.
+  lead: Schema.optional(Schema.NullOr(OrchestrationProjectShellLead)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });

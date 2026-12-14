@@ -1,4 +1,5 @@
 import {
+  type ApplicationProjectEvent,
   CommandId,
   EventId,
   type OrchestrationV2Run,
@@ -269,6 +270,11 @@ export interface EventSinkV2Shape {
     readonly requestId: CommandId;
     readonly change: Effect.Effect<ProjectAssociationStatus, E>;
   }) => Effect.Effect<ProjectAssociationStatus, E | EventSinkV2Error>;
+  /** Runs a Lead binding change; when it reports true, publishes the project with it. */
+  readonly commitProjectLeadChange: <E>(input: {
+    readonly projectId: ProjectId;
+    readonly change: Effect.Effect<boolean, E>;
+  }) => Effect.Effect<boolean, E | EventSinkV2Error>;
   readonly commitRejectedProjectCommand: (input: {
     readonly commandId: CommandId;
     readonly projectId: ProjectId;
@@ -811,6 +817,40 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    // Lead bindings live outside the project row, so each change records a project event for the
+    // shell stream to refetch the project, live and on cursor replay. Call inside the transaction.
+    const appendProjectLeadEvents = Effect.fnUntraced(function* (
+      projectIds: Iterable<ProjectId>,
+      occurredAt: DateTime.Utc,
+    ) {
+      const events: Array<ApplicationProjectEvent> = [];
+      for (const projectId of new Set(projectIds)) {
+        const [row] = yield* sql<{ readonly revision: number; readonly updatedAt: string }>`
+          SELECT lead.revision, project.updated_at AS "updatedAt"
+          FROM project_leads lead JOIN projection_projects project USING (project_id)
+          WHERE lead.project_id = ${projectId} AND project.deleted_at IS NULL
+        `;
+        if (row === undefined) continue;
+        const id = `project-lead:${projectId}:${row.revision}`;
+        events.push(
+          yield* eventStore.appendProjectEvent({
+            eventId: EventId.make(id),
+            commandId: CommandId.make(id),
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            aggregateKind: "project",
+            aggregateId: projectId,
+            type: "project.meta-updated",
+            occurredAt: DateTime.formatIso(occurredAt),
+            // Keeps updatedAt: a Lead change is not an edit of the project.
+            payload: { projectId, updatedAt: row.updatedAt },
+          }),
+        );
+      }
+      return events;
+    });
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -908,6 +948,7 @@ const layerBase: Layer.Layer<
           }
 
           let events = input.events;
+          const leadChanges = new Set<ProjectId>();
           if (input.bindProjectLead !== undefined) {
             const { projectId, revision } = input.bindProjectLead;
             const lead = yield* readProjectLead(sql, projectId);
@@ -963,14 +1004,17 @@ const layerBase: Layer.Layer<
             ) {
               return yield* Effect.fail("The project Lead changed before the binding committed.");
             }
+            leadChanges.add(projectId);
           }
           for (const event of events) {
             if (event.type === "thread.metadata-updated") {
-              yield* sql`
+              const moved = yield* sql<{ readonly projectId: ProjectId }>`
                 UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
                   revision = revision + 1
                 WHERE lead_thread_id = ${event.threadId} AND project_id <> ${event.payload.projectId}
+                RETURNING project_id AS "projectId"
               `;
+              for (const { projectId } of moved) leadChanges.add(projectId);
             }
             if (
               event.type === "thread.metadata-updated" &&
@@ -1013,15 +1057,19 @@ const layerBase: Layer.Layer<
                   expected: revision,
                   next: { state: "bound", threadId: replacementId },
                 }))
-              )
+              ) {
+                leadChanges.add(projectId);
                 continue;
+              }
               events = events.filter((candidate) => candidate.threadId !== replacementId);
             }
-            yield* sql`
+            const cleared = yield* sql<{ readonly projectId: ProjectId }>`
               UPDATE project_leads SET state = 'replacement_pending', lead_thread_id = NULL,
                 revision = revision + 1
               WHERE lead_thread_id = ${event.threadId}
+              RETURNING project_id AS "projectId"
             `;
+            for (const { projectId } of cleared) leadChanges.add(projectId);
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance
@@ -1078,6 +1126,7 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          const leadEvents = yield* appendProjectLeadEvents(leadChanges, input.acceptedAt);
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -1096,7 +1145,14 @@ const layerBase: Layer.Layer<
                   threadId: input.threadId,
                   ...input.cancelUnsettledEffects,
                 });
-          return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
+          return {
+            receipt,
+            storedEvents,
+            outcomes,
+            leadEvents,
+            committed: true as const,
+            cancelledEffectIds,
+          };
         }),
         (result) =>
           Effect.gen(function* () {
@@ -1104,7 +1160,10 @@ const layerBase: Layer.Layer<
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
             }
-            if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
+            if (result.committed) {
+              yield* publishStoredEvents(result.storedEvents, result.outcomes);
+              yield* eventStore.publishCommitted(result.leadEvents);
+            }
           }),
       );
       return {
@@ -1295,6 +1354,31 @@ const layerBase: Layer.Layer<
         Effect.catchTag("SqlError", (cause) => Effect.fail(writeError(cause))),
       );
       return result.status;
+    });
+
+    const commitProjectLeadChange: EventSinkV2Shape["commitProjectLeadChange"] = Effect.fn(
+      "orchestrationV2.EventSink.commitProjectLeadChange",
+    )(function* <E>(input: {
+      readonly projectId: ProjectId;
+      readonly change: Effect.Effect<boolean, E>;
+    }) {
+      const writeError = (cause: unknown) => new EventSinkWriteError({ eventCount: 1, cause });
+      const result = yield* commitThenPublish(
+        [],
+        Effect.gen(function* () {
+          if (!(yield* input.change)) return { changed: false, events: [] };
+          const events = yield* appendProjectLeadEvents(
+            [input.projectId],
+            yield* DateTime.now,
+          ).pipe(Effect.mapError(writeError));
+          return { changed: true, events };
+        }),
+        (committed) => eventStore.publishCommitted(committed.events),
+      ).pipe(
+        // oxlint-disable-next-line t3code/prefer-catch-tags -- The change can carry generic errors alongside SqlError.
+        Effect.catchTag("SqlError", (cause) => Effect.fail(writeError(cause))),
+      );
+      return result.changed;
     });
 
     const commitRejectedProjectCommandEffect = Effect.fn(
@@ -1611,6 +1695,7 @@ const layerBase: Layer.Layer<
           ),
         ),
       commitProjectAssociation,
+      commitProjectLeadChange,
       commitRejectedProjectCommand: (input) =>
         commitRejectedProjectCommandEffect(input).pipe(
           Effect.mapError(
