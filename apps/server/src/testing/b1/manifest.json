@@ -1,0 +1,61 @@
+{
+  "matrixSha256": "44abf906cbe0d87b45f4fcadd90b9ee46cf8a946e7e990279d023d70f967e108",
+  "artifacts": [
+    {
+      "path": "barrier.ts",
+      "sha256": "582048efef874e224bb62cfb467427c8c5571b7325dce296fb1d789300b730f0"
+    },
+    {
+      "path": "crash.test.ts",
+      "sha256": "46c1d0af4d0fc3d75c9cbfe85bd31eb140756bac296fc596c2fc3fa680585551"
+    },
+    {
+      "path": "detectors.test.ts",
+      "sha256": "b4f142bf7dec1b21cc297438edadf7cad7f47c3ede2fd61cd6bffa9a61693860"
+    },
+    {
+      "path": "detectors.ts",
+      "sha256": "033774a47bf8db586abb5834c0813a2795d4eb69bbc62c4c1e4df7344e5dc63b"
+    },
+    {
+      "path": "evidence.test.ts",
+      "sha256": "84871b0c1ce72a4074b1911d1d8a6aabdb4476ed95e0fccfdba0191a872a5c37"
+    },
+    {
+      "path": "evidence.ts",
+      "sha256": "dff42f2cfceb2373067f3885e341c0431885666b6bb97aafd3044a492b8af760"
+    },
+    {
+      "path": "home.test.ts",
+      "sha256": "63d0b457d334510343b93e488a6c5ad0bf321680cc7b249ada06d7877482f262"
+    },
+    {
+      "path": "home.ts",
+      "sha256": "32398365644e629928214e8a4cf82412d513f621f63568f7ba26c43d9f3c42f9"
+    },
+    {
+      "path": "legacyImport.ts",
+      "sha256": "2cad3d6f783f51dbf7aae1999518c642c26173d7598040db17aad6ee492d83e6"
+    },
+    {
+      "path": "manifest.test.ts",
+      "sha256": "a5e9032436d9534bf0f6ea1016f22f7b50fd00d3000e4d193241af2c466a2180"
+    },
+    {
+      "path": "matrix.ts",
+      "sha256": "17aa3697d5f4a006de947bcdd7e56fed8e914bc42377fb94451ca7d5dd17b202"
+    },
+    {
+      "path": "placeholders.ts",
+      "sha256": "62e4b440811beef91323ae3968162751bd472324155a87d64891eef5a572267b"
+    },
+    {
+      "path": "recipients.ts",
+      "sha256": "595c67ccfb3007c5c61c8ceede3add95b35fe393e30a9091d5f2525561a6fbbd"
+    },
+    {
+      "path": "senderChild.ts",
+      "sha256": "b1047ffc3aed3fbfee727f6b65a3624f7d574c3398fe5953923bfdf558f1d346"
+    }
+  ]
+}
