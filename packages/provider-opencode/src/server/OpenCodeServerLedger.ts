@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -85,6 +86,25 @@ const signalGroup = (pgid: number, signal: NodeJS.Signals) => {
   } catch {}
 };
 
+const processExists = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException | undefined)?.code !== "ESRCH";
+  }
+};
+
+// A sandbox can refuse the spawn itself: Node then throws EPERM from spawn() instead of emitting
+// "error", and the spawner raises the throw as a defect. Node names the syscall "spawn" or
+// "spawn <file>".
+const isSpawnRefused = (defect: unknown) =>
+  Predicate.hasProperty(defect, "syscall") &&
+  Predicate.isString(defect.syscall) &&
+  /^spawn(?: |$)/.test(defect.syscall) &&
+  Predicate.hasProperty(defect, "code") &&
+  defect.code === "EPERM";
+
 const groupExists = (pgid: number) => {
   try {
     signalProcessGroup(pgid, 0);
@@ -142,12 +162,23 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
       )
       .pipe(Effect.timeout("5 seconds"), Effect.map(parseDarwinPs));
 
+  // A refused spawn is a failed observation like any other.
+  const unlessSpawnRefused =
+    <A>(fallback: A) =>
+    <R>(effect: Effect.Effect<A, never, R>) =>
+      effect.pipe(
+        Effect.catchDefect((defect) =>
+          isSpawnRefused(defect) ? Effect.succeed(fallback) : Effect.die(defect),
+        ),
+      );
+
   const observe = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
     if (platform === "linux") return observeLinux(pid).pipe(Effect.orElseSucceed(() => undefined));
     if (platform === "darwin") {
       return psDarwin(["-p", String(pid)]).pipe(
         Effect.map((found) => found.find((candidate) => candidate.pid === pid)),
         Effect.orElseSucceed(() => undefined),
+        unlessSpawnRefused<ObservedProcess | undefined>(undefined),
       );
     }
     return Effect.undefined;
@@ -171,17 +202,19 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
       return psDarwin(["-A"]).pipe(
         Effect.map((found) => found.filter((candidate) => candidate.pgid === pgid)),
         Effect.orElseSucceed(() => []),
+        unlessSpawnRefused<ReadonlyArray<ObservedProcess>>([]),
       );
     }
     return Effect.succeed([]);
   };
 
-  const isRunning = (identity: ProcessIdentity) =>
+  // "unknown" means the pid exists but could not be read, so nothing may be concluded about it.
+  const ownerState = (identity: ProcessIdentity) =>
     observe(identity.pid).pipe(
-      Effect.map(
-        (observed) =>
-          observed !== undefined && !observed.zombie && observed.startTime === identity.startTime,
-      ),
+      Effect.map((observed): "running" | "gone" | "unknown" => {
+        if (observed === undefined) return processExists(identity.pid) ? "unknown" : "gone";
+        return !observed.zombie && observed.startTime === identity.startTime ? "running" : "gone";
+      }),
     );
 
   const ownerPid = input.ownerPid ?? process.pid;
@@ -245,20 +278,20 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
 
   // Signals only a group whose recorded member still has the same pid, start
   // time, and group and still has the same command line or serve arguments, so
-  // a recycled pid is never touched.
+  // a recycled pid is never touched. Returns whether the record may be forgotten.
   const stopOrphan = Effect.fn("OpenCodeServerLedger.stopOrphan")(function* (
     entry: OpenCodeServerEntry,
   ) {
     const observed = yield* observe(entry.pid);
+    if (observed === undefined) return !processExists(entry.pid);
     if (
-      observed === undefined ||
       observed.zombie ||
       observed.startTime !== entry.startTime ||
       observed.pgid !== entry.pgid ||
       (observed.command !== entry.command &&
         (entry.args === undefined || !runsServe(observed, entry.args)))
     ) {
-      return;
+      return true;
     }
     yield* Effect.logInfo("Stopping an OpenCode server left by a previous T3 Code server", {
       pid: entry.pgid,
@@ -270,14 +303,15 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
     }
     // The group never emptied, so its pgid cannot have been reused.
     if (groupExists(entry.pgid)) signalGroup(entry.pgid, "SIGKILL");
+    return true;
   });
 
   const reapEntry = Effect.fn("OpenCodeServerLedger.reapEntry")(
     function* (entryPath: string) {
       const entry = decodeEntry(yield* fs.readFileString(entryPath));
       if (Option.isSome(entry) && entry.value.stateDir === input.stateDir) {
-        if (yield* isRunning(entry.value.owner)) return;
-        yield* stopOrphan(entry.value);
+        if ((yield* ownerState(entry.value.owner)) !== "gone") return;
+        if (!(yield* stopOrphan(entry.value))) return;
       }
       yield* fs.remove(entryPath, { force: true });
     },

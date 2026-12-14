@@ -7,12 +7,15 @@ import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -260,6 +263,138 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
     }).pipe(provideHost),
   );
 });
+
+const spawnError = (code: string, syscall = "spawn") =>
+  Object.assign(new Error(`${syscall} ${code}`), { code, errno: -1, syscall });
+
+// A pid that no longer exists: a process that has already exited.
+const exitedPid = Effect.callback<number>((resume) => {
+  const child = NodeChildProcess.spawn("/usr/bin/true", [], { stdio: "ignore" });
+  child.once("exit", () => resume(Effect.succeed(child.pid!)));
+});
+
+describe.skipIf(observedPlatforms.length === 0)(
+  "OpenCodeServerLedger when ps cannot run on macOS",
+  () => {
+    const withSpawn =
+      (spawn: ChildProcessSpawner.ChildProcessSpawner["Service"]["spawn"]) =>
+      <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(spawn),
+          ),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+
+    it.live.each([
+      {
+        label: "a sandbox refuses the spawn",
+        // Node throws EPERM synchronously, and the Node spawner raises the throw as a defect.
+        spawn: () =>
+          Effect.sync(() => {
+            throw spawnError("EPERM");
+          }),
+      },
+      {
+        label: "a sandbox refuses the spawn of /bin/ps by name",
+        spawn: () =>
+          Effect.sync(() => {
+            throw spawnError("EPERM", "spawn /bin/ps");
+          }),
+      },
+      {
+        label: "ps fails to start",
+        spawn: () =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+            }),
+          ),
+      },
+    ])("starts, signals nothing and keeps what it cannot see when $label", ({ spawn }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const directory = path.join(stateDir, "opencode-servers");
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const record = (pgid: number, owner: number) =>
+          fs.writeFileString(
+            path.join(directory, `${pgid}.json`),
+            JSON.stringify({
+              version: 1,
+              pgid,
+              pid: pgid,
+              startTime: "Mon Jan  1 00:00:00 2024",
+              command: `/bin/sh -c sleep ${SERVE_ARGS.join(" ")}`,
+              args: SERVE_ARGS,
+              port: 4096,
+              stateDir,
+              owner: { pid: owner, startTime: "Mon Jan  1 00:00:00 2024" },
+            }),
+          );
+        const liveOwner = yield* spawnGroup([]);
+        const ofLiveOwner = yield* spawnGroup(SERVE_ARGS);
+        const ofDeadOwner = yield* spawnGroup(SERVE_ARGS);
+        const gone = yield* exitedPid;
+        yield* record(ofLiveOwner.pid, liveOwner.pid);
+        yield* record(ofDeadOwner.pid, yield* exitedPid);
+        yield* record(gone, yield* exitedPid);
+
+        const ledger = yield* OpenCodeServerLedger.make({ stateDir }).pipe(withSpawn(spawn));
+        yield* ledger.reapOrphans;
+        const untracked = yield* spawnGroup(SERVE_ARGS);
+        yield* Effect.asVoid(ledger.track({ pid: untracked.pid, port: 4096, args: SERVE_ARGS }));
+
+        // A live owner, or a member that still exists, may still be what was recorded.
+        expect(groupExists(ofLiveOwner.pid)).toBe(true);
+        expect(groupExists(ofDeadOwner.pid)).toBe(true);
+        // Only a record whose owner and member are both gone is forgotten, and the server it
+        // cannot see is not recorded under an owner it cannot prove.
+        expect((yield* fs.readDirectory(directory)).toSorted()).toEqual(
+          [`${ofLiveOwner.pid}.json`, `${ofDeadOwner.pid}.json`].toSorted(),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    );
+
+    it.effect("starts when ps never answers", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const making = yield* OpenCodeServerLedger.make({ stateDir }).pipe(
+          withSpawn(() => Effect.never),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("5 seconds");
+        const made = yield* Fiber.await(making);
+
+        expect(Exit.isSuccess(made), Exit.isFailure(made) ? Cause.pretty(made.cause) : "").toBe(
+          true,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+    );
+
+    it.effect.each([
+      { label: "another spawn errno", defect: spawnError("E2BIG") },
+      { label: "EPERM from another call", defect: spawnError("EPERM", "spawnSync /bin/ps") },
+      { label: "a bug", defect: new TypeError("not a spawn refusal") },
+    ])("still fails startup on $label", ({ defect }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-opencode-ledger-" });
+        const made = yield* Effect.exit(
+          OpenCodeServerLedger.make({ stateDir }).pipe(withSpawn(() => Effect.die(defect))),
+        );
+
+        expect(Exit.isFailure(made)).toBe(true);
+        expect(Exit.isFailure(made) ? Cause.squash(made.cause) : undefined).toBe(defect);
+      }).pipe(Effect.provide(NodeServices.layer)),
+    );
+  },
+);
 
 describe.skipIf(observedPlatforms.length === 0)("OpenCode server startup", () => {
   it.live("stops the group when interrupted while the server is being recorded", () =>
