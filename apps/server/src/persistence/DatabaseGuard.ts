@@ -318,6 +318,8 @@ export interface GuardOptions {
   readonly freeBytes?: (directory: string) => Promise<bigint>;
   /** For tests: runs once the snapshot exists, before it is read. */
   readonly afterSnapshot?: (snapshotDirectory: string) => Effect.Effect<void>;
+  /** For tests: runs after a V1 import links the store, before the guard checks it. */
+  readonly afterPublish?: Effect.Effect<void, DatabaseGuardRefusedError>;
 }
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -531,10 +533,14 @@ const readSnapshotRecord = (recordPath: string, uid: number | undefined): Snapsh
       : { unrecognized: `${recordPath} could not be opened as a file (${errorCode(cause)})` };
   }
   try {
-    const stats = NodeFS.fstatSync(fd);
-    if (!stats.isFile()) return { unrecognized: `${recordPath} is not a regular file` };
-    if (stats.nlink !== 1) return { unrecognized: `${recordPath} has ${stats.nlink} hard links` };
-    if (uid !== undefined && stats.uid !== uid) {
+    const stats = NodeFS.fstatSync(fd, { bigint: true });
+    // Windows has no O_NOFOLLOW: the name itself must be the file that was opened.
+    const named = NodeFS.lstatSync(recordPath, { bigint: true, throwIfNoEntry: false });
+    if (!stats.isFile() || !named?.isFile() || named.dev !== stats.dev || named.ino !== stats.ino) {
+      return { unrecognized: `${recordPath} is not a regular file` };
+    }
+    if (stats.nlink !== 1n) return { unrecognized: `${recordPath} has ${stats.nlink} hard links` };
+    if (uid !== undefined && stats.uid !== BigInt(uid)) {
       return { unrecognized: `${recordPath} belongs to another user` };
     }
     let entries: unknown;
@@ -714,14 +720,16 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
       : Effect.void;
   return yield* Effect.acquireUseRelease(
     fs.makeTempDirectory({ directory, prefix: SNAPSHOT_PREFIX }).pipe(
-      Effect.flatMap((path) =>
-        Effect.try({
+      Effect.flatMap((path) => {
+        let created = false;
+        return Effect.try({
           try: (): SnapshotDirectory => {
             const marker = NodeCrypto.randomBytes(16).toString("hex");
             NodeFS.writeFileSync(NodePath.join(path, SNAPSHOT_MARKER), marker, {
               flag: "wx",
               mode: 0o600,
             });
+            created = true;
             const { dev, ino } = NodeFS.lstatSync(path, { bigint: true });
             return { path, dev: String(dev), ino: String(ino), marker };
           },
@@ -734,19 +742,19 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
               cause,
             }),
         }).pipe(
-          // Nothing but the marker can be in it yet.
+          // Nothing but its own marker can be in it yet; a marker it did not write stays.
           Effect.tapError(() =>
             Effect.sync(() => {
               try {
-                NodeFS.rmSync(NodePath.join(path, SNAPSHOT_MARKER), { force: true });
+                if (created) NodeFS.rmSync(NodePath.join(path, SNAPSHOT_MARKER), { force: true });
                 NodeFS.rmdirSync(path);
               } catch {
-                // Left for removal by hand; it holds no data.
+                // Left for removal by hand.
               }
             }),
           ),
-        ),
-      ),
+        );
+      }),
       Effect.tap(({ path, dev, ino, marker }) =>
         updateRecord((entries) => [
           ...entries,
@@ -935,8 +943,22 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
           ),
       }),
     );
+    // Withdraws the import only while the store's name is still the inode the guard linked.
+    const withdraw = Effect.sync(() => {
+      try {
+        const at = NodeFS.lstatSync(dbPath, { bigint: true, throwIfNoEntry: false });
+        if (at?.isFile() && at.dev === published.dev && at.ino === published.ino) {
+          NodeFS.rmSync(dbPath);
+        }
+      } catch {
+        // The store stays, and the refusal still stands.
+      }
+    });
     // The store is now the published file, with nothing beside it, and only that may be opened.
-    const now = yield* observe(dbPath);
+    const now = yield* (options.afterPublish ?? Effect.void).pipe(
+      Effect.andThen(observe(dbPath)),
+      Effect.tapError(() => withdraw),
+    );
     const main = now[""];
     const changes = [
       ...(main !== null && main.dev === published.dev && main.ino === published.ino
@@ -947,10 +969,7 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
       ),
     ];
     if (changes.length > 0) {
-      // Withdraw the import, but only the very file it published.
-      if (main !== null && main.dev === published.dev && main.ino === published.ino) {
-        yield* Effect.sync(() => NodeFS.rmSync(dbPath, { force: true }));
-      }
+      yield* withdraw;
       return yield* refuse(dbPath, "changed", changes);
     }
   });

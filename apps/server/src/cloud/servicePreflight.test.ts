@@ -9,6 +9,7 @@ import * as NodeURL from "node:url";
 import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
@@ -243,57 +244,60 @@ it.layer(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer))("service pr
       }),
   );
 
-  it.effect.each([["absent"], ["current"], ["future"]] as const)(
-    "the staged preflight runs the real command and decodes its answer (%s store)",
-    ([store]) =>
-      Effect.gen(function* () {
-        const databasePath = yield* missingDatabase;
-        const home = NodePath.dirname(databasePath);
-        if (store !== "absent") {
-          yield* runMigrations().pipe(
-            Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
+  // The staged entry point below is a POSIX shell script.
+  for (const store of ["absent", "current", "future"] as const) {
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      `the staged preflight runs the real command and decodes its answer (${store} store)`,
+      () =>
+        Effect.gen(function* () {
+          const databasePath = yield* missingDatabase;
+          const home = NodePath.dirname(databasePath);
+          if (store !== "absent") {
+            yield* runMigrations().pipe(
+              Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
+            );
+          }
+          if (store === "future") {
+            const db = new NodeSqlite.DatabaseSync(databasePath);
+            db.exec(
+              "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'FromNightly')",
+            );
+            db.close();
+          }
+          // A staged runtime's entry point: this checkout's CLI, with its home kept here.
+          const versionDir = NodePath.join(home, "runtime");
+          const entryPath = NodePath.join(versionDir, "t3");
+          NodeFS.mkdirSync(versionDir);
+          NodeFS.writeFileSync(
+            entryPath,
+            [
+              "#!/bin/sh",
+              `export T3CODE_HOME=${JSON.stringify(home)} T3CODE_TELEMETRY_ENABLED=false`,
+              `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)))} "$@"`,
+            ].join("\n"),
+            { mode: 0o755 },
           );
-        }
-        if (store === "future") {
-          const db = new NodeSqlite.DatabaseSync(databasePath);
-          db.exec(
-            "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (130, 'FromNightly')",
-          );
-          db.close();
-        }
-        // A staged runtime's entry point: this checkout's CLI, with its home kept here.
-        const versionDir = NodePath.join(home, "runtime");
-        const entryPath = NodePath.join(versionDir, "t3");
-        NodeFS.mkdirSync(versionDir);
-        NodeFS.writeFileSync(
-          entryPath,
-          [
-            "#!/bin/sh",
-            `export T3CODE_HOME=${JSON.stringify(home)} T3CODE_TELEMETRY_ENABLED=false`,
-            `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url)))} "$@"`,
-          ].join("\n"),
-          { mode: 0o755 },
-        );
-        const runner = yield* ProcessRunner.ProcessRunner;
-        const outcome = yield* runStagedServicePreflight({
-          runner,
-          runtime: { versionDir, entryPath, sentinelPath: NodePath.join(versionDir, "ready") },
-          targetVersion: packageJson.version,
-          databasePath,
-          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-        }).pipe(Effect.exit);
-        if (store === "future") {
-          expect(Exit.isFailure(outcome)).toBe(true);
-          const failure = Exit.isFailure(outcome) ? Cause.squash(outcome.cause) : undefined;
-          expect(failure).toBeInstanceOf(PinnedRuntimePreflightBlockedError);
-          expect(String(Predicate.hasProperty(failure, "reason") ? failure.reason : "")).toContain(
-            "Refused (future)",
-          );
-        } else {
-          expect(Exit.isSuccess(outcome), String(outcome)).toBe(true);
-        }
-      }).pipe(Effect.provide(ProcessRunner.layer)),
-  );
+          const runner = yield* ProcessRunner.ProcessRunner;
+          const outcome = yield* runStagedServicePreflight({
+            runner,
+            runtime: { versionDir, entryPath, sentinelPath: NodePath.join(versionDir, "ready") },
+            targetVersion: packageJson.version,
+            databasePath,
+            launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+          }).pipe(Effect.exit);
+          if (store === "future") {
+            expect(Exit.isFailure(outcome)).toBe(true);
+            const failure = Exit.isFailure(outcome) ? Cause.squash(outcome.cause) : undefined;
+            expect(failure).toBeInstanceOf(PinnedRuntimePreflightBlockedError);
+            expect(
+              String(Predicate.hasProperty(failure, "reason") ? failure.reason : ""),
+            ).toContain("Refused (future)");
+          } else {
+            expect(Exit.isSuccess(outcome), String(outcome)).toBe(true);
+          }
+        }).pipe(Effect.provide(ProcessRunner.layer)),
+    );
+  }
 
   it.effect(
     "rides over a server's write burst, and stops within seconds under continuous writes",

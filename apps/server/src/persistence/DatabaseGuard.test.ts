@@ -220,17 +220,35 @@ const frozenLegacy = Effect.fn("test.frozenLegacy")(function* (
   }
 });
 
-const markerWrites = vi.hoisted(() => ({ fail: undefined as Error | undefined }));
+const markerWrites = vi.hoisted(() => ({
+  fail: undefined as Error | undefined,
+  // Another writer's marker, there before the guard's exclusive create.
+  preexisting: undefined as string | undefined,
+}));
+// As on Windows, which has no O_NOFOLLOW.
+const openFlags = vi.hoisted(() => ({ noFollow: true }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFS>();
   const writeFileSync: typeof actual.writeFileSync = (file, ...rest) => {
-    if (markerWrites.fail !== undefined && String(file).endsWith("schema-guard-marker")) {
-      throw markerWrites.fail;
+    if (String(file).endsWith("schema-guard-marker")) {
+      if (markerWrites.preexisting !== undefined) {
+        actual.writeFileSync(file, markerWrites.preexisting);
+        throw Object.assign(new Error("file already exists"), { code: "EEXIST" });
+      }
+      if (markerWrites.fail !== undefined) throw markerWrites.fail;
     }
     return actual.writeFileSync(file, ...rest);
   };
-  return { ...actual, writeFileSync };
+  // A copy: the real constants are frozen, and a Proxy may not hide a frozen property.
+  const constants = new Proxy(
+    { ...actual.constants },
+    {
+      get: (target, key) =>
+        key === "O_NOFOLLOW" && !openFlags.noFollow ? undefined : Reflect.get(target, key),
+    },
+  );
+  return { ...actual, constants, writeFileSync };
 });
 
 const testLayer = Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer);
@@ -868,6 +886,99 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
       const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
       // A kept directory stays listed.
       assert.equal(NodeFS.existsSync(recordPath), !removed);
+    }),
+  );
+
+  it.effect("without O_NOFOLLOW, as on Windows, keeps a snapshot record that is a symlink", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(storeIn(directory));
+      const recordPath = NodePath.join(directory, DatabaseGuard.SNAPSHOT_RECORD);
+      const target = NodePath.join(directory, "notes.json");
+      NodeFS.writeFileSync(target, "[]");
+      NodeFS.symlinkSync(target, recordPath);
+      openFlags.noFollow = false;
+      const refused = yield* expectRefused(directory, "snapshot-record").pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.ensuring(
+          Effect.sync(() => {
+            openFlags.noFollow = true;
+          }),
+        ),
+      );
+      assert.include(refused.message, recordPath);
+      assert.isTrue(NodeFS.lstatSync(recordPath).isSymbolicLink());
+      assert.equal(NodeFS.readFileSync(target, "utf8"), "[]");
+    }),
+  );
+
+  it.effect("leaves a marker it did not write when its exclusive create finds one", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(NodePath.join(directory, "state.sqlite"), 54);
+      const outcome = yield* Effect.exit(
+        guardAndPrepare(directory, {
+          // The guard's own check has its marker; the import's directory is next.
+          afterSnapshot: () =>
+            Effect.sync(() => {
+              markerWrites.preexisting = "theirs";
+            }),
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              markerWrites.preexisting = undefined;
+            }),
+          ),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(outcome));
+      const left = NodeFS.readdirSync(directory).filter((entry) =>
+        entry.startsWith(DatabaseGuard.SNAPSHOT_PREFIX),
+      );
+      assert.lengthOf(left, 1);
+      assert.equal(
+        NodeFS.readFileSync(
+          NodePath.join(directory, left[0] ?? "", DatabaseGuard.SNAPSHOT_MARKER),
+          "utf8",
+        ),
+        "theirs",
+      );
+    }),
+  );
+
+  it.effect.each([
+    ["a companion appears", "withdrawn"],
+    ["the check itself fails", "withdrawn"],
+    ["another database replaces it", "kept"],
+  ] as const)("after the V1 import publishes, when %s, the store is %s", ([event, expected]) =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* migratedStore(NodePath.join(directory, "state.sqlite"), 54);
+      const store = storeIn(directory);
+      const replacement = "a database someone else put there";
+      const afterPublish = Effect.gen(function* () {
+        if (event === "a companion appears") {
+          NodeFS.writeFileSync(`${store}-wal`, "theirs");
+        } else if (event === "another database replaces it") {
+          NodeFS.renameSync(store, NodePath.join(directory, "ours.sqlite"));
+          NodeFS.writeFileSync(store, replacement);
+        } else {
+          return yield* new DatabaseGuard.DatabaseGuardRefusedError({
+            dbPath: store,
+            classification: "unknown",
+            variant: null,
+            reasons: [`${store} could not be read (EIO)`],
+          });
+        }
+      });
+      const refused = yield* Effect.flip(guardAndPrepare(directory, { afterPublish }));
+      assert.instanceOf(refused, DatabaseGuard.DatabaseGuardRefusedError);
+      assert.equal(
+        refused.classification,
+        event === "the check itself fails" ? "unknown" : "changed",
+      );
+      if (expected === "withdrawn") assert.isFalse(NodeFS.existsSync(store));
+      else assert.equal(NodeFS.readFileSync(store, "utf8"), replacement);
     }),
   );
 
