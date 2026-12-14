@@ -1,3 +1,5 @@
+import type { ProjectLeadSignal } from "@t3tools/client-runtime/state/shell";
+import type { ThreadId } from "@t3tools/contracts";
 import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
@@ -142,4 +144,28 @@ export function createThreadNotificationGate<Key, Held = never>(
       attended.clear();
     },
   };
+}
+
+/** What this connection has heard about an environment's Chief; `Unknown` until it hears. */
+export type ChiefBinding =
+  | { readonly _tag: "Unknown" }
+  | { readonly _tag: "Known"; readonly threadId: ThreadId | null };
+
+export type CompletionRole = "chief" | "lead" | "skip";
+
+/**
+ * Decides once, when the completion happens, whether a thread may alert as Chief or as its
+ * project's Lead. An unknown binding never matches; `degraded` names the unknown ones.
+ */
+export function decideCompletionRole(
+  threadId: ThreadId,
+  chief: ChiefBinding,
+  lead: ProjectLeadSignal,
+): { readonly role: CompletionRole; readonly degraded: ReadonlyArray<"chief" | "lead"> } {
+  if (chief._tag === "Known" && chief.threadId === threadId) return { role: "chief", degraded: [] };
+  if (lead._tag === "Lead" && lead.threadId === threadId) return { role: "lead", degraded: [] };
+  const degraded: Array<"chief" | "lead"> = [];
+  if (chief._tag === "Unknown") degraded.push("chief");
+  if (lead._tag === "Unknown") degraded.push("lead");
+  return { role: "skip", degraded };
 }

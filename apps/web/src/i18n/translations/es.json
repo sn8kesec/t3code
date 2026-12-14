@@ -13312,5 +13312,10 @@
   "85bbf706c798213b": "Permitir notificaciones",
   "ec41ebe431b975ff": "Permitir sonido",
   "82144ce821cba699": "Notificaciones de proyectos e hilos",
-  "23137f055e804e3a": "notificación excepción silenciar proyecto hilo sonido restablecer"
+  "23137f055e804e3a": "notificación excepción silenciar proyecto hilo sonido restablecer",
+  "bafa20a9eda11615": "Todos los hilos",
+  "078ddd5f88308030": "Solo Chief y responsables de proyecto",
+  "c280fc72beda02d8": "Qué hilos terminados te avisan. «Solo Chief y responsables de proyecto» mantiene los avisos de finalización solo para el hilo Chief designado y el responsable actual de cada proyecto. Los fallos, las aprobaciones y las solicitudes de entrada siguen avisando desde cualquier hilo.",
+  "b6a0fe33bd992094": "Avisos de finalización",
+  "fe5e274546d9d1be": "notificación finalización terminado chief responsable solo menos avisos sonido"
 }

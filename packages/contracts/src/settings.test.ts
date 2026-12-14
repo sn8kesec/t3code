@@ -330,6 +330,11 @@ describe("ClientSettings notifications", () => {
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("inAppNotificationsEnabled");
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("notificationMode");
     expect(decodeClientSettings({}).notificationOverrides).toEqual({ projects: {}, threads: {} });
+    expect(decodeClientSettings({}).completionAlertScope).toBe("all");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("completionAlertScope");
+    expect(
+      decodeClientSettingsPatch({ completionAlertScope: "chief-and-leads" }).completionAlertScope,
+    ).toBe("chief-and-leads");
   });
 
   it("keeps readable overrides and drops unknown values as inherit", () => {

@@ -13317,5 +13317,10 @@
   "85bbf706c798213b": "Permitir notificações",
   "ec41ebe431b975ff": "Permitir som",
   "82144ce821cba699": "Notificações de projetos e threads",
-  "23137f055e804e3a": "notificação exceção silenciar projeto thread som redefinir"
+  "23137f055e804e3a": "notificação exceção silenciar projeto thread som redefinir",
+  "bafa20a9eda11615": "Todos os threads",
+  "078ddd5f88308030": "Só o Chief e os líderes de projeto",
+  "c280fc72beda02d8": "Quais threads concluídos avisam você. “Só o Chief e os líderes de projeto” mantém os avisos de conclusão apenas para o thread Chief designado e o líder atual de cada projeto. Falhas, aprovações e pedidos de entrada continuam avisando de qualquer thread.",
+  "b6a0fe33bd992094": "Avisos de conclusão",
+  "fe5e274546d9d1be": "notificação conclusão concluído chief líder apenas menos avisos som"
 }

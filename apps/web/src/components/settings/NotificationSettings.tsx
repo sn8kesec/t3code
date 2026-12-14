@@ -1,9 +1,9 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
-import type { NotificationOverrides } from "@t3tools/contracts/settings";
+import type { CompletionAlertScope, NotificationOverrides } from "@t3tools/contracts/settings";
 import { type RefObject, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -108,6 +108,50 @@ export function NotificationSettings() {
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {Object.entries(NOTIFICATION_MODE_LABELS).map(([value, label]) => (
+              <SelectItem key={value} hideIndicator value={value}>
+                {m(label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
+const COMPLETION_ALERT_SCOPE_LABELS = {
+  all: msg("All threads", { $context: "which finished threads raise completion alerts" }),
+  "chief-and-leads": msg("Chief and project leads only"),
+} satisfies Record<CompletionAlertScope, string>;
+
+/** Which successful completions alert; failures, approvals and input requests are unaffected. */
+export function CompletionAlertScopeSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const scope = useScopedSettings((settings) => settings.completionAlertScope);
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("completion-alert-scope")}
+      description={gt(
+        "Which finished threads alert you. Chief and project leads only keeps completion alerts for the designated Chief thread and each project's current lead. Failures, approvals and input requests still alert from every thread.",
+      )}
+      control={
+        <Select
+          value={scope}
+          onValueChange={(value) => {
+            if (value === "all" || value === "chief-and-leads") {
+              updateSettings({ completionAlertScope: value });
+            }
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt("Completion alerts")}>
+            <SelectValue>{m(COMPLETION_ALERT_SCOPE_LABELS[scope])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {Object.entries(COMPLETION_ALERT_SCOPE_LABELS).map(([value, label]) => (
               <SelectItem key={value} hideIndicator value={value}>
                 {m(label)}
               </SelectItem>

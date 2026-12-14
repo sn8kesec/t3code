@@ -5,6 +5,10 @@ import {
   type PendingSubagentRequest,
   presentThreadShell,
 } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentShellState,
+  projectLeadFromShellState,
+} from "@t3tools/client-runtime/state/shell";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
@@ -16,7 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
-import type { AtomRegistry } from "effect/reactivity";
+import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -27,6 +31,7 @@ import {
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { isWindowsPlatform } from "../lib/utils";
 import { environmentSummaries } from "../state/presentation";
+import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
 import {
@@ -44,7 +49,9 @@ import {
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
+  type ChiefBinding,
   createThreadNotificationGate,
+  decideCompletionRole,
   isSnoozedForNotification,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
@@ -60,13 +67,23 @@ interface NotificationState extends ThreadNotificationObservation {
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
+/** A held alert's channels, and whether a completion decided as Chief's plays the chime. */
+interface ThreadAlertHold extends NotificationEligibilityHold {
+  readonly chime: boolean;
+}
+
+const UNKNOWN_CHIEF: ChiefBinding = { _tag: "Unknown" };
+const SILENT = { os: false, sound: false, banner: false };
+
 interface WatchedEnvironment {
   unsubscribe: () => void;
   previous: Map<ThreadId, NotificationState>;
   reconnecting: boolean;
-  readonly gate: ReturnType<
-    typeof createThreadNotificationGate<ThreadId, NotificationEligibilityHold>
-  >;
+  /** The latest shell state, read for its project Leads when a completion is decided. */
+  shell: EnvironmentShellState | null;
+  /** Watched only while completion alerts are limited to Chief and Leads. */
+  chief: { unsubscribe: () => void; binding: ChiefBinding } | null;
+  readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId, ThreadAlertHold>>;
 }
 
 /**
@@ -105,15 +122,54 @@ export function startThreadNotifications(
       threadId,
       projectId: threadProject(environmentId, threadId, recorded),
     });
+  // Each unknown binding is reported once until it is known again.
+  const degradedReported = new Set<string>();
+  const reportDegraded = (environmentId: EnvironmentId, binding: "chief" | "lead") => {
+    const key = `${environmentId}:${binding}`;
+    if (degradedReported.has(key)) return;
+    degradedReported.add(key);
+    console.warn("[thread-notifications] completion alerts degraded", {
+      environmentId,
+      binding,
+      reason: "binding-unknown",
+    });
+  };
+  // Decided once at the completion; the grace gate keeps the decision and never re-resolves it.
+  const completionRole = (environmentId: EnvironmentId, threadId: ThreadId) => {
+    if (getClientSettings().completionAlertScope !== "chief-and-leads") return "any" as const;
+    const entry = watched.get(environmentId);
+    const projectId = entry?.previous.get(threadId)?.thread.projectId ?? null;
+    const lead =
+      projectId === null
+        ? ({ _tag: "None" } as const)
+        : entry?.shell
+          ? projectLeadFromShellState(entry.shell, projectId)
+          : ({ _tag: "Unknown" } as const);
+    const { role, degraded } = decideCompletionRole(
+      threadId,
+      entry?.chief?.binding ?? UNKNOWN_CHIEF,
+      lead,
+    );
+    for (const binding of degraded) reportDegraded(environmentId, binding);
+    return role;
+  };
   // The in-app banner opt-in is part of what an alert was eligible for when its event happened.
-  const holdThread = (environmentId: EnvironmentId, threadId: ThreadId) =>
-    eligibility.hold(() => {
+  const holdThread = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    kind: ThreadNotificationKind,
+  ): ThreadAlertHold => {
+    const role = kind === "completion" ? completionRole(environmentId, threadId) : "any";
+    const hold = eligibility.hold(() => {
+      if (role === "skip") return SILENT;
       const resolved = resolveThread(environmentId, threadId);
       return {
         ...resolved,
         banner: resolved.banner && getClientSettings().inAppNotificationsEnabled,
       };
     });
+    return { ...hold, chime: role === "chief" };
+  };
 
   const trackNotification = (
     environmentId: EnvironmentId,
@@ -179,7 +235,7 @@ export function startThreadNotifications(
     environmentId: EnvironmentId,
     state: NotificationState,
     kind: ThreadNotificationKind,
-    hold: NotificationEligibilityHold,
+    hold: ThreadAlertHold,
   ) => {
     const { thread, status } = state;
     if (
@@ -206,9 +262,9 @@ export function startThreadNotifications(
                 : m(msg("Input needed"));
     if (channels.sound) {
       // Checked again once the audio decodes, against everything since the event.
-      void Promise.resolve(playNotificationSound(kind, () => hold.current().sound)).finally(
-        hold.release,
-      );
+      void Promise.resolve(
+        playNotificationSound(hold.chime ? "chief" : kind, () => hold.current().sound),
+      ).finally(hold.release);
     } else {
       hold.release();
     }
@@ -387,16 +443,19 @@ export function startThreadNotifications(
     const entry: WatchedEnvironment = {
       previous: new Map(),
       reconnecting: false,
+      shell: null,
+      chief: null,
       unsubscribe: () => {},
-      gate: createThreadNotificationGate<ThreadId, NotificationEligibilityHold>(
+      gate: createThreadNotificationGate<ThreadId, ThreadAlertHold>(
         (threadId, kind, held) => {
           const state = entry.previous.get(threadId);
           if (state)
-            present(environmentId, state, kind, held ?? holdThread(environmentId, threadId));
+            present(environmentId, state, kind, held ?? holdThread(environmentId, threadId, kind));
           else held?.release();
         },
         {
-          capture: (threadId) => holdThread(environmentId, threadId),
+          // Only wake completions are held.
+          capture: (threadId) => holdThread(environmentId, threadId, "completion"),
           discard: (held) => held.release(),
         },
       ),
@@ -405,15 +464,19 @@ export function startThreadNotifications(
     const unsubscribeShell = registry.subscribe(
       environmentShell.stateValueAtom(environmentId),
       (shell) => {
+        entry.shell = shell;
         threads =
           shell.status === "live" && Option.isSome(shell.snapshot)
             ? shell.snapshot.value.threads
             : null;
         if (threads !== null) {
+          degradedReported.delete(`${environmentId}:lead`);
           observeThreads(environmentId, entry, threads);
           return;
         }
         entry.reconnecting = true;
+        // A Chief binding heard before the drop is not trusted until the stream sends it again.
+        if (entry.chief) entry.chief.binding = UNKNOWN_CHIEF;
         entry.gate.pause();
       },
       { immediate: true },
@@ -433,9 +496,46 @@ export function startThreadNotifications(
       unsubscribeShell();
       unsubscribeRequests();
       unsubscribeDelegated();
+      entry.chief?.unsubscribe();
+      entry.chief = null;
       entry.gate.clear();
     };
     return entry;
+  };
+
+  const watchChief = (environmentId: EnvironmentId, entry: WatchedEnvironment) => {
+    const chief: NonNullable<WatchedEnvironment["chief"]> = {
+      binding: UNKNOWN_CHIEF,
+      unsubscribe: () => {},
+    };
+    entry.chief = chief;
+    let first = true;
+    chief.unsubscribe = registry.subscribe(
+      serverEnvironment.chiefInboxStatus({ environmentId, input: {} }),
+      (result) => {
+        // A value already held while the shell is not live may predate the last drop.
+        const trusted = !first || entry.shell?.status === "live";
+        first = false;
+        // Each stream emission is a new result, so a resend after reconnect is heard too.
+        chief.binding =
+          trusted && AsyncResult.isSuccess(result)
+            ? { _tag: "Known", threadId: result.value.threadId }
+            : UNKNOWN_CHIEF;
+        if (chief.binding._tag === "Known") degradedReported.delete(`${environmentId}:chief`);
+      },
+      { immediate: true },
+    );
+  };
+  // Chief's binding streams only while completion alerts are limited to Chief and Leads.
+  const syncChiefWatches = () => {
+    const limited = getClientSettings().completionAlertScope === "chief-and-leads";
+    for (const [environmentId, entry] of watched) {
+      if (limited && entry.chief === null) watchChief(environmentId, entry);
+      if (!limited && entry.chief !== null) {
+        entry.chief.unsubscribe();
+        entry.chief = null;
+      }
+    }
   };
 
   const syncEnvironments = () => {
@@ -452,6 +552,7 @@ export function startThreadNotifications(
     for (const environmentId of environmentIds) {
       if (!watched.has(environmentId)) watched.set(environmentId, watchEnvironment(environmentId));
     }
+    syncChiefWatches();
   };
 
   const pruneRemovedEnvironments = () => {

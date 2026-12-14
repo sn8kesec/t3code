@@ -13325,5 +13325,10 @@
   "85bbf706c798213b": "Zezwól na powiadomienia",
   "ec41ebe431b975ff": "Zezwól na dźwięk",
   "82144ce821cba699": "Powiadomienia projektów i wątków",
-  "23137f055e804e3a": "powiadomienie wyjątek wycisz projekt wątek dźwięk reset"
+  "23137f055e804e3a": "powiadomienie wyjątek wycisz projekt wątek dźwięk reset",
+  "bafa20a9eda11615": "Wszystkie wątki",
+  "078ddd5f88308030": "Tylko Chief i liderzy projektów",
+  "c280fc72beda02d8": "Które zakończone wątki cię powiadamiają. „Tylko Chief i liderzy projektów” zostawia powiadomienia o zakończeniu tylko dla wyznaczonego wątku Chief i obecnego lidera każdego projektu. Błędy, zatwierdzenia i prośby o dane nadal powiadamiają z każdego wątku.",
+  "b6a0fe33bd992094": "Powiadomienia o zakończeniu",
+  "fe5e274546d9d1be": "powiadomienie zakończenie gotowe chief lider tylko mniej powiadomień dźwięk"
 }

@@ -788,6 +788,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "completion-alert-scope",
+    title: msg("Completion alerts"),
+    to: "/settings/general",
+    searchTerms: [msg("notification completion finished chief lead only fewer alerts sound")],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",

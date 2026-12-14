@@ -2,7 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const SOUND_SECONDS = 0.6;
 
-const audio = { currentTime: 0, started: 0 };
+const audio = {
+  currentTime: 0,
+  started: 0,
+  tones: [] as Array<{ frequency: number; start: number; stop: number; peak: number }>,
+};
+
+function fakeParam(onSet: (value: number) => void) {
+  return {
+    setValueAtTime: (value: number) => onSet(value),
+    linearRampToValueAtTime: (value: number) => onSet(value),
+  };
+}
 
 class FakeAudioContext {
   state = "running";
@@ -15,6 +26,32 @@ class FakeAudioContext {
   }
   decodeAudioData() {
     return Promise.resolve({ duration: SOUND_SECONDS });
+  }
+  createOscillator() {
+    const tone = { frequency: 0, start: 0, stop: 0, peak: 0 };
+    audio.tones.push(tone);
+    return {
+      type: "",
+      frequency: fakeParam((value) => {
+        tone.frequency = value;
+      }),
+      connect() {},
+      start(at: number) {
+        tone.start = at;
+      },
+      stop(at: number) {
+        tone.stop = at;
+      },
+    };
+  }
+  createGain() {
+    const tone = audio.tones.at(-1)!;
+    return {
+      gain: fakeParam((value) => {
+        tone.peak = Math.max(tone.peak, value);
+      }),
+      connect() {},
+    };
   }
   createBufferSource() {
     return {
@@ -37,6 +74,7 @@ beforeEach(() => {
   vi.resetModules();
   audio.currentTime = 0;
   audio.started = 0;
+  audio.tones = [];
   vi.stubGlobal("AudioContext", FakeAudioContext);
   vi.stubGlobal(
     "fetch",
@@ -100,5 +138,26 @@ describe("playNotificationSound", () => {
     await playNotificationSound("completion", () => true);
 
     expect(audio.started).toBe(1);
+  });
+
+  it("plays Chief's chime as two quiet rising tones under 400 ms, in its own slot", async () => {
+    const { playNotificationSound } = await loadUnlocked();
+    await playNotificationSound("completion", () => true);
+    await playNotificationSound("chief", () => true);
+    await playNotificationSound("chief", () => true);
+
+    expect(audio.started).toBe(1);
+    expect(audio.tones).toHaveLength(2);
+    const [first, second] = audio.tones;
+    expect(second!.frequency / first!.frequency).toBeGreaterThanOrEqual(1.25);
+    expect(second!.frequency / first!.frequency).toBeLessThanOrEqual(1.34);
+    expect(second!.start).toBeGreaterThan(first!.start);
+    expect(Math.max(first!.stop, second!.stop) - first!.start).toBeLessThan(0.4);
+    expect(Math.max(first!.peak, second!.peak)).toBeLessThanOrEqual(0.1);
+
+    // Once the chime ends, the slot frees for the next one.
+    audio.currentTime = 1;
+    await playNotificationSound("chief", () => true);
+    expect(audio.tones).toHaveLength(4);
   });
 });

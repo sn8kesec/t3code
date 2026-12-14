@@ -124,17 +124,55 @@ export function isNotificationAudioReady(): boolean {
   return audioContext?.state === "running";
 }
 
+// Chief's chime: two soft sine tones a fourth apart (E5 then A5), rising, under 400 ms.
+const CHIEF_CHIME = [
+  { frequency: 659.25, start: 0, duration: 0.16 },
+  { frequency: 880, start: 0.14, duration: 0.24 },
+] as const;
+const CHIEF_CHIME_PEAK_GAIN = 0.08;
+const CHIEF_CHIME_FADE_SECONDS = 0.02;
+
+function playChiefChime(context: AudioContext): number {
+  const now = context.currentTime;
+  let end = 0;
+  for (const tone of CHIEF_CHIME) {
+    const start = now + tone.start;
+    const stop = start + tone.duration;
+    const oscillator = context.createOscillator();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(tone.frequency, start);
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(CHIEF_CHIME_PEAK_GAIN, start + CHIEF_CHIME_FADE_SECONDS);
+    gain.gain.linearRampToValueAtTime(CHIEF_CHIME_PEAK_GAIN, stop - CHIEF_CHIME_FADE_SECONDS * 2);
+    gain.gain.linearRampToValueAtTime(0, stop);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(stop);
+    end = Math.max(end, tone.start + tone.duration);
+  }
+  return end;
+}
+
+export type NotificationSoundKind = "completion" | "input" | "chief";
+
 export async function playNotificationSound(
-  kind: "completion" | "input",
+  kind: NotificationSoundKind,
   shouldPlay: () => boolean,
 ) {
   if (!audioContext || audioContext.state !== "running") return;
   const context = audioContext;
+  if (kind === "chief") {
+    if (!shouldPlay() || context.currentTime < (playingUntil.get(kind) ?? 0)) return;
+    playingUntil.set(kind, context.currentTime + playChiefChime(context));
+    return;
+  }
   const url = kind === "completion" ? completionUrl : inputUrl;
   try {
     const decoded = await loadNotificationBuffer(context, url);
     if (!shouldPlay() || context.state !== "running") return;
-    // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
+    // Coalesce same-sound bursts after decode to avoid clipping; each sound keeps its own slot.
     if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
     const source = context.createBufferSource();
     source.buffer = decoded;

@@ -1,7 +1,9 @@
+import { ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createThreadNotificationGate,
+  decideCompletionRole,
   isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
@@ -256,5 +258,50 @@ describe("isSnoozedForNotification", () => {
     ],
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
     expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
+  });
+});
+
+describe("decideCompletionRole", () => {
+  const me = ThreadId.make("me");
+  const other = ThreadId.make("other");
+  const unknown = { _tag: "Unknown" } as const;
+  it.each([
+    {
+      name: "Chief",
+      chief: { _tag: "Known", threadId: me },
+      lead: unknown,
+      role: "chief",
+      degraded: [],
+    },
+    {
+      name: "the Lead",
+      chief: unknown,
+      lead: { _tag: "Lead", threadId: me },
+      role: "lead",
+      degraded: [],
+    },
+    {
+      name: "another thread's roles",
+      chief: { _tag: "Known", threadId: other },
+      lead: { _tag: "Lead", threadId: other },
+      role: "skip",
+      degraded: [],
+    },
+    {
+      name: "no Chief and no Lead",
+      chief: { _tag: "Known", threadId: null },
+      lead: { _tag: "None" },
+      role: "skip",
+      degraded: [],
+    },
+    {
+      name: "unknown bindings",
+      chief: unknown,
+      lead: unknown,
+      role: "skip",
+      degraded: ["chief", "lead"],
+    },
+  ] as const)("$name decides $role", ({ chief, lead, role, degraded }) => {
+    expect(decideCompletionRole(me, chief, lead)).toEqual({ role, degraded });
   });
 });

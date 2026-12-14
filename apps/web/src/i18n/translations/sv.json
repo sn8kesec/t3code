@@ -13324,5 +13324,10 @@
   "85bbf706c798213b": "Tillåt aviseringar",
   "ec41ebe431b975ff": "Tillåt ljud",
   "82144ce821cba699": "Aviseringar för projekt och trådar",
-  "23137f055e804e3a": "avisering undantag tysta projekt tråd ljud återställ"
+  "23137f055e804e3a": "avisering undantag tysta projekt tråd ljud återställ",
+  "bafa20a9eda11615": "Alla trådar",
+  "078ddd5f88308030": "Bara Chief och projektansvariga",
+  "c280fc72beda02d8": "Vilka färdiga trådar som aviserar dig. ”Bara Chief och projektansvariga” behåller slutaviseringar endast för den utsedda Chief-tråden och varje projekts nuvarande ansvariga. Fel, godkännanden och inmatningsförfrågningar aviserar fortfarande från alla trådar.",
+  "b6a0fe33bd992094": "Slutaviseringar",
+  "fe5e274546d9d1be": "avisering klar färdig chief ansvarig bara färre aviseringar ljud"
 }

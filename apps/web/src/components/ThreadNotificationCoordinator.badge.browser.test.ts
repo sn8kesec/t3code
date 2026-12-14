@@ -2,7 +2,7 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -12,6 +12,7 @@ import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.lo
 const state = vi.hoisted(() => ({
   mode: "notifications",
   inApp: false,
+  scope: "all",
   overrides: { projects: {}, threads: {} } as {
     projects: Record<string, string>;
     threads: Record<string, string>;
@@ -72,6 +73,17 @@ vi.mock(import("../state/threads"), async (original) => {
     },
   };
 });
+vi.mock(import("../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      chiefInboxStatus: ((target: { environmentId: string }) =>
+        chiefAtom(target.environmentId)) as never,
+    },
+  };
+});
 vi.mock(import("../hooks/useSettings"), async (original) => ({
   ...(await original()),
   subscribeClientSettings: ((listener: () => void) => {
@@ -81,6 +93,7 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
   getClientSettings: (() => ({
     notificationMode: state.mode,
     inAppNotificationsEnabled: state.inApp,
+    completionAlertScope: state.scope,
     notificationOverrides: state.overrides,
   })) as never,
 }));
@@ -95,6 +108,9 @@ import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
+const chiefAtom = Atom.family((_id: string) =>
+  Atom.make<AsyncResult.AsyncResult<unknown, unknown>>(AsyncResult.initial()),
+);
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
@@ -208,6 +224,7 @@ function setup() {
   stack.defer(() => testRegistry.dispose());
   state.mode = "notifications";
   state.inApp = false;
+  state.scope = "all";
   state.overrides = { projects: {}, threads: {} };
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
@@ -803,5 +820,268 @@ describe("notification overrides", () => {
     app.changeSettings();
     expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
     expect(state.badge).toHaveBeenLastCalledWith(0);
+  });
+});
+
+describe("completion alerts limited to Chief and project Leads", () => {
+  type RoleThread = Partial<typeof thread> & { readonly backgroundWake?: boolean };
+  type RoleProject = { readonly id: string; readonly lead?: { threadId: string } | null };
+  const PROJECTS: ReadonlyArray<RoleProject> = [
+    { id: "project", lead: { threadId: "lead" } },
+    { id: "unassigned", lead: null },
+  ];
+  const roleShell = (
+    threads: ReadonlyArray<RoleThread>,
+    projects: ReadonlyArray<RoleProject> = PROJECTS,
+    status = "live",
+  ) => ({
+    status,
+    snapshot: Option.some({
+      threads: threads.map(({ backgroundWake, ...input }) => ({
+        ...toV2ThreadShell({ ...thread, ...input }),
+        ...(backgroundWake ? { latestRunBackgroundWake: true } : {}),
+      })),
+      projects: projects.map(({ id, lead }) => ({
+        id,
+        ...(lead === undefined ? {} : { lead: lead === null ? null : { ...lead, revision: 1 } }),
+      })),
+    }),
+  });
+  const chiefIs = (environmentId: string, threadId: string | null) =>
+    registry.set(
+      chiefAtom(environmentId),
+      AsyncResult.success({ threadId, unreadCount: 0, canDesignate: true }),
+    );
+  const sounds = () => state.sound.mock.calls.map(([kind]) => kind);
+  const tags = () => TestNotification.sent.map(({ options }) => options.tag);
+  const tagOf = (environmentId: string, threadId: string) =>
+    threadNotificationTag(EnvironmentId.make(environmentId), ThreadId.make(threadId));
+  const ROLES: ReadonlyArray<RoleThread> = [
+    { id: "chief", projectId: "elsewhere" },
+    { id: "lead" },
+    { id: "worker", title: "Chief" },
+    { id: "delegate", title: "T3 Lead" },
+    { id: "loose", projectId: "unassigned" },
+  ];
+  const completing = (second: number, ids: ReadonlyArray<string>, threads = ROLES) =>
+    threads.map((entry) =>
+      ids.includes(entry.id!) ? { ...entry, ...completedAt(second) } : entry,
+    );
+
+  function start(app: Awaited<ReturnType<typeof setup>>, scope = "chief-and-leads") {
+    state.mode = "notifications-and-sound";
+    state.scope = scope;
+    app.start();
+    state.shells.set("one", roleShell(ROLES));
+    state.shells.set("two", roleShell([]));
+    chiefIs("one", "chief");
+  }
+
+  it("keeps today's completion alerts when every thread may alert", async () => {
+    await using app = setup();
+    start(app, "all");
+    state.shells.set("one", roleShell(completing(1, ["worker", "loose"])));
+    expect(tags()).toEqual([tagOf("one", "worker"), tagOf("one", "loose")]);
+    expect(sounds()).toEqual(["completion", "completion"]);
+  });
+
+  it("alerts Chief with the chime and the Lead with the regular sound, and suppresses every other thread", async () => {
+    await using app = setup();
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    start(app);
+    state.shells.set(
+      "one",
+      roleShell(completing(1, ["chief", "lead", "worker", "delegate", "loose"])),
+    );
+    expect(tags()).toEqual([tagOf("one", "chief"), tagOf("one", "lead")]);
+    expect(sounds()).toEqual(["chief", "completion"]);
+    // Suppressed completions add nothing to the app badge.
+    expect(state.badge).toHaveBeenLastCalledWith(2);
+    // Every binding was known, so nothing is degraded.
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("a thread created and completing before any binding names it stays suppressed", async () => {
+    await using app = setup();
+    start(app);
+    state.shells.set("one", roleShell([...ROLES, { id: "fresh" }]));
+    state.shells.set("one", roleShell(completing(1, ["fresh"], [...ROLES, { id: "fresh" }])));
+    expect(tags()).toEqual([]);
+    expect(sounds()).toEqual([]);
+  });
+
+  it("follows a Lead reassigned between runs", async () => {
+    await using app = setup();
+    start(app);
+    const threads: ReadonlyArray<RoleThread> = [{ id: "lead" }, { id: "next" }];
+    state.shells.set("one", roleShell(completing(1, ["lead"], threads)));
+    expect(tags()).toEqual([tagOf("one", "lead")]);
+
+    const reassigned = [{ id: "project", lead: { threadId: "next" } }];
+    state.shells.set("one", roleShell(completing(2, ["lead"], threads), reassigned));
+    expect(tags()).toEqual([tagOf("one", "lead")]);
+    state.shells.set(
+      "one",
+      roleShell(
+        [
+          { id: "lead", ...completedAt(2) },
+          { id: "next", ...completedAt(3) },
+        ],
+        reassigned,
+      ),
+    );
+    expect(tags()).toEqual([tagOf("one", "lead"), tagOf("one", "next")]);
+  });
+
+  it("keeps the decision a held completion made when the Lead moves during its grace", async () => {
+    await using app = setup();
+    using _timers = fakeTimers();
+    start(app);
+    const waking = (turnState: string, completedAtValue: string | null) => ({
+      id: "lead",
+      backgroundWake: true,
+      latestTurn: { turnId: "wake", state: turnState, completedAt: completedAtValue },
+    });
+    state.shells.set("one", roleShell([waking("running", null), { id: "next" }]));
+    state.shells.set(
+      "one",
+      roleShell([waking("completed", "2026-09-13T07:00:09.000Z"), { id: "next" }]),
+    );
+    state.shells.set(
+      "one",
+      roleShell(
+        [waking("completed", "2026-09-13T07:00:09.000Z"), { id: "next" }],
+        [{ id: "project", lead: { threadId: "next" } }],
+      ),
+    );
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    expect(tags()).toEqual([tagOf("one", "lead")]);
+    expect(sounds()).toEqual(["completion"]);
+  });
+
+  it("suppresses the threads of a project with no Lead, without reporting it degraded", async () => {
+    await using app = setup();
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    start(app);
+    state.shells.set("one", roleShell(completing(1, ["loose"])));
+    expect(tags()).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("skips while the Lead is unknown, reports it degraded, and never replays it once known", async () => {
+    await using app = setup();
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    start(app);
+    const unknownLead = [{ id: "project" }];
+    state.shells.set("one", roleShell(ROLES, unknownLead));
+    state.shells.set("one", roleShell(completing(1, ["lead"]), unknownLead));
+    expect(tags()).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(
+      "[thread-notifications] completion alerts degraded",
+      expect.objectContaining({ binding: "lead", reason: "binding-unknown" }),
+    );
+
+    // The resync names the Lead: the skipped run stays skipped, the next one alerts.
+    state.shells.set("one", roleShell(completing(1, ["lead"])));
+    expect(tags()).toEqual([]);
+    state.shells.set("one", roleShell(completing(2, ["lead"])));
+    expect(tags()).toEqual([tagOf("one", "lead")]);
+  });
+
+  it("distrusts Chief after a reconnect until the stream sends it again, without replaying", async () => {
+    await using app = setup();
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    start(app);
+    state.shells.set("one", roleShell(completing(1, ["chief"])));
+    expect(sounds()).toEqual(["chief"]);
+
+    state.shells.set("one", roleShell(completing(1, ["chief"]), PROJECTS, "synchronizing"));
+    state.shells.set("one", roleShell(completing(2, ["chief"])));
+    expect(sounds()).toEqual(["chief"]);
+    expect(warn).toHaveBeenCalledWith(
+      "[thread-notifications] completion alerts degraded",
+      expect.objectContaining({ binding: "chief" }),
+    );
+
+    chiefIs("one", "chief");
+    state.shells.set("one", roleShell(completing(2, ["chief"])));
+    expect(sounds()).toEqual(["chief"]);
+    state.shells.set("one", roleShell(completing(3, ["chief"])));
+    expect(sounds()).toEqual(["chief", "chief"]);
+  });
+
+  it("presents a replayed Chief completion only once after a reconnect", async () => {
+    await using app = setup();
+    start(app);
+    state.shells.set("one", roleShell(completing(1, ["chief"])));
+    state.shells.set("one", roleShell(completing(1, ["chief"]), PROJECTS, "synchronizing"));
+    chiefIs("one", "chief");
+    state.shells.set("one", roleShell(completing(1, ["chief"])));
+    expect(sounds()).toEqual(["chief"]);
+    expect(tags()).toEqual([tagOf("one", "chief")]);
+  });
+
+  it("global Off silences Chief and Leads too", async () => {
+    await using app = setup();
+    start(app);
+    state.mode = "off";
+    state.inApp = true;
+    app.changeSettings();
+    state.shells.set("one", roleShell(completing(1, ["chief", "lead"])));
+    expect(tags()).toEqual([]);
+    expect(sounds()).toEqual([]);
+    expect(state.toast).not.toHaveBeenCalled();
+  });
+
+  it("matches the environment as well as the thread", async () => {
+    await using app = setup();
+    start(app);
+    chiefIs("two", "other");
+    const twin: ReadonlyArray<RoleThread> = [{ id: "chief", projectId: "elsewhere" }];
+    state.shells.set("two", roleShell(twin));
+    state.shells.set("two", roleShell(completing(1, ["chief"], twin)));
+    state.shells.set("one", roleShell(completing(1, ["chief"])));
+    expect(tags()).toEqual([tagOf("one", "chief")]);
+  });
+
+  it("an explicit mute beats a role match", async () => {
+    await using app = setup();
+    start(app);
+    state.overrides = { projects: {}, threads: { [threadEntry("one", "chief")]: "mute" } };
+    app.changeSettings();
+    state.shells.set("one", roleShell(completing(1, ["chief"])));
+    expect(tags()).toEqual([]);
+    expect(sounds()).toEqual([]);
+  });
+
+  it("leaves approval and failure alerts from every thread as they are", async () => {
+    await using app = setup();
+    start(app);
+    state.shells.set(
+      "one",
+      roleShell([
+        { id: "worker", ...EVENTS.approval },
+        { id: "loose", ...EVENTS.failure },
+      ]),
+    );
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual([
+      "Approval needed",
+      "Thread failed",
+    ]);
+  });
+
+  it("filters banners too, and still skips the banner for the thread on screen", async () => {
+    await using app = setup();
+    start(app);
+    state.inApp = true;
+    app.changeSettings();
+    focused = true;
+    state.shells.set("one", roleShell(completing(1, ["chief", "worker"])));
+    expect(state.toast).toHaveBeenCalledTimes(1);
+    expect(state.toast.mock.calls[0]?.[0]).toMatchObject({ description: "Test thread" });
+
+    app.openThread("one", "lead");
+    state.shells.set("one", roleShell(completing(2, ["lead"])));
+    expect(state.toast).toHaveBeenCalledTimes(1);
   });
 });

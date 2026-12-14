@@ -277,6 +277,10 @@ export const NotificationMode = Schema.Literals([
 ]);
 export type NotificationMode = typeof NotificationMode.Type;
 
+/** Which successful completions may alert; `chief-and-leads` keeps only Chief and project Leads. */
+export const CompletionAlertScope = Schema.Literals(["all", "chief-and-leads"]);
+export type CompletionAlertScope = typeof CompletionAlertScope.Type;
+
 /** A project or thread's own alert level on this device; an absent entry inherits. */
 export const NotificationOverrideMode = Schema.Literals([
   "mute",
@@ -451,6 +455,9 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  completionAlertScope: CompletionAlertScope.pipe(
+    Schema.withDecodingDefault(Effect.succeed("all" as const)),
+  ),
   notificationOverrides: NotificationOverrides.pipe(
     Schema.withDecodingDefault(Effect.succeed({ projects: {}, threads: {} })),
   ),
@@ -2171,6 +2178,7 @@ export function requiredScopesForProjectMutation(
 export const ClientSettingsPatch = Schema.Struct({
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
+  completionAlertScope: Schema.optionalKey(CompletionAlertScope),
   notificationOverrides: Schema.optionalKey(NotificationOverrides),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
