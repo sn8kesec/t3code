@@ -1,5 +1,21 @@
 {
   "matrixSha256": "44abf906cbe0d87b45f4fcadd90b9ee46cf8a946e7e990279d023d70f967e108",
+  "legacySchema": {
+    "commit": "622c6d48e9e818a7d3d3c84f814010c0c13ff328",
+    "files": [
+      "apps/server/src/persistence/Migrations/122_ChiefInbox.ts:14-21",
+      "apps/server/src/persistence/Migrations/123_ChiefCoordination.ts:14-26",
+      "apps/server/src/persistence/Migrations/123_ChiefCoordination.ts:34-45",
+      "apps/server/src/persistence/Migrations/124_SupervisorInterventions.ts:20",
+      "apps/server/src/persistence/Migrations/125_ChiefQuestionLifecycle.ts:6"
+    ],
+    "crossCheckCommit": "35fe89643b4b11b8c85e9ade5ed0471c19b043f1",
+    "crossCheckFiles": [
+      "apps/server/src/persistence/SchemaManifest.old-chief-126.json",
+      "apps/server/src/persistence/migrationHistory/syntheticFixtures.ts:286-293",
+      "apps/server/src/persistence/migrationHistory/syntheticFixtures.ts:489-494"
+    ]
+  },
   "artifacts": [
     {
       "path": "barrier.ts",
@@ -34,12 +50,16 @@
       "sha256": "32398365644e629928214e8a4cf82412d513f621f63568f7ba26c43d9f3c42f9"
     },
     {
+      "path": "legacyImport.test.ts",
+      "sha256": "d9f3c62ff80ca55af270005f0f078b0798a655587ab258986d8af66e61eaf6d8"
+    },
+    {
       "path": "legacyImport.ts",
-      "sha256": "2cad3d6f783f51dbf7aae1999518c642c26173d7598040db17aad6ee492d83e6"
+      "sha256": "5d187b2871812fe7bacb4b2af0a68bc55c7b662871ad01d216be422a9756c439"
     },
     {
       "path": "manifest.test.ts",
-      "sha256": "a5e9032436d9534bf0f6ea1016f22f7b50fd00d3000e4d193241af2c466a2180"
+      "sha256": "b99bf083e3932d502411e62026b066ee721faf394b61fdb76931644945c3a114"
     },
     {
       "path": "matrix.ts",
@@ -47,7 +67,7 @@
     },
     {
       "path": "placeholders.ts",
-      "sha256": "62e4b440811beef91323ae3968162751bd472324155a87d64891eef5a572267b"
+      "sha256": "49bb50c9410d217408c88d4c0027aeaaedbf2151677099748e879ab1fb0942ac"
     },
     {
       "path": "recipients.ts",

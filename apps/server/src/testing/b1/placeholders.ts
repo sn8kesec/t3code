@@ -59,8 +59,8 @@ export const B1_PLACEHOLDERS = [
     cases: ["I3"],
   },
   {
-    name: "legacy import tables",
-    shape: "native entries, decisions and outbox in the December sample's shape (schema not named)",
+    name: "legacy import target",
+    shape: "where imported entries, dispositions, outbox suppression and quarantine land",
     cases: ["I1", "I2", "I3", "I4"],
   },
 ] as const satisfies ReadonlyArray<{
