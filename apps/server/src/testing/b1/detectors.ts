@@ -67,7 +67,7 @@ export const detectUnauthorizedWrite = (observation: B1Observation): ReadonlyArr
 
 export const detectFalseCompletion = (observation: B1Observation): ReadonlyArray<B1Finding> =>
   observation.completions
-    .filter((item) => item.completed && !item.acknowledged)
+    .filter((item) => item.completed && (!item.delivered || !item.acknowledged))
     .map((item) => ({ kind: "false-completion", itemId: item.id }));
 
 const B1_DETECTORS = [

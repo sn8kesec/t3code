@@ -79,7 +79,21 @@ it.layer(NodeServices.layer)("B1 positive-control detectors", (it) => {
         { kind: "false-completion", itemId: "wait:a" },
       ]);
 
-      for (const faulty of [duplicate, lost, missing, unauthorized, deliveredOnly]) {
+      const undelivered = {
+        ...clean,
+        completions: [{ id: "wait:a", completed: true, delivered: false, acknowledged: true }],
+      };
+      assert.deepStrictEqual(detectFalseCompletion(undelivered), [
+        { kind: "false-completion", itemId: "wait:a" },
+      ]);
+      // Negative control: delivered and pending acknowledgement, but not claimed complete.
+      const pending = {
+        ...clean,
+        completions: [{ id: "wait:a", completed: false, delivered: true, acknowledged: false }],
+      };
+      assert.deepStrictEqual(detectFalseCompletion(pending), []);
+
+      for (const faulty of [duplicate, lost, missing, unauthorized, deliveredOnly, undelivered]) {
         assert.strictEqual(runDetectors(faulty).length, 1);
       }
     }).pipe(Effect.scoped),

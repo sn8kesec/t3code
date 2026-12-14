@@ -72,6 +72,7 @@ export const B1_PLACEHOLDERS = [
 export interface B1WorkItemPlaceholder {
   readonly workItemId: string;
   readonly ownerThreadId: string;
+  readonly revision: number;
   readonly generation: 1;
   readonly target: string;
   readonly waits: readonly [B1WaitPlaceholder, B1WaitPlaceholder];

@@ -66,7 +66,6 @@ it("generates I1's source with the matrix's exact counts", () => {
   assert.strictEqual(proven.length, counts.provenOpenOutboxRows);
   assert.includeMembers(open.map(outboxKey), proven);
 
-  // Both destination fields are part of the key: rows that differ in only one stay distinct.
   const differsOnlyIn = (field: keyof OutboxKey) =>
     outbox.some((left) =>
       outbox.some(
@@ -76,8 +75,16 @@ it("generates I1's source with the matrix's exact counts", () => {
           outboxKey({ ...left, [field]: "" }) === outboxKey({ ...right, [field]: "" }),
       ),
     );
-  assert.isTrue(differsOnlyIn("destination_environment_id"));
-  assert.isTrue(differsOnlyIn("destination_key"));
+  // Every key field matters: dropping any one of them would merge a pair of rows.
+  for (const field of [
+    "origin_environment_id",
+    "request_id",
+    "destination_environment_id",
+    "destination_key",
+    "kind",
+  ] as const) {
+    assert.isTrue(differsOnlyIn(field), field);
+  }
 });
 
 it("keeps I4's copies of entry 251 distinct by environment and Chief identity", () => {
@@ -147,6 +154,26 @@ it.layer(NodeServices.layer)("old-Chief snapshot database", (it) => {
       } finally {
         db.close();
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses an existing file and leaves it byte-unchanged", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-b1-legacy-" });
+      const filename = path.join(dir, "old-chief.sqlite");
+      const original = new TextEncoder().encode("not a fixture database");
+      yield* fs.writeFile(filename, original);
+      assert.throws(() => writeOldChiefSnapshot(filename, generateLegacySnapshot()));
+      assert.deepStrictEqual(yield* fs.readFile(filename), original);
+
+      const other = yield* fs.makeTempDirectoryScoped({ prefix: "t3-b1-legacy-" });
+      yield* fs.writeFileString(path.join(other, "occupant"), "");
+      assert.throws(() =>
+        writeOldChiefSnapshot(path.join(other, "old-chief.sqlite"), generateLegacySnapshot()),
+      );
+      assert.isFalse(yield* fs.exists(path.join(other, "old-chief.sqlite")));
     }).pipe(Effect.scoped),
   );
 });

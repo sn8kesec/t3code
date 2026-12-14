@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the sender child process uses these synchronously, so a process exit cannot interleave with a write.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -29,9 +30,34 @@ const load = (file: string): RecipientState =>
 
 // Write then rename, so a crash leaves either the old or the new state.
 const save = (file: string, state: RecipientState) => {
-  const temp = `${file}.tmp`;
+  const temp = `${file}.${process.pid}.${NodeCrypto.randomUUID()}.tmp`;
   NodeFS.writeFileSync(temp, JSON.stringify(state));
   NodeFS.renameSync(temp, file);
+};
+
+const LOCK_TIMEOUT_MS = 10_000;
+const LOCK_RETRY_MS = 2;
+const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Serializes each read-modify-write across sender processes. Barriers never fire inside it, so
+// a crashed sender cannot leave the lock behind.
+const withLock = <A>(file: string, body: () => A): A => {
+  const lock = `${file}.lock`;
+  for (let waitedMs = 0; ; waitedMs += LOCK_RETRY_MS) {
+    try {
+      NodeFS.closeSync(NodeFS.openSync(lock, "wx"));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (waitedMs > LOCK_TIMEOUT_MS) throw new Error(`B1 recipient lock ${lock} is still held.`);
+      sleepSync(LOCK_RETRY_MS);
+    }
+  }
+  try {
+    return body();
+  } finally {
+    NodeFS.rmSync(lock);
+  }
 };
 
 const makeStore = (dir: string, name: string, deduplicate: boolean) => {
@@ -42,14 +68,17 @@ const makeStore = (dir: string, name: string, deduplicate: boolean) => {
     fault: RecipientFault = "none",
   ): RecipientReply => {
     if (fault === "lose-request") return { replied: false, fault };
-    const state = load(file);
-    const existing = deduplicate
-      ? state.effects.find((effect) => effect.effectId === request.effectId)
-      : undefined;
-    const effect = existing ?? { ...request, sequence: state.effects.length + 1 };
-    save(file, {
-      attempts: [...state.attempts, request.effectId],
-      effects: existing === undefined ? [...state.effects, effect] : state.effects,
+    const effect = withLock(file, () => {
+      const state = load(file);
+      const existing = deduplicate
+        ? state.effects.find((effect) => effect.effectId === request.effectId)
+        : undefined;
+      const effect = existing ?? { ...request, sequence: state.effects.length + 1 };
+      save(file, {
+        attempts: [...state.attempts, request.effectId],
+        effects: existing === undefined ? [...state.effects, effect] : state.effects,
+      });
+      return effect;
     });
     return fault === "lose-reply" ? { replied: false, fault } : { replied: true, effect };
   };

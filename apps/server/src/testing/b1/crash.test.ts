@@ -13,28 +13,76 @@ import {
   openNonDeduplicatingRecipient,
   openRecipient,
 } from "./recipients.ts";
-import type { RecipientKind } from "./recipients.ts";
+import type { RecipientKind, RecipientReply } from "./recipients.ts";
 import {
   SENDER_BARRIERS,
   SENDER_CHILD_ENV,
   SENDER_CHILD_PATH,
+  SENDER_DONE_LINE,
   SENDER_PROBE_PROJECT_IDS,
+  SENDER_REPLY_PREFIX,
 } from "./senderChild.ts";
 import type { SenderChildInput } from "./senderChild.ts";
 
 const CLOCK_START_MS = Date.parse("2026-01-01T00:00:00.000Z");
 
-const runSender = (input: SenderChildInput, crashAt?: string) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, [SENDER_CHILD_ENV]: JSON.stringify(input) };
-  delete env[B1_CRASH_ENV];
-  if (crashAt !== undefined) env[B1_CRASH_ENV] = crashAt;
-  const result = NodeChildProcess.spawnSync(process.execPath, [SENDER_CHILD_PATH], {
-    env,
-    encoding: "utf8",
-    timeout: 60_000,
-  });
-  return { status: result.status, stderr: result.stderr };
-};
+interface SenderRun {
+  readonly replies: ReadonlyArray<RecipientReply>;
+}
+
+// Fails unless the child either crashed at the chosen barrier or reached its done line.
+const runSender = (input: SenderChildInput, crashAt?: string) =>
+  Effect.promise(
+    () =>
+      new Promise<{
+        status: number | null;
+        signal: NodeJS.Signals | null;
+        error: Error | undefined;
+        stdout: string;
+        stderr: string;
+      }>((resolve) => {
+        const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          [SENDER_CHILD_ENV]: JSON.stringify(input),
+        };
+        delete env[B1_CRASH_ENV];
+        if (crashAt !== undefined) env[B1_CRASH_ENV] = crashAt;
+        const child = NodeChildProcess.spawn(process.execPath, [SENDER_CHILD_PATH], {
+          env,
+          timeout: 60_000,
+        });
+        let stdout = "";
+        let stderr = "";
+        let error: Error | undefined;
+        child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
+        child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+        child.on("error", (cause) => (error = cause));
+        child.on("close", (status, signal) => resolve({ status, signal, error, stdout, stderr }));
+      }),
+  ).pipe(
+    Effect.map((result): SenderRun => {
+      const lines = result.stdout.split("\n");
+      const detail = JSON.stringify({
+        status: result.status,
+        signal: result.signal,
+        error: result.error?.message,
+        stderr: result.stderr,
+      });
+      if (crashAt === undefined) {
+        assert.strictEqual(result.status, 0, detail);
+        assert.include(lines, SENDER_DONE_LINE, `the sender ran nothing: ${detail}`);
+      } else {
+        assert.strictEqual(result.status, B1_CRASH_EXIT_CODE, detail);
+        assert.include(result.stderr, crashMarker(crashAt), detail);
+        assert.notInclude(lines, SENDER_DONE_LINE, detail);
+      }
+      return {
+        replies: lines
+          .filter((line) => line.startsWith(SENDER_REPLY_PREFIX))
+          .map((line) => JSON.parse(line.slice(SENDER_REPLY_PREFIX.length)) as RecipientReply),
+      };
+    }),
+  );
 
 const probeRows = (dbPath: string) =>
   Effect.gen(function* () {
@@ -56,12 +104,10 @@ it.layer(NodeServices.layer)("B1 crash barrier", (it) => {
     ({ crashAt, committed }) =>
       Effect.gen(function* () {
         const home = yield* makeDisposableHome("barrier", crashAt);
-        const run = runSender(
+        yield* runSender(
           { mode: "transaction", dbPath: home.dbPath, clockMs: CLOCK_START_MS },
           crashAt,
         );
-        assert.strictEqual(run.status, B1_CRASH_EXIT_CODE, run.stderr);
-        assert.include(run.stderr, crashMarker(crashAt));
         assert.deepStrictEqual(yield* probeRows(home.dbPath), [...committed]);
       }).pipe(Effect.scoped),
   );
@@ -69,9 +115,7 @@ it.layer(NodeServices.layer)("B1 crash barrier", (it) => {
   it.effect("passes every barrier when no crash point is chosen", () =>
     Effect.gen(function* () {
       const home = yield* makeDisposableHome("barrier", "none");
-      const run = runSender({ mode: "transaction", dbPath: home.dbPath, clockMs: CLOCK_START_MS });
-      assert.strictEqual(run.status, 0, run.stderr);
-      assert.notInclude(run.stderr, "b1-crash-barrier:");
+      yield* runSender({ mode: "transaction", dbPath: home.dbPath, clockMs: CLOCK_START_MS });
       assert.deepStrictEqual(yield* probeRows(home.dbPath), [...SENDER_PROBE_PROJECT_IDS]);
     }).pipe(Effect.scoped),
   );
@@ -83,17 +127,17 @@ it.layer(NodeServices.layer)("B1 crash barrier", (it) => {
         mode: "deliver",
         recipientsDir: home.recipientsDir,
         recipientKind: "deduplicating",
-        effectId: "effect-1",
+        effectIds: ["effect-1"],
         fault: "none",
       } as const;
-      const before = runSender(deliver, SENDER_BARRIERS.beforeDispatch);
-      assert.strictEqual(before.status, B1_CRASH_EXIT_CODE, before.stderr);
+      const before = yield* runSender(deliver, SENDER_BARRIERS.beforeDispatch);
+      assert.deepStrictEqual(before.replies, []);
       assert.deepStrictEqual(openDeduplicatingRecipient(home.recipientsDir).counts(), {
         attempts: 0,
         effects: 0,
       });
-      const after = runSender(deliver, SENDER_BARRIERS.afterDispatch);
-      assert.strictEqual(after.status, B1_CRASH_EXIT_CODE, after.stderr);
+      const after = yield* runSender(deliver, SENDER_BARRIERS.afterDispatch);
+      assert.strictEqual(after.replies.length, 1);
       assert.deepStrictEqual(openDeduplicatingRecipient(home.recipientsDir).counts(), {
         attempts: 1,
         effects: 1,
@@ -124,12 +168,12 @@ it.layer(NodeServices.layer)("B1 fake recipients", (it) => {
             mode: "deliver",
             recipientsDir: home.recipientsDir,
             recipientKind: kind,
-            effectId: "effect-1",
+            effectIds: ["effect-1"],
             fault,
           });
 
-        const lost = deliver("lose-reply");
-        assert.strictEqual(lost.status, 0, lost.stderr);
+        const lost = yield* deliver("lose-reply");
+        assert.deepStrictEqual(lost.replies, [{ replied: false, fault: "lose-reply" }]);
         // A new handle reads only the recipient's own storage, as after a sender restart.
         assert.deepStrictEqual(openRecipient(home.recipientsDir, kind).counts(), {
           attempts: 1,
@@ -142,11 +186,47 @@ it.layer(NodeServices.layer)("B1 fake recipients", (it) => {
           );
         }
 
-        const retry = deliver("none");
-        assert.strictEqual(retry.status, 0, retry.stderr);
+        const retry = yield* deliver("none");
+        assert.strictEqual(retry.replies.length, 1);
+        assert.isTrue(retry.replies[0]?.replied);
         assert.deepStrictEqual(openRecipient(home.recipientsDir, kind).counts(), {
           attempts: 2,
           effects: effectsAfterRetry,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { kind: "deduplicating", sharedIds: true, effects: 25 },
+    { kind: "non-deduplicating", sharedIds: false, effects: 50 },
+  ] as const satisfies ReadonlyArray<{ kind: RecipientKind; sharedIds: boolean; effects: number }>)(
+    "$kind: two concurrent senders lose no attempt or effect",
+    ({ kind, sharedIds, effects }) =>
+      Effect.gen(function* () {
+        const home = yield* makeDisposableHome("recipient", `concurrent-${kind}`);
+        const ids = (sender: string) =>
+          Array.from({ length: 25 }, (_, index) =>
+            sharedIds ? `effect-${index}` : `effect-${sender}-${index}`,
+          );
+        const runs = yield* Effect.forEach(
+          ["first", "second"],
+          (sender) =>
+            runSender({
+              mode: "deliver",
+              recipientsDir: home.recipientsDir,
+              recipientKind: kind,
+              effectIds: ids(sender),
+              fault: "none",
+            }),
+          { concurrency: "unbounded" },
+        );
+        assert.deepStrictEqual(
+          runs.map((run) => run.replies.length),
+          [25, 25],
+        );
+        assert.deepStrictEqual(openRecipient(home.recipientsDir, kind).counts(), {
+          attempts: 50,
+          effects,
         });
       }).pipe(Effect.scoped),
   );

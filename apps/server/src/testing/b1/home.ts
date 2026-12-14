@@ -78,6 +78,7 @@ export const makeDisposableHome = Effect.fn("B1.makeDisposableHome")(function* (
     workItem: {
       workItemId: "b1-work-item",
       ownerThreadId: B1_SEED.ownerThreadId,
+      revision: 1,
       generation: 1,
       target: B1_SEED.leadThreadId,
       waits: [

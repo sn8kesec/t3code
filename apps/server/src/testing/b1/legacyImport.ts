@@ -1,5 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off - writes source snapshots with node:sqlite, as the old-Chief build stored them.
+// @effect-diagnostics nodeBuiltinImport:off - writes source snapshots synchronously with node:fs and node:sqlite.
 // I1–I4 inputs: invented rows in the old-Chief schema (through migration 126), never real data.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import * as DateTime from "effect/DateTime";
@@ -176,7 +179,6 @@ const LEGACY_FIXTURE_IDS = {
     acknowledgedB: "req-b1-acknowledged-b",
     dismissedC: "req-b1-dismissed-c",
     openA: "req-b1-open-a",
-    intervention: "intervention-b1-open-1",
   },
 } as const;
 
@@ -301,13 +303,14 @@ export const generateLegacySnapshot = (): OldChiefSnapshot => {
         10,
         "delivered",
       ),
+      // Differs from the first delivered row only in kind.
       outbox(
         {
-          origin_environment_id: b.environmentId,
-          request_id: ids.requests.acknowledgedB,
-          destination_environment_id: b.environmentId,
-          destination_key: b.leadThreadId,
-          kind: "question-answered",
+          origin_environment_id: a.environmentId,
+          request_id: ids.requests.acknowledgedA,
+          destination_environment_id: source,
+          destination_key: chief,
+          kind: "question-resolved",
         },
         25,
         "delivered",
@@ -342,17 +345,8 @@ export const generateLegacySnapshot = (): OldChiefSnapshot => {
         42,
         "open",
       ),
-      outbox(
-        {
-          origin_environment_id: source,
-          request_id: ids.requests.intervention,
-          destination_environment_id: source,
-          destination_key: a.leadThreadId,
-          kind: "supervisor-nudge",
-        },
-        43,
-        "open",
-      ),
+      // Differs from the proven row only in origin environment.
+      outbox({ ...provenKey, origin_environment_id: b.environmentId }, 43, "open"),
     ],
   };
 };
@@ -395,24 +389,43 @@ export const generateI4Snapshots = (): readonly [
   ];
 };
 
-/** Writes a snapshot's rows into a new SQLite file holding only the three old-Chief tables. */
+/**
+ * Writes a snapshot into a new SQLite file holding only the three old-Chief tables. The file must
+ * be the first entry in an empty directory under the OS temp dir, and it is created exclusively,
+ * so an existing database is never opened.
+ */
 export const writeOldChiefSnapshot = (filename: string, snapshot: OldChiefSnapshot) => {
+  const dir = NodeFS.realpathSync(NodePath.dirname(filename));
+  const tempRoot = NodeFS.realpathSync(NodeOS.tmpdir());
+  if (!dir.startsWith(`${tempRoot}${NodePath.sep}`)) {
+    throw new Error(`Old-Chief snapshots are written only under ${tempRoot}, not ${dir}.`);
+  }
+  if (NodeFS.readdirSync(dir).length > 0) {
+    throw new Error(`Old-Chief snapshots need a fresh empty directory; ${dir} is not empty.`);
+  }
+  NodeFS.closeSync(NodeFS.openSync(filename, "wx"));
   const db = new NodeSqlite.DatabaseSync(filename);
   try {
-    for (const statement of OLD_CHIEF_DDL) db.exec(statement);
     db.exec("BEGIN");
-    const insert = (table: string, row: object) => {
-      const entries = Object.entries(row);
-      db.prepare(
-        `INSERT INTO ${table} (${entries.map(([column]) => column).join(", ")})
-         VALUES (${entries.map(() => "?").join(", ")})`,
-      ).run(...entries.map(([, value]) => value as NodeSqlite.SQLInputValue));
+    for (const statement of OLD_CHIEF_DDL) db.exec(statement);
+    const insertAll = (table: string, rows: ReadonlyArray<object>) => {
+      const [first] = rows;
+      if (first === undefined) return;
+      const columns = Object.keys(first);
+      const statement = db.prepare(
+        `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+      );
+      for (const row of rows) {
+        const values = row as Record<string, NodeSqlite.SQLInputValue>;
+        statement.run(...columns.map((column) => values[column] ?? null));
+      }
     };
-    for (const row of snapshot.inboxEntries) insert("chief_inbox_entries", row);
-    for (const row of snapshot.questions) insert("chief_coordination_questions", row);
-    for (const row of snapshot.outbox) insert("chief_coordination_outbox", row);
+    insertAll("chief_inbox_entries", snapshot.inboxEntries);
+    insertAll("chief_coordination_questions", snapshot.questions);
+    insertAll("chief_coordination_outbox", snapshot.outbox);
     db.exec("COMMIT");
   } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
   }
 };
