@@ -1314,9 +1314,10 @@ export const make = Effect.gen(function* () {
             }),
           );
         } else {
-          const changed = yield* sql
-            .withTransaction(
-              Effect.gen(function* () {
+          const changed = yield* eventSink
+            .commitProjectLeadChange({
+              projectId,
+              change: Effect.gen(function* () {
                 const live = yield* readProjectLead(sql, projectId);
                 if (live?.revision !== revision) return false;
                 if (
@@ -1334,8 +1335,14 @@ export const make = Effect.gen(function* () {
                   next: { state: next, threadId: null },
                 });
               }),
-            )
-            .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(mapError(cause)) }));
+            })
+            .pipe(
+              Effect.catchTags({
+                SqlError: (cause) => Effect.fail(mapError(cause)),
+                EventSinkWriteError: (cause) => Effect.fail(mapError(cause)),
+                EventSinkStreamError: (cause) => Effect.fail(mapError(cause)),
+              }),
+            );
           if (!changed)
             return yield* invalid("The project Lead changed. Reload its current state.");
         }

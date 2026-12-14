@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ServerConfig,
   type ThreadId,
   type ThreadPullRequestLink,
@@ -46,6 +47,7 @@ import {
   sameThreadPullRequests,
 } from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+import { parseProjectKey } from "./entities.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
 export type EnvironmentShellStatus = "empty" | "cached" | "synchronizing" | "live";
@@ -865,6 +867,35 @@ export function createEnvironmentServerConfigsAtom(input: {
  * Every shell push replaces the state, so views that gate on load progress read these
  * primitives instead and stay put while threads stream.
  */
+/** A project's Lead thread, null when it has none, or unknown when it cannot be trusted. */
+export type ProjectLeadSignal = ThreadId | null | "unknown";
+
+/**
+ * Only a shell this connection has finished synchronizing is trusted, so a value from an earlier
+ * connection or a cache reads as unknown. A server that does not publish Leads omits the field.
+ */
+export function projectLeadFromShellState(
+  state: EnvironmentShellState,
+  projectId: ProjectId,
+): ProjectLeadSignal {
+  if (state.status !== "live" || Option.isNone(state.snapshot)) return "unknown";
+  const project = state.snapshot.value.projects.find((candidate) => candidate.id === projectId);
+  if (project?.lead === undefined) return "unknown";
+  return project.lead?.threadId ?? null;
+}
+
+/** Keyed by `projectKey`, so equal project IDs in two environments stay apart. */
+export function createProjectLeadAtom(
+  stateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>,
+) {
+  return Atom.family((key: string) => {
+    const { environmentId, projectId } = parseProjectKey(key);
+    return Atom.make((get) =>
+      projectLeadFromShellState(get(stateValueAtom(environmentId)), projectId),
+    ).pipe(Atom.withLabel(`project-lead:${key}`));
+  });
+}
+
 function createEnvironmentShellProgressAtoms(
   stateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>,
 ) {
@@ -905,11 +936,14 @@ export function createEnvironmentShellAtoms<R, E>(
 
   const { statusAtom, hasSnapshotAtom } = createEnvironmentShellProgressAtoms(stateValueAtom);
 
+  const projectLeadAtom = createProjectLeadAtom(stateValueAtom);
+
   return {
     stateAtom,
     stateValueAtom,
     statusAtom,
     hasSnapshotAtom,
+    projectLeadAtom,
   };
 }
 

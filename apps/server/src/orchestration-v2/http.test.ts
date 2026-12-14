@@ -1,6 +1,7 @@
 import {
   AuthSessionId,
   type AuthEnvironmentScope,
+  CommandId,
   EnvironmentAuthenticatedAuth,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
@@ -14,6 +15,7 @@ import {
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -40,6 +42,7 @@ import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts
 import * as OrchestrationHttp from "./http.ts";
 import { OrchestratorProjectionError } from "./Orchestrator.ts";
 import { EventSinkV2 } from "./EventSink.ts";
+import { makeProjectLeadThread } from "./ProjectLeads.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -185,7 +188,16 @@ const serveOrchestrationHttp = (
               }),
         ),
       ),
-      Layer.provide(Layer.mock(ProjectEnrichmentService)({})),
+      Layer.provide(
+        Layer.mock(ProjectEnrichmentService)({
+          getAvailable: () =>
+            Effect.succeed({
+              repositoryIdentity: null,
+              faviconPath: null,
+              repositoryIdentityResolved: false,
+            }),
+        }),
+      ),
       Layer.provide(HttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
       Layer.provide(NodeServices.layer),
@@ -481,5 +493,59 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }
+  }),
+);
+
+it.effect("serves each project's Lead in the HTTP shell only to orchestration readers", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { services, eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+    const sql = Context.get(services, SqlClient.SqlClient);
+    const projectId = ProjectId.make("lead-project");
+    const unledId = ProjectId.make("unled-project");
+    for (const id of [projectId, unledId]) {
+      yield* sql`
+        INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES (${id}, ${id}, ${`/work/${id}`}, '[]', '2026-09-29', '2026-09-29')
+      `;
+      yield* sql`INSERT INTO project_leads (project_id, state) VALUES (${id}, 'eligible')`;
+    }
+    const leadId = ThreadId.make("lead-project:lead");
+    yield* eventSink.commitCommand({
+      commandId: CommandId.make("lead-project:bind"),
+      commandType: "thread.create",
+      threadId: leadId,
+      acceptedAt: now,
+      bindProjectLead: { projectId, revision: 0 },
+      events: [
+        {
+          id: EventId.make("lead-project:created"),
+          type: "thread.created",
+          threadId: leadId,
+          occurredAt: now,
+          payload: makeProjectLeadThread(projectId, leadId, thread.modelSelection, now),
+        },
+      ],
+      effects: [],
+    });
+    const shell = () =>
+      Effect.promise(() =>
+        handler(
+          new Request("http://localhost/api/orchestration/shell", {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        ),
+      );
+    const response = yield* shell();
+    expect(response.status).toBe(200);
+    const body = (yield* Effect.promise(() => response.json())) as {
+      readonly projects: ReadonlyArray<{ readonly id: string; readonly lead?: unknown }>;
+    };
+    const leadOf = (id: ProjectId) => body.projects.find((project) => project.id === id)?.lead;
+    expect(leadOf(projectId)).toEqual({ threadId: leadId, revision: 1 });
+    expect(leadOf(unledId)).toBeNull();
+
+    allowed = false;
+    expect((yield* shell()).status).toBe(403);
   }),
 );
