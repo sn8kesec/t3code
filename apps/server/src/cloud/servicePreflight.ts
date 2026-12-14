@@ -38,10 +38,18 @@ export type ServicePreflightResult =
  * Whether this build can take over the database: a supported launcher, and a store its startup
  * guard accepts, judged on a private snapshot so the running server's files are never opened.
  */
+const isGuardRefusal = Schema.is(DatabaseGuard.DatabaseGuardRefusedError);
+
+// The running server owns the store, so "changed" means it was writing, not another program.
+const BUSY =
+  "The running T3 Code server kept writing to its database during the check, so the update could not confirm it is safe. Nothing was changed. Retry the update in a moment.";
+
 export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(function* (input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
+  /** For tests: see `DatabaseGuard.GuardOptions`. */
+  readonly guard?: DatabaseGuard.GuardOptions;
 }) {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
@@ -60,21 +68,24 @@ export const runServicePreflight = Effect.fn("cloud.service_preflight.run")(func
     } satisfies ServicePreflightResult;
   }
 
-  const refusal = yield* DatabaseGuard.checkStoreWithoutOwnership(input.databasePath).pipe(
+  const refusal = yield* DatabaseGuard.checkStoreWithoutOwnership(
+    input.databasePath,
+    input.guard,
+  ).pipe(
     Effect.as(undefined),
-    Effect.catchIf(Schema.is(DatabaseGuard.DatabaseGuardRefusedError), (error) =>
-      Effect.succeed(error.message),
+    Effect.catchIf(isGuardRefusal, (error) =>
+      Effect.succeed(
+        error.classification === "changed"
+          ? BUSY
+          : `t3@${version} would not start on this database. ${error.message}`,
+      ),
     ),
     Effect.catchCause(() =>
       Effect.succeed(`Could not read this database to confirm t3@${version} supports it.`),
     ),
   );
   if (refusal !== undefined) {
-    return {
-      status: "blocked",
-      version,
-      reason: `t3@${version} would not start on this database. ${refusal}`,
-    } satisfies ServicePreflightResult;
+    return { status: "blocked", version, reason: refusal } satisfies ServicePreflightResult;
   }
   return { status: "ready", version, launcherProtocol } satisfies ServicePreflightResult;
 });

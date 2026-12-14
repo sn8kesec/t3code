@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -50,6 +51,16 @@ interface ObservedProcess {
 
 // ps lstart needs C locale and UTC for stable parsing.
 const DARWIN_PS_LINE = /^\s*(\d+)\s+(\S+)\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(.*)$/;
+
+// A sandbox can refuse the spawn itself: Node then throws EPERM from spawn() instead of emitting
+// "error", and the spawner raises the throw as a defect. Node names the syscall "spawn" or
+// "spawn <file>".
+const isSpawnRefused = (defect: unknown) =>
+  Predicate.hasProperty(defect, "syscall") &&
+  Predicate.isString(defect.syscall) &&
+  /^spawn(?: |$)/.test(defect.syscall) &&
+  Predicate.hasProperty(defect, "code") &&
+  defect.code === "EPERM";
 
 const processExists = (pid: number) => {
   try {
@@ -122,7 +133,12 @@ export const make = Effect.fn("RelayClientLedger.make")(function* (input: {
   const observe = (pid: number): Effect.Effect<ObservedProcess | undefined> => {
     if (platform === "linux") return observeLinux(pid).pipe(Effect.orElseSucceed(() => undefined));
     if (platform === "darwin")
-      return observeDarwin(pid).pipe(Effect.orElseSucceed(() => undefined));
+      return observeDarwin(pid).pipe(
+        Effect.orElseSucceed(() => undefined),
+        Effect.catchDefect((defect) =>
+          isSpawnRefused(defect) ? Effect.undefined : Effect.die(defect),
+        ),
+      );
     return Effect.undefined;
   };
 

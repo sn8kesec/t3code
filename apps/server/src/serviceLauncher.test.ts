@@ -1712,6 +1712,8 @@ if (context.update?.status === "pending") {
     ownerLock.exec("BEGIN EXCLUSIVE");
     const real = realpathSync(paths.databasePath);
     const stats = lstatSync(real, { bigint: true });
+    // No schema fields: the launcher backs up any build's store and checks only the live owner and
+    // this file. No release wrote this three-field record, so readers need not accept it.
     writeFileSync(userdata + "/server-runtime.json", JSON.stringify({
       ownerId,
       validatedDatabase: { path: real, dev: String(stats.dev), ino: String(stats.ino) },

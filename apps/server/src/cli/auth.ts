@@ -58,7 +58,16 @@ const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function
 const changeAccess = <A, E, R, E2, R2>(change: {
   readonly viaServer: (client: RunningServer.ServerClient) => Effect.Effect<A, E, R>;
   readonly locally: Effect.Effect<A, E2, R2>;
-}) => RunningServer.changeState({ scopes: [AuthAccessWriteScope], ...change });
+}) =>
+  RunningServer.changeState({
+    scopes: [AuthAccessWriteScope],
+    // A local access change uses the connection this command already opened.
+    auth: Layer.effect(
+      EnvironmentAuth.EnvironmentAuth,
+      Effect.service(EnvironmentAuth.EnvironmentAuth),
+    ),
+    ...change,
+  });
 
 const ttlFlag = Flag.String("ttl").pipe(
   Flag.withSchema(DurationFromString),

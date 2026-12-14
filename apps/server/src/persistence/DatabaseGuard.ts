@@ -4,6 +4,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no bigint lstat, clonefile, statfs or realpath of a missing file's directory.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -17,7 +18,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -26,7 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { liveOwnerValidated } from "../validatedOwner.ts";
 import { BUILD_MIGRATION_HEAD } from "./databaseMigrationHead.ts";
-import { importLegacyDatabase, type V2DatabaseImportError } from "./initializeV2Database.ts";
+import { importLegacyDatabase, V2DatabaseImportError } from "./initializeV2Database.ts";
 import { migrationManifest } from "./Migrations.ts";
 import { inspectSchema } from "./SchemaManifest.ts";
 import { classifyInspectedSchema, PINNED_SCHEMA_DIGEST } from "./SchemaManifestPreflight.ts";
@@ -37,6 +40,7 @@ type Companion = (typeof COMPANIONS)[number];
 export const SNAPSHOT_PREFIX = ".schema-guard-";
 /** Beside the store: each snapshot directory an owner made, so a later owner removes only those. */
 export const SNAPSHOT_RECORD = "schema-guard-snapshots.json";
+export const SNAPSHOT_MARKER = "schema-guard-marker";
 const SNAPSHOT_NAME = "store.sqlite";
 
 /** The last migration before OrchestrationV2: a V1 database is an exact history through no later. */
@@ -61,6 +65,7 @@ export const GuardRefusal = Schema.Literals([
   "not-v1",
   "changed",
   "insufficient-space",
+  "snapshot-record",
 ]);
 export type GuardRefusal = typeof GuardRefusal.Type;
 
@@ -98,11 +103,13 @@ export class DatabaseGuardRefusedError extends Schema.TaggedError<DatabaseGuardR
     const details = describeReasons(this.reasons);
     const into = this.legacyImportInto;
     if (into !== undefined && HISTORY[this.classification] !== undefined) {
-      const advice =
-        this.classification === "known-upgradable"
-          ? `It has the ${this.variant} history of a V2 build. ${offlineUpgrade(db, `"${into}"`)}`
-          : `Move ${db} aside to start fresh, or, if a V2 build wrote it, convert it with \`${CONVERTER}\` into ${into}.`;
-      return `Refused (${this.classification}): the V1 database at ${db} ${HISTORY[this.classification]}, so T3 Code will not import it. This build imports only a V1 database with an exact history through migration ${LEGACY_V1_HEAD}. ${db} and the files beside it were not changed, and no V2 database was created. ${advice} Details: ${details}.`;
+      // The converter takes only a known older history; for any other it would refuse too.
+      const advice = `Keep ${db} as it is: open it with the T3 Code build that wrote it, or restore a verified backup of it.`;
+      const found =
+        this.classification === "not-v1"
+          ? `${db} is not a V1 database: it has a V2 build's migration history`
+          : `the V1 database at ${db} ${HISTORY[this.classification]}`;
+      return `Refused (${this.classification}): ${found}, so T3 Code will not import it. This build imports only a V1 database with an exact history through migration ${LEGACY_V1_HEAD}. ${db} and the files beside it were not changed, and no V2 database was created. ${advice} Details: ${details}.`;
     }
     if (into !== undefined && this.classification === "known-upgradable") {
       return `Refused (known-upgradable): the V1 database at ${db} has the ${this.variant} history of a V2 build, so T3 Code will not import it. ${db} and the files beside it were not changed, and no V2 database was created. ${offlineUpgrade(db, `"${into}"`)}`;
@@ -124,6 +131,8 @@ export class DatabaseGuardRefusedError extends Schema.TaggedError<DatabaseGuardR
         return `Refused (changed): the T3 Code database at ${db} changed while T3 Code was checking it (${details}). Another program may be using it; close that program and retry. T3 Code did not open the database.`;
       case "insufficient-space":
         return `Refused (insufficient-space): there is not enough free disk space beside ${db} to check a private copy of it (${details}). Free up that much space and retry. ${UNCHANGED}`;
+      case "snapshot-record":
+        return `Refused (snapshot-record): ${details}. T3 Code lists its private check folders in that file and will not change one it did not write. Move it aside and retry. ${UNCHANGED}`;
       case "empty-schema":
         return `Refused (empty-schema): ${db} is a SQLite file with no tables, which is not a new database. Move it aside to start fresh. ${UNCHANGED}`;
       case "partial":
@@ -309,6 +318,8 @@ export interface GuardOptions {
   readonly freeBytes?: (directory: string) => Promise<bigint>;
   /** For tests: runs once the snapshot exists, before it is read. */
   readonly afterSnapshot?: (snapshotDirectory: string) => Effect.Effect<void>;
+  /** For tests: runs after a V1 import links the store, before the guard checks it. */
+  readonly afterPublish?: Effect.Effect<void, DatabaseGuardRefusedError>;
 }
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -343,8 +354,28 @@ const copyOriginals = Effect.fn("DatabaseGuard.copyOriginals")(function* (
       ? []
       : [{ source: `${dbPath}-wal`, target: `${destination}-wal`, size: seen["-wal"].size }]),
   ];
+  const needed = files.reduce((sum, file) => sum + file.size, 0n);
+  const directory = (yield* Path.Path).dirname(destination);
+  const requireSpace = Effect.gen(function* () {
+    const free = yield* Effect.tryPromise({
+      try: () => (options.freeBytes ?? readFreeBytes)(directory),
+      catch: (cause) =>
+        refuse(dbPath, "unknown", [
+          `free space beside ${dbPath} could not be read (${errorCode(cause)})`,
+        ]),
+    });
+    if (free < needed) {
+      return yield* refuse(dbPath, "insufficient-space", [
+        `a private copy needs ${needed} bytes and ${free} bytes are free`,
+      ]);
+    }
+  });
+  let spaceChecked = false;
   const mode = options.copyMode ?? "clone-or-copy";
   if (mode !== "copy" && options.copyFile === undefined) {
+    // `/bin/cp -c` copies in full where the filesystem cannot clone, so it needs the same room.
+    if (platform === "darwin") yield* requireSpace;
+    spaceChecked = platform === "darwin";
     const cloned = yield* Effect.promise(async () => {
       for (const file of files) {
         if (!(await cloneFile(platform, file.source, file.target, file.size))) return false;
@@ -355,20 +386,7 @@ const copyOriginals = Effect.fn("DatabaseGuard.copyOriginals")(function* (
     if (mode === "clone")
       return yield* refuse(dbPath, "unknown", [`${dbPath} could not be cloned`]);
   }
-  const needed = files.reduce((sum, file) => sum + file.size, 0n);
-  const directory = (yield* Path.Path).dirname(destination);
-  const free = yield* Effect.tryPromise({
-    try: () => (options.freeBytes ?? readFreeBytes)(directory),
-    catch: (cause) =>
-      refuse(dbPath, "unknown", [
-        `free space beside ${dbPath} could not be read (${errorCode(cause)})`,
-      ]),
-  });
-  if (free < needed) {
-    return yield* refuse(dbPath, "insufficient-space", [
-      `a private copy needs ${needed} bytes and ${free} bytes are free`,
-    ]);
-  }
+  if (!spaceChecked) yield* requireSpace;
   for (const file of files) {
     yield* Effect.tryPromise({
       try: () => (options.copyFile ?? NodeFSP.copyFile)(file.source, file.target, 0),
@@ -485,67 +503,198 @@ interface RecordedSnapshot {
   readonly name: string;
   readonly dev: string;
   readonly ino: string;
+  /** Random, also written inside the directory: an inode the filesystem reuses does not match. */
+  readonly marker: string;
 }
 
-const readSnapshotRecord = (recordPath: string): ReadonlyArray<RecordedSnapshot> => {
+const isRecordedSnapshot = (entry: unknown): entry is RecordedSnapshot =>
+  Predicate.isObject(entry) &&
+  typeof entry.name === "string" &&
+  NodePath.basename(entry.name) === entry.name &&
+  entry.name.startsWith(SNAPSHOT_PREFIX) &&
+  typeof entry.dev === "string" &&
+  typeof entry.ino === "string" &&
+  typeof entry.marker === "string" &&
+  entry.marker.length > 0;
+
+type SnapshotRecord =
+  | { readonly entries: ReadonlyArray<RecordedSnapshot> }
+  | { readonly unrecognized: string };
+
+/** The record's entries, or why this build will not change it: only a file it wrote qualifies. */
+const readSnapshotRecord = (recordPath: string, uid: number | undefined): SnapshotRecord => {
+  let fd: number;
   try {
-    const entries: unknown = JSON.parse(NodeFS.readFileSync(recordPath, "utf8"));
-    return Array.isArray(entries)
-      ? entries.filter(
-          (entry): entry is RecordedSnapshot =>
-            Predicate.isObject(entry) &&
-            typeof entry.name === "string" &&
-            NodePath.basename(entry.name) === entry.name &&
-            entry.name.startsWith(SNAPSHOT_PREFIX) &&
-            typeof entry.dev === "string" &&
-            typeof entry.ino === "string",
-        )
-      : [];
-  } catch {
-    return [];
+    const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = NodeFS.constants;
+    fd = NodeFS.openSync(recordPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  } catch (cause) {
+    return errorCode(cause) === "ENOENT"
+      ? { entries: [] }
+      : { unrecognized: `${recordPath} could not be opened as a file (${errorCode(cause)})` };
+  }
+  try {
+    const stats = NodeFS.fstatSync(fd, { bigint: true });
+    // Windows has no O_NOFOLLOW: the name itself must be the file that was opened.
+    const named = NodeFS.lstatSync(recordPath, { bigint: true, throwIfNoEntry: false });
+    if (!stats.isFile() || !named?.isFile() || named.dev !== stats.dev || named.ino !== stats.ino) {
+      return { unrecognized: `${recordPath} is not a regular file` };
+    }
+    if (stats.nlink !== 1n) return { unrecognized: `${recordPath} has ${stats.nlink} hard links` };
+    if (uid !== undefined && stats.uid !== BigInt(uid)) {
+      return { unrecognized: `${recordPath} belongs to another user` };
+    }
+    let entries: unknown;
+    try {
+      entries = JSON.parse(NodeFS.readFileSync(fd, "utf8"));
+    } catch {
+      return { unrecognized: `${recordPath} is not JSON` };
+    }
+    return Array.isArray(entries) && entries.every(isRecordedSnapshot)
+      ? { entries }
+      : { unrecognized: `${recordPath} is not a snapshot record this build wrote` };
+  } finally {
+    NodeFS.closeSync(fd);
   }
 };
 
-const writeSnapshotRecord = (recordPath: string, entries: ReadonlyArray<RecordedSnapshot>) =>
-  entries.length === 0
-    ? NodeFS.rmSync(recordPath, { force: true })
-    : NodeFS.writeFileSync(recordPath, JSON.stringify(entries), { mode: 0o600 });
+/** Call only right after `readSnapshotRecord` accepted the record. */
+const writeSnapshotRecord = (recordPath: string, entries: ReadonlyArray<RecordedSnapshot>) => {
+  if (entries.length === 0) return NodeFS.rmSync(recordPath, { force: true });
+  // A new file renamed over the record, so a link at that name is replaced, never written through.
+  const temporary = `${recordPath}.${NodeCrypto.randomBytes(6).toString("hex")}.tmp`;
+  try {
+    NodeFS.writeFileSync(temporary, JSON.stringify(entries), { flag: "wx", mode: 0o600 });
+    NodeFS.renameSync(temporary, recordPath);
+  } catch (cause) {
+    NodeFS.rmSync(temporary, { force: true });
+    throw cause;
+  }
+};
+
+const changeSnapshotRecord = (
+  recordPath: string,
+  uid: number | undefined,
+  change: (entries: ReadonlyArray<RecordedSnapshot>) => ReadonlyArray<RecordedSnapshot>,
+) => {
+  const record = readSnapshotRecord(recordPath, uid);
+  if ("entries" in record) writeSnapshotRecord(recordPath, change(record.entries));
+};
+
+const markerOf = (snapshotDirectory: string) => {
+  const marker = NodePath.join(snapshotDirectory, SNAPSHOT_MARKER);
+  return NodeFS.lstatSync(marker, { throwIfNoEntry: false })?.isFile()
+    ? NodeFS.readFileSync(marker, "utf8")
+    : undefined;
+};
+
+interface SnapshotDirectory {
+  readonly path: string;
+  readonly dev: string;
+  readonly ino: string;
+  readonly marker: string;
+}
+
+// The files a snapshot or a V1 import puts in its directory, besides the marker.
+const SNAPSHOT_FILE = /^(store|source|snapshot)\.sqlite(-wal|-shm|-journal)?$/;
+
+interface Host {
+  readonly uid: number | undefined;
+  readonly platform: string;
+}
 
 /**
- * A killed run leaves its snapshot. Only directories in the record are removed, and only while
- * still the very directory recorded: 0700, owned by this user and not a link. Runs under ownership,
- * so no other guard is using one.
+ * Removes a snapshot directory only while it is still the very one made (its marker, not a link,
+ * and on POSIX 0700 and owned by this user) and holds only the guard's own files. Anything else
+ * stays.
+ */
+const removeSnapshotDirectory = (
+  made: SnapshotDirectory,
+  host: Host,
+): "removed" | "gone" | "not-ours" | "unexpected-entries" => {
+  const stats = NodeFS.lstatSync(made.path, { bigint: true, throwIfNoEntry: false });
+  if (stats === undefined) return "gone";
+  if (
+    !stats.isDirectory() ||
+    String(stats.dev) !== made.dev ||
+    String(stats.ino) !== made.ino ||
+    // Windows reports no POSIX mode or owner.
+    (host.platform !== "win32" && (stats.mode & 0o777n) !== 0o700n) ||
+    (host.uid !== undefined && stats.uid !== BigInt(host.uid)) ||
+    markerOf(made.path) !== made.marker
+  ) {
+    return "not-ours";
+  }
+  const entries = NodeFS.readdirSync(made.path).filter((entry) => entry !== SNAPSHOT_MARKER);
+  if (
+    entries.some(
+      (entry) =>
+        !SNAPSHOT_FILE.test(entry) || !NodeFS.lstatSync(NodePath.join(made.path, entry)).isFile(),
+    )
+  ) {
+    return "unexpected-entries";
+  }
+  // The marker goes last, so a failure partway leaves a directory a later owner can still prove.
+  for (const entry of [...entries, SNAPSHOT_MARKER]) {
+    NodeFS.rmSync(NodePath.join(made.path, entry), { force: true });
+  }
+  NodeFS.rmdirSync(made.path);
+  return "removed";
+};
+
+const tryRemoveSnapshotDirectory = (made: SnapshotDirectory, host: Host) => {
+  try {
+    return removeSnapshotDirectory(made, host);
+  } catch {
+    return "failed" as const;
+  }
+};
+
+// Only a directory no longer there leaves the record; one kept stays listed, so it is never lost.
+const isGone = (removal: ReturnType<typeof tryRemoveSnapshotDirectory>) =>
+  removal === "removed" || removal === "gone";
+
+const keptSnapshot = (path: string) =>
+  Effect.logWarning(`Kept ${path}: it holds files T3 Code did not put there. Remove it by hand.`);
+
+/** Removes what it can of the recorded directories and rewrites the record; returns those kept. */
+const removeRecordedSnapshots = (
+  directory: string,
+  recordPath: string,
+  entries: ReadonlyArray<RecordedSnapshot>,
+  host: Host,
+) => {
+  const kept: Array<string> = [];
+  const remaining = entries.filter((entry) => {
+    const path = NodePath.join(directory, entry.name);
+    const removal = tryRemoveSnapshotDirectory({ ...entry, path }, host);
+    if (removal === "unexpected-entries") kept.push(path);
+    return !isGone(removal);
+  });
+  try {
+    writeSnapshotRecord(recordPath, remaining);
+  } catch {
+    // The next owner tries again.
+  }
+  return kept;
+};
+
+/**
+ * A killed run leaves its snapshot, or a V1 import's work directory with the published store's
+ * second name. Only directories in the record are removed; see `removeSnapshotDirectory`. Runs
+ * under ownership, so no other guard is using one, and before the store is observed.
  */
 const removeAbandonedSnapshots = Effect.fn("DatabaseGuard.removeAbandonedSnapshots")(function* (
   directory: string,
+  dbPath: string,
 ) {
-  const uid = yield* HostProcess.UserId;
-  yield* Effect.sync(() => {
-    const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
-    const failed = readSnapshotRecord(recordPath).filter((entry) => {
-      const candidate = NodePath.join(directory, entry.name);
-      try {
-        const stats = NodeFS.lstatSync(candidate, { bigint: true, throwIfNoEntry: false });
-        if (
-          stats?.isDirectory() &&
-          String(stats.dev) === entry.dev &&
-          String(stats.ino) === entry.ino &&
-          (stats.mode & 0o777n) === 0o700n &&
-          (uid === undefined || stats.uid === BigInt(uid))
-        ) {
-          NodeFS.rmSync(candidate, { recursive: true, force: true });
-        }
-        return false;
-      } catch {
-        return true;
-      }
-    });
-    try {
-      writeSnapshotRecord(recordPath, failed);
-    } catch {
-      // The next owner tries again.
-    }
-  });
+  const host = { uid: yield* HostProcess.UserId, platform: yield* HostProcess.Platform };
+  const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
+  const record = readSnapshotRecord(recordPath, host.uid);
+  if ("unrecognized" in record) {
+    return yield* refuse(dbPath, "snapshot-record", [record.unrecognized]);
+  }
+  const kept = removeRecordedSnapshots(directory, recordPath, record.entries, host);
+  yield* Effect.forEach(kept, keptSnapshot, { discard: true });
 });
 
 /** A private 0700 directory beside the store; an owner records it so a later start can remove it. */
@@ -555,15 +704,15 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
   use: (snapshotDirectory: string) => Effect.Effect<A, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const host = { uid: yield* HostProcess.UserId, platform: yield* HostProcess.Platform };
   const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
   const updateRecord = (
-    snapshotDirectory: string,
     change: (entries: ReadonlyArray<RecordedSnapshot>) => ReadonlyArray<RecordedSnapshot>,
   ) =>
     record
       ? Effect.sync(() => {
           try {
-            writeSnapshotRecord(recordPath, change(readSnapshotRecord(recordPath)));
+            changeSnapshotRecord(recordPath, host.uid, change);
           } catch {
             // Unrecorded, a snapshot a crash leaves stays until removed by hand.
           }
@@ -571,27 +720,58 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
       : Effect.void;
   return yield* Effect.acquireUseRelease(
     fs.makeTempDirectory({ directory, prefix: SNAPSHOT_PREFIX }).pipe(
-      Effect.tap((snapshotDirectory) => {
-        const { dev, ino } = NodeFS.lstatSync(snapshotDirectory, { bigint: true });
-        const name = NodePath.basename(snapshotDirectory);
-        return updateRecord(snapshotDirectory, (entries) => [
-          ...entries,
-          { name, dev: String(dev), ino: String(ino) },
-        ]);
-      }),
-    ),
-    use,
-    (snapshotDirectory) =>
-      fs
-        .remove(snapshotDirectory, { recursive: true })
-        .pipe(
-          Effect.andThen(
-            updateRecord(snapshotDirectory, (entries) =>
-              entries.filter((entry) => entry.name !== NodePath.basename(snapshotDirectory)),
-            ),
+      Effect.flatMap((path) => {
+        let created = false;
+        return Effect.try({
+          try: (): SnapshotDirectory => {
+            const marker = NodeCrypto.randomBytes(16).toString("hex");
+            NodeFS.writeFileSync(NodePath.join(path, SNAPSHOT_MARKER), marker, {
+              flag: "wx",
+              mode: 0o600,
+            });
+            created = true;
+            const { dev, ino } = NodeFS.lstatSync(path, { bigint: true });
+            return { path, dev: String(dev), ino: String(ino), marker };
+          },
+          catch: (cause) =>
+            PlatformError.systemError({
+              _tag: "Unknown",
+              module: "DatabaseGuard",
+              method: "withSnapshotDirectory",
+              pathOrDescriptor: path,
+              cause,
+            }),
+        }).pipe(
+          // Nothing but its own marker can be in it yet; a marker it did not write stays.
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              try {
+                if (created) NodeFS.rmSync(NodePath.join(path, SNAPSHOT_MARKER), { force: true });
+                NodeFS.rmdirSync(path);
+              } catch {
+                // Left for removal by hand.
+              }
+            }),
           ),
-          Effect.ignore({ log: true }),
-        ),
+        );
+      }),
+      Effect.tap(({ path, dev, ino, marker }) =>
+        updateRecord((entries) => [
+          ...entries,
+          { name: NodePath.basename(path), dev, ino, marker },
+        ]),
+      ),
+    ),
+    (made) => use(made.path),
+    (made) =>
+      Effect.gen(function* () {
+        const removal = tryRemoveSnapshotDirectory(made, host);
+        if (removal === "unexpected-entries") yield* keptSnapshot(made.path);
+        if (!isGone(removal)) return;
+        yield* updateRecord((entries) =>
+          entries.filter((entry) => entry.name !== NodePath.basename(made.path)),
+        );
+      }),
   );
 });
 
@@ -703,7 +883,8 @@ export const withGuardedSnapshot = Effect.fn("DatabaseGuard.withGuardedSnapshot"
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  yield* removeAbandonedSnapshots(yield* fs.realPath(path.dirname(path.resolve(configuredPath))));
+  const directory = yield* fs.realPath(path.dirname(path.resolve(configuredPath)));
+  yield* removeAbandonedSnapshots(directory, path.join(directory, path.basename(configuredPath)));
   return yield* guardStore(configuredPath, use, { ...options, owned: true });
 });
 
@@ -716,8 +897,10 @@ const isGuardRefusal = Schema.is(DatabaseGuardRefusedError);
 export const checkStoreWithoutOwnership = (configuredPath: string, options: GuardOptions = {}) =>
   // Unowned, so it records nothing: a snapshot a crash leaves here stays until removed by hand.
   guardStore(configuredPath, ({ kind }) => Effect.succeed(kind), { ...options, owned: false }).pipe(
+    // The owner's writes change the files; spaced retries, under 4 s in all, let a burst pass.
     Effect.retry({
       times: 4,
+      schedule: Schedule.exponential("250 millis"),
       while: (error) => isGuardRefusal(error) && error.classification === "changed",
     }),
     Effect.withSpan("DatabaseGuard.checkStoreWithoutOwnership"),
@@ -740,11 +923,42 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
   const importV1 = Effect.gen(function* () {
     yield* recheck;
     if (legacy === null) return;
-    const published = yield* importLegacyDatabase(dbPath, legacy, (file) =>
-      requireCurrent(legacy.path, file, dbPath),
+    // A recorded directory, so a crash after the publish leaves nothing the next owner keeps.
+    const published = yield* withSnapshotDirectory(
+      NodePath.dirname(dbPath),
+      true,
+      (workDirectory) =>
+        importLegacyDatabase(
+          dbPath,
+          legacy,
+          // Last before the link: the store's name and V1 must still be as the guard saw them.
+          (file) => requireCurrent(legacy.path, file, dbPath).pipe(Effect.andThen(recheck)),
+          workDirectory,
+        ),
+    ).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.fail(
+            new V2DatabaseImportError({ sourcePath: legacy.path, destinationPath: dbPath, cause }),
+          ),
+      }),
     );
+    // Withdraws the import only while the store's name is still the inode the guard linked.
+    const withdraw = Effect.sync(() => {
+      try {
+        const at = NodeFS.lstatSync(dbPath, { bigint: true, throwIfNoEntry: false });
+        if (at?.isFile() && at.dev === published.dev && at.ino === published.ino) {
+          NodeFS.rmSync(dbPath);
+        }
+      } catch {
+        // The store stays, and the refusal still stands.
+      }
+    });
     // The store is now the published file, with nothing beside it, and only that may be opened.
-    const now = yield* observe(dbPath);
+    const now = yield* (options.afterPublish ?? Effect.void).pipe(
+      Effect.andThen(observe(dbPath)),
+      Effect.tapError(() => withdraw),
+    );
     const main = now[""];
     const changes = [
       ...(main !== null && main.dev === published.dev && main.ino === published.ino
@@ -754,7 +968,10 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
         (suffix) => `${dbPath}${suffix} appeared during the V1 import`,
       ),
     ];
-    if (changes.length > 0) return yield* refuse(dbPath, "changed", changes);
+    if (changes.length > 0) {
+      yield* withdraw;
+      return yield* refuse(dbPath, "changed", changes);
+    }
   });
 
   const prepareOpen = (kind === "import-v1" ? importV1 : recheck).pipe(
