@@ -387,9 +387,9 @@ it.layer(layer)("project Lead on the shell stream", (it) => {
       `;
       const allowLeadEvents = sql`DROP TRIGGER IF EXISTS refuse_lead_events`.pipe(Effect.orDie);
       const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        // Only the change may fail: a trigger that could not be created must fail the test.
         refuseLeadEvents.pipe(
-          Effect.andThen(effect),
-          Effect.exit,
+          Effect.andThen(Effect.exit(effect)),
           Effect.ensuring(allowLeadEvents),
         );
 
