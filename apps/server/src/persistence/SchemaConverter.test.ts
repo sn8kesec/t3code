@@ -651,11 +651,12 @@ it.layer(testLayer)("schema converter", (it) => {
     }),
   );
 
-  it.effect("leaves no destination when interrupted after any step", () =>
+  // One step per table, plus schema-built, sequences-copied, search-rebuilt, transferred, verified.
+  const conversionSteps = Object.keys(CONVERTIBLE_TABLES["old-chief-126"]).length + 5;
+
+  it.effect("reports every conversion step that an interrupt can follow", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { directory, source, destination, copiedWith } = yield* workspace("old-.23");
-      const before = yield* bytesOf(source);
+      const { source, destination, copiedWith } = yield* workspace("old-.23");
       const steps: ConversionStep[] = [];
       yield* convertDatabase({
         source,
@@ -663,26 +664,34 @@ it.layer(testLayer)("schema converter", (it) => {
         copiedWith,
         afterStep: (step) => Effect.sync(() => steps.push(step)),
       });
-      yield* fs.remove(destination);
-      assert.strictEqual(steps.length, Object.keys(CONVERTIBLE_TABLES["old-chief-126"]).length + 5);
+      assert.strictEqual(steps.length, conversionSteps);
+    }),
+  );
 
-      for (const [index, interruptAfter] of steps.entries()) {
+  // A case per step keeps each to at most one conversion, which slow CI disks take seconds over.
+  it.effect.each(Array.from({ length: conversionSteps }, (_, index) => index))(
+    "leaves no destination when interrupted after step %i",
+    (index) =>
+      Effect.gen(function* () {
+        const { directory, source, destination, copiedWith } = yield* workspace("old-.23");
+        const before = yield* bytesOf(source);
         // Alternate between an interrupt and a defect, both raised inside the conversion.
         const stop = index % 2 === 0 ? Effect.interrupt : Effect.die("injected");
+        let reached = 0;
         const exit = yield* Effect.exit(
           convertDatabase({
             source,
             destination,
             copiedWith,
-            afterStep: (step) => (step === interruptAfter ? stop : Effect.void),
+            afterStep: () => (reached++ === index ? stop : Effect.void),
           }),
         );
 
-        assert.isTrue(Exit.isFailure(exit), interruptAfter);
+        assert.strictEqual(reached, index + 1);
+        assert.isTrue(Exit.isFailure(exit));
         yield* assertNothingWritten(directory);
-        assert.strictEqual(yield* bytesOf(source), before, interruptAfter);
-      }
-    }),
+        assert.strictEqual(yield* bytesOf(source), before);
+      }),
   );
 
   it.effect("writes no destination when the source changes underneath it", () =>

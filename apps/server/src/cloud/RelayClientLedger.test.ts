@@ -2,12 +2,16 @@
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Exit from "effect/Exit";
+import * as Cause from "effect/Cause";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as RelayClientLedger from "./RelayClientLedger.ts";
 
@@ -108,5 +112,80 @@ describe.each(observedPlatforms)("RelayClientLedger observing as %s", (platform)
         expect(yield* entryNames(stateDir)).toEqual([]);
       }),
     ),
+  );
+});
+
+const spawnError = (code: string) =>
+  Object.assign(new Error(`spawn ${code}`), { code, errno: -1, syscall: "spawn" });
+
+describe("RelayClientLedger when ps cannot run on macOS", () => {
+  // Every spawn of ps ends this way, so the ledger decides without seeing any process.
+  const startWith = (spawn: ChildProcessSpawner.ChildProcessSpawner["Service"]["spawn"]) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-relay-ledger-" });
+      const self = { pid: process.pid, startTime: "Mon Jan  1 00:00:00 2024" };
+      const entryPath = path.join(stateDir, "relay-clients", `${process.pid}.json`);
+      yield* fs.makeDirectory(path.dirname(entryPath), { recursive: true });
+      yield* fs.writeFileString(
+        entryPath,
+        JSON.stringify({ version: 1, client: { ...self, command: "relay" }, owner: self }),
+      );
+      const started = yield* Effect.exit(
+        RelayClientLedger.make({ stateDir }).pipe(
+          Effect.flatMap((ledger) => ledger.reapOrphans),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make(spawn),
+          ),
+        ),
+      );
+      return { started, entries: yield* entryNames(stateDir) };
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "darwin"),
+      Effect.provide(NodeServices.layer),
+    );
+
+  it.effect.each([
+    {
+      label: "a sandbox refuses the spawn",
+      // Node throws EPERM synchronously, and the Node spawner raises the throw as a defect.
+      spawn: () =>
+        Effect.sync(() => {
+          throw spawnError("EPERM");
+        }),
+    },
+    {
+      label: "ps fails to start",
+      spawn: () =>
+        Effect.fail(
+          PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+        ),
+    },
+  ])("starts and keeps every record when $label", ({ spawn }) =>
+    Effect.gen(function* () {
+      const { started, entries } = yield* startWith(spawn);
+
+      assert.isTrue(
+        Exit.isSuccess(started),
+        Exit.isFailure(started) ? Cause.pretty(started.cause) : "",
+      );
+      // Nothing about the recorded processes is known, so nothing is stopped or forgotten.
+      assert.deepStrictEqual(entries, [`${process.pid}.json`]);
+    }),
+  );
+
+  it.effect.each([
+    { label: "another spawn errno", defect: spawnError("E2BIG") },
+    { label: "a bug", defect: new TypeError("not a spawn refusal") },
+  ])("still fails startup on $label", ({ defect }) =>
+    Effect.gen(function* () {
+      const { started } = yield* startWith(() => Effect.die(defect));
+
+      assert.isTrue(Exit.isFailure(started));
+      assert.strictEqual(Exit.isFailure(started) ? Cause.squash(started.cause) : undefined, defect);
+    }),
   );
 });

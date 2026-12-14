@@ -79,6 +79,59 @@ const startWriter = (databasePath: string, forMs: number) =>
       }),
   );
 
+// A running server that commits a row whenever it is asked, so a check can count on a write.
+const DRIVEN_WRITER = `
+const NodeFS = require("node:fs");
+const { DatabaseSync } = require("node:sqlite");
+const db = new DatabaseSync(process.argv[1]);
+db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000");
+const insert = db.prepare("INSERT INTO workflow_store (key, value_json, updated_at) VALUES (?, '1', 1)");
+let rows = 0;
+const commit = () => {
+  insert.run(process.pid + "-" + rows++);
+  NodeFS.writeSync(1, "committed\\n");
+};
+commit();
+process.stdin.on("data", (chunk) => chunk.toString().trim().split("\\n").forEach(commit));
+process.stdin.on("end", () => db.close());
+`;
+
+const startDrivenWriter = (databasePath: string) =>
+  Effect.acquireRelease(
+    Effect.callback<NodeChildProcess.ChildProcess>((resume) => {
+      const child = NodeChildProcess.spawn(process.execPath, ["-e", DRIVEN_WRITER, databasePath], {
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      child.stdout.once("data", () => resume(Effect.succeed(child)));
+      child.once("exit", (code) => resume(Effect.die(new Error(`The writer exited with ${code}`))));
+    }),
+    (child) =>
+      Effect.callback<void>((resume) => {
+        if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.void);
+        child.once("exit", () => resume(Effect.void));
+        child.stdin?.end();
+      }),
+  ).pipe(
+    Effect.map((child) => ({
+      commit: Effect.callback<void>((resume) => {
+        child.stdout?.once("data", () => resume(Effect.void));
+        child.stdin?.write("commit\n");
+      }),
+    })),
+  );
+
+// Size, mtime and ctime of the files the guard compares: a write that changes none of them,
+// as on a filesystem with coarse timestamps, would go unseen.
+const identitiesOf = (databasePath: string) =>
+  Object.fromEntries(
+    ["", "-wal"].map((suffix) => {
+      const stat = NodeFS.statSync(databasePath + suffix, { bigint: true, throwIfNoEntry: false });
+      const identity =
+        stat === undefined ? "absent" : `${stat.size} ${stat.mtimeNs} ${stat.ctimeNs}`;
+      return [NodePath.basename(databasePath) + suffix, identity];
+    }),
+  );
+
 it.layer(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer))("service preflight", (it) => {
   const missingDatabase = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -315,14 +368,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, EffectNodeCrypto.layer))("service pr
         const burst = yield* timed;
         expect(burst.result.status === "blocked" ? burst.result.reason : "ready").toBe("ready");
 
-        yield* startWriter(current, Number.POSITIVE_INFINITY);
-        const busy = yield* timed;
-        expect(busy.result.status).toBe("blocked");
-        const reason = busy.result.status === "blocked" ? busy.result.reason : "";
+        // A real second process commits inside every check's window, as a busy server's would.
+        const writer = yield* startDrivenWriter(current);
+        const windows: Array<{ before: object; after: object }> = [];
+        const started = yield* Clock.currentTimeMillis;
+        const busy = yield* runServicePreflight({
+          databasePath: current,
+          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+          guard: {
+            afterSnapshot: () =>
+              Effect.gen(function* () {
+                const before = identitiesOf(current);
+                yield* writer.commit;
+                windows.push({ before, after: identitiesOf(current) });
+              }),
+          },
+        });
+        const elapsed = (yield* Clock.currentTimeMillis) - started;
+        // @effect-diagnostics-next-line globalConsoleInEffect:off -- Effect logs are dropped in tests; this shows what the guard saw on a coarse-timestamp filesystem.
+        console.info("Store identities around each write in a check window", windows);
+        expect(windows).toHaveLength(5);
+        for (const window of windows) {
+          expect(window.after, JSON.stringify(windows)).not.toEqual(window.before);
+        }
+        expect(busy.status).toBe("blocked");
+        const reason = busy.status === "blocked" ? busy.reason : "";
         expect(reason).toContain("server kept writing to its database");
         expect(reason).not.toContain("close that program");
-        expect(busy.elapsed).toBeGreaterThanOrEqual(3_500);
-        expect(busy.elapsed).toBeLessThan(8_000);
+        expect(elapsed).toBeGreaterThanOrEqual(3_500);
+        expect(elapsed).toBeLessThan(8_000);
       }).pipe(Effect.scoped, TestClock.withLive),
   );
 
