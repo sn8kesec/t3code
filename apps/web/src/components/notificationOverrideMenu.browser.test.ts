@@ -29,6 +29,8 @@ function press(key: string) {
 
 it("reaches the thread's Notifications submenu by keyboard and saves the chosen level", async () => {
   __resetClientSettingsPersistenceForTests();
+  // Override edits apply to what storage holds, so it starts empty like the snapshot below.
+  localStorage.clear();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     notificationMode: "notifications",

@@ -8,7 +8,12 @@ import {
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
@@ -74,40 +79,65 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    {
+      environmentId: EnvironmentId;
+      threadId: ThreadId;
+      projectId: ProjectId | null;
+      notification: Notification;
+    }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
   const eligibility = createNotificationEligibility();
-  // The thread's current project, so a moved thread inherits from its new project.
-  const resolveThread = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  // The thread's current project, so a moved thread inherits from its new project. A thread that
+  // left the list (deleted, or now shown under its parent) keeps the project its alert recorded.
+  const threadProject = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    recorded: ProjectId | null = null,
+  ) => watched.get(environmentId)?.previous.get(threadId)?.thread.projectId ?? recorded;
+  const resolveThread = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    recorded: ProjectId | null = null,
+  ) =>
     resolveNotificationMode(getClientSettings(), {
       environmentId,
       threadId,
-      projectId: watched.get(environmentId)?.previous.get(threadId)?.thread.projectId ?? null,
+      projectId: threadProject(environmentId, threadId, recorded),
     });
+  // The in-app banner opt-in is part of what an alert was eligible for when its event happened.
   const holdThread = (environmentId: EnvironmentId, threadId: ThreadId) =>
-    eligibility.hold(() => resolveThread(environmentId, threadId));
+    eligibility.hold(() => {
+      const resolved = resolveThread(environmentId, threadId);
+      return {
+        ...resolved,
+        banner: resolved.banner && getClientSettings().inAppNotificationsEnabled,
+      };
+    });
 
   const trackNotification = (
     environmentId: EnvironmentId,
     threadId: ThreadId,
+    projectId: ProjectId | null,
     notification: Notification,
   ) => {
     pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    pending.set(notification.tag, { environmentId, threadId, projectId, notification });
     setNotificationBadge(pending.size);
   };
-  // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
+  // Toasts by thread key, so hiding or opening a thread, or removing its environment, closes them.
+  const openToasts = new Map<string, { projectId: ProjectId | null; ids: Array<ToastId> }>();
   const forgetToast = (key: string, toastId: ToastId) => {
-    const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
-    if (remaining.length === 0) openToasts.delete(key);
-    else openToasts.set(key, remaining);
+    const open = openToasts.get(key);
+    if (!open) return;
+    const ids = open.ids.filter((id) => id !== toastId);
+    if (ids.length === 0) openToasts.delete(key);
+    else openToasts.set(key, { ...open, ids });
   };
-  const closeToasts = (shouldClose: (key: string) => boolean) => {
-    for (const [key, toastIds] of openToasts) {
-      if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
+  const closeToasts = (shouldClose: (key: string, projectId: ProjectId | null) => boolean) => {
+    for (const [key, open] of openToasts) {
+      if (!shouldClose(key, open.projectId)) continue;
+      for (const toastId of open.ids) toastManager.close(toastId);
       openToasts.delete(key);
     }
   };
@@ -161,7 +191,6 @@ export function startThreadNotifications(
       return;
     }
     const channels = hold.current();
-    const { inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
     const title =
       kind === "completion"
@@ -185,7 +214,6 @@ export function startThreadNotifications(
     }
     if (
       channels.banner &&
-      inAppNotificationsEnabled &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
       (active.environmentId !== environmentId || active.threadId !== thread.id)
@@ -222,7 +250,10 @@ export function startThreadNotifications(
           },
         },
       });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+      openToasts.set(toastKey, {
+        projectId: thread.projectId,
+        ids: [...(openToasts.get(toastKey)?.ids ?? []), toastId],
+      });
       return;
     }
     if (
@@ -240,7 +271,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, thread.id, thread.projectId, notification);
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -268,6 +299,7 @@ export function startThreadNotifications(
     );
     const delegatedUnderParent = registry.get(environmentThreadShells.delegatedUnderParentAtom);
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
+    let moved = false;
     for (const rawThread of threads) {
       if (
         isShownUnderParent(
@@ -322,9 +354,15 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
+      if (prior !== undefined && prior.thread.projectId !== thread.projectId) moved = true;
     }
     entry.reconnecting = false;
     entry.previous = next;
+    // A thread that moved into a muted project loses its held and open alerts as a mute would.
+    if (moved) {
+      eligibility.refresh();
+      reconcileAlerts();
+    }
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
     for (const [prior, state] of changed) {
@@ -420,20 +458,22 @@ export function startThreadNotifications(
   };
 
   // Closes only alerts whose own scope no longer allows them; others and their badge entries stay.
-  const reconcileAlerts = () => {
+  function reconcileAlerts() {
     const { inAppNotificationsEnabled } = getClientSettings();
-    closeToasts((key) => {
+    closeToasts((key, projectId) => {
       const { environmentId, threadId } = parseThreadKey(key);
-      return !inAppNotificationsEnabled || !resolveThread(environmentId, threadId).banner;
+      return (
+        !inAppNotificationsEnabled || !resolveThread(environmentId, threadId, projectId).banner
+      );
     });
     const count = pending.size;
     for (const [tag, entry] of pending) {
-      if (resolveThread(entry.environmentId, entry.threadId).os) continue;
+      if (resolveThread(entry.environmentId, entry.threadId, entry.projectId).os) continue;
       entry.notification.close();
       pending.delete(tag);
     }
     if (count !== pending.size) setNotificationBadge(pending.size);
-  };
+  }
 
   // Listeners that exist only while some scope can use their channel.
   let osListeners: (() => void) | null = null;

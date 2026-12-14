@@ -17,7 +17,7 @@ export const NOTIFICATION_OVERRIDE_LABELS = {
   mute: msg("Mute", { $context: "notification override, no alerts for this thread or project" }),
   notifications: msg("Notifications only"),
   sound: msg("Sound only"),
-  "notifications-and-sound": msg("Notifications and sound"),
+  "notifications-and-sound": msg("Notifications with sound"),
 } satisfies Record<NotificationOverrideMode, string>;
 
 export interface NotificationScope {
@@ -130,24 +130,29 @@ function withNotificationOverrides(
     : settings;
 }
 
-// Applied to the hydrated snapshot in the persistence queue: a whole map from an older snapshot
-// would overwrite entries another edit saved in between.
+// Applied to what storage holds at write time: a whole map from an older snapshot would overwrite
+// entries another edit, in this tab or another, saved in between.
 export function setNotificationOverride(
   kind: NotificationOverrideKind,
   keys: ReadonlyArray<string>,
   level: NotificationOverrideMode | null,
 ): Promise<ClientSettings> {
-  return persistClientSettingsUpdate((current) =>
-    withNotificationOverrides(current, kind, keys, level),
+  return persistClientSettingsUpdate(
+    (current) => withNotificationOverrides(current, kind, keys, level),
+    undefined,
+    { fromSaved: true },
   );
 }
 
 export function resetNotificationOverrides(): Promise<ClientSettings> {
-  return persistClientSettingsUpdate((current) =>
-    Object.keys(current.notificationOverrides.projects).length === 0 &&
-    Object.keys(current.notificationOverrides.threads).length === 0
-      ? current
-      : { ...current, notificationOverrides: { projects: {}, threads: {} } },
+  return persistClientSettingsUpdate(
+    (current) =>
+      Object.keys(current.notificationOverrides.projects).length === 0 &&
+      Object.keys(current.notificationOverrides.threads).length === 0
+        ? current
+        : { ...current, notificationOverrides: { projects: {}, threads: {} } },
+    undefined,
+    { fromSaved: true },
   );
 }
 

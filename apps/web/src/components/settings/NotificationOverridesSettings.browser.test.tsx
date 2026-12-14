@@ -3,6 +3,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import { toastManager } from "../ui/toast";
 import { render, stubGlobal } from "../../../test/render";
 import {
   __resetClientSettingsPersistenceForTests,
@@ -35,6 +36,8 @@ vi.mock(import("../../state/environments"), async (original) => ({
 
 function setup(permission: NotificationPermission) {
   __resetClientSettingsPersistenceForTests();
+  // Override edits apply to what storage holds, so it starts empty like the snapshot below.
+  localStorage.clear();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     notificationMode: "notifications",
@@ -64,15 +67,49 @@ it("lists each override by environment, keeps unresolved ones, and removes or re
       ].join(""),
     );
 
-  await page.getByRole("button", { name: "Remove the level for Unavailable" }).click();
+  // Names carry the kind and environment, so same-named rows stay distinct.
+  await expect
+    .element(page.getByRole("button", { name: "Remove the level for App (Project · Server)" }))
+    .toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove the level for Unavailable (Thread · Laptop)" })
+    .click();
   await expect.element(list).not.toHaveTextContent("Unavailable");
   expect(getClientSettings().notificationOverrides.threads).toEqual({
     "laptop\u0000login": "notifications",
   });
+  // The last row went, so focus moves to the row before it.
+  await expect
+    .element(page.getByRole("button", { name: "Remove the level for Fix login (Thread · Laptop)" }))
+    .toHaveFocus();
 
   await page.getByRole("button", { name: "Reset all overrides" }).click();
   await expect.element(page.getByText("No project or thread has its own level.")).toBeVisible();
   expect(getClientSettings().notificationOverrides).toEqual({ projects: {}, threads: {} });
+  // The reset button is gone too, so focus moves to the list's container.
+  const empty = page.getByText("No project or thread has its own level.").element();
+  expect(document.activeElement).toBe(empty.parentElement);
+});
+
+it("says when removing a level could not be saved, and keeps the row", async () => {
+  using _notification = setup("granted");
+  const failure = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("storage full");
+  });
+  using _storage = { [Symbol.dispose]: () => failure.mockRestore() };
+  const toast = vi.spyOn(toastManager, "add");
+  using _toast = { [Symbol.dispose]: () => toast.mockRestore() };
+  await using _screen = await render(<NotificationOverridesSettings />);
+
+  await page
+    .getByRole("button", { name: "Remove the level for Fix login (Thread · Laptop)" })
+    .click();
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Could not save the notification setting" }),
+    ),
+  );
+  await expect.element(page.getByText("Fix login")).toBeVisible();
 });
 
 it("shows denied permission, banners off and locked audio with a way to recover", async () => {

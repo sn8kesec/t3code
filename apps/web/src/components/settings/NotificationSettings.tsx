@@ -3,13 +3,15 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
-import { useState } from "react";
+import type { NotificationOverrides } from "@t3tools/contracts/settings";
+import { type RefObject, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import {
   blockedNotificationReasonLabel,
   blockedNotificationReasons,
   readNotificationPermission,
+  showNotificationSaveFailure,
 } from "../../notificationOverrideActions";
 import { resetNotificationOverrides, setNotificationOverride } from "../../notificationOverrides";
 import { useProjects, useThreadShells } from "../../state/entities";
@@ -127,40 +129,17 @@ export function NotificationOverridesSettings() {
   const inAppNotificationsEnabled = useClientSettings(
     (settings) => settings.inAppNotificationsEnabled,
   );
-  const projects = useProjects();
-  const threads = useThreadShells();
-  const environments = useEnvironmentIdentities();
   // Permission and audio state have no events; a recovery action re-renders to show the result.
   const [, setRecoveryAttempt] = useState(0);
+  // Focus lands here when the focused remove or reset button goes away.
+  const listRef = useRef<HTMLDivElement>(null);
 
-  const projectTitles = new Map(
-    projects.map((project) => [
-      projectKey({ environmentId: project.environmentId, projectId: project.id }),
-      project.title,
-    ]),
-  );
-  const threadTitles = new Map(
-    threads.map((thread) => [
-      threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      thread.title,
-    ]),
-  );
-  const environmentLabels = new Map(
-    environments.map((entry) => [entry.environmentId, entry.label]),
-  );
-  const rows = notificationOverrideRows(overrides, {
-    projectTitle: (environmentId, projectId) =>
-      projectTitles.get(projectKey({ environmentId, projectId: ProjectId.make(projectId) })) ??
-      null,
-    threadTitle: (environmentId, threadId) =>
-      threadTitles.get(threadKey({ environmentId, threadId: ThreadId.make(threadId) })) ?? null,
-    environmentLabel: (environmentId) => environmentLabels.get(environmentId) ?? null,
-  });
+  const levels = [...Object.values(overrides.projects), ...Object.values(overrides.threads)];
   const permission = readNotificationPermission();
   const reasons = [
     ...new Set(
-      rows.flatMap((row) =>
-        blockedNotificationReasons(row.level, {
+      levels.flatMap((level) =>
+        blockedNotificationReasons(level, {
           globalMode,
           inAppNotificationsEnabled,
           permission,
@@ -170,8 +149,10 @@ export function NotificationOverridesSettings() {
     ),
   ];
 
-  const remove = (row: NotificationOverrideRow) => {
-    void settlePromise(() => setNotificationOverride(row.kind, [row.key], null));
+  const reset = async () => {
+    const saved = await settlePromise(() => resetNotificationOverrides());
+    if (saved._tag === "Failure") showNotificationSaveFailure();
+    else listRef.current?.focus();
   };
 
   return (
@@ -181,57 +162,20 @@ export function NotificationOverridesSettings() {
         "Levels set from a project or thread menu on this device. A thread's level beats its project's, and Off above silences them all.",
       )}
       control={
-        rows.length > 0 ? (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void settlePromise(() => resetNotificationOverrides())}
-          >
+        levels.length > 0 ? (
+          <Button size="sm" variant="outline" onClick={() => void reset()}>
             {gt("Reset all overrides")}
           </Button>
         ) : null
       }
     >
-      <div className="space-y-2 pt-2 pb-2">
-        {rows.length === 0 ? (
+      <div ref={listRef} tabIndex={-1} className="space-y-2 pt-2 pb-2 outline-none">
+        {levels.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             {gt("No project or thread has its own level.")}
           </p>
         ) : (
-          <ul className="divide-y divide-border rounded-lg border">
-            {rows.map((row) => {
-              const name =
-                row.name ?? gt("Unavailable", { $context: "deleted or unknown project or thread" });
-              return (
-                <li key={`${row.kind}:${row.key}`} className="flex items-center gap-3 px-3 py-1.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm">{name}</p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {[
-                        row.kind === "projects"
-                          ? gt("Project", { $context: "kind of notification override" })
-                          : gt("Thread", { $context: "kind of notification override" }),
-                        row.environmentLabel,
-                      ]
-                        .filter((part) => part !== null)
-                        .join(" · ")}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {notificationLevelLabel(row.level, m)}
-                  </span>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt("Remove the level for {name}", { name })}
-                    onClick={() => remove(row)}
-                  >
-                    <XIcon className="size-3" />
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+          <NotificationOverrideList overrides={overrides} fallbackFocus={listRef} />
         )}
         {reasons.length > 0 ? (
           <div role="status" className="space-y-1.5 text-xs text-warning-foreground">
@@ -270,5 +214,93 @@ export function NotificationOverridesSettings() {
         ) : null}
       </div>
     </SettingsRow>
+  );
+}
+
+// Mounted only while overrides exist, so Settings does not watch every thread shell otherwise.
+function NotificationOverrideList({
+  overrides,
+  fallbackFocus,
+}: {
+  readonly overrides: NotificationOverrides;
+  readonly fallbackFocus: RefObject<HTMLDivElement | null>;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const projects = useProjects();
+  const threads = useThreadShells();
+  const environments = useEnvironmentIdentities();
+  const listRef = useRef<HTMLUListElement>(null);
+
+  const projectTitles = new Map(
+    projects.map((project) => [
+      projectKey({ environmentId: project.environmentId, projectId: project.id }),
+      project.title,
+    ]),
+  );
+  const threadTitles = new Map(
+    threads.map((thread) => [
+      threadKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      thread.title,
+    ]),
+  );
+  const environmentLabels = new Map(
+    environments.map((entry) => [entry.environmentId, entry.label]),
+  );
+  const rows = notificationOverrideRows(overrides, {
+    projectTitle: (environmentId, projectId) =>
+      projectTitles.get(projectKey({ environmentId, projectId: ProjectId.make(projectId) })) ??
+      null,
+    threadTitle: (environmentId, threadId) =>
+      threadTitles.get(threadKey({ environmentId, threadId: ThreadId.make(threadId) })) ?? null,
+    environmentLabel: (environmentId) => environmentLabels.get(environmentId) ?? null,
+  });
+
+  const remove = async (row: NotificationOverrideRow, index: number) => {
+    // The row after it, or before it when it was last, takes focus once it is gone.
+    const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [];
+    const neighbor = buttons[index + 1] ?? buttons[index - 1] ?? null;
+    const saved = await settlePromise(() => setNotificationOverride(row.kind, [row.key], null));
+    if (saved._tag === "Failure") {
+      showNotificationSaveFailure();
+      return;
+    }
+    (neighbor?.isConnected ? neighbor : fallbackFocus.current)?.focus();
+  };
+
+  return (
+    <ul ref={listRef} className="divide-y divide-border rounded-lg border">
+      {rows.map((row, index) => {
+        const name =
+          row.name ?? gt("Unavailable", { $context: "deleted or unknown project or thread" });
+        const details = [
+          row.kind === "projects"
+            ? gt("Project", { $context: "kind of notification override" })
+            : gt("Thread", { $context: "kind of notification override" }),
+          row.environmentLabel,
+        ]
+          .filter((part) => part !== null)
+          .join(" · ");
+        return (
+          <li key={`${row.kind}:${row.key}`} className="flex items-center gap-3 px-3 py-1.5">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm">{name}</p>
+              <p className="truncate text-xs text-muted-foreground">{details}</p>
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {notificationLevelLabel(row.level, m)}
+            </span>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt("Remove the level for {name} ({details})", { name, details })}
+              onClick={() => void remove(row, index)}
+            >
+              <XIcon className="size-3" />
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

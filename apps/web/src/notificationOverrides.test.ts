@@ -1,5 +1,5 @@
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
-import { beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 const persistence = vi.hoisted(() => ({
   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
@@ -10,8 +10,20 @@ vi.mock("~/localApi", () => ({
   ensureLocalApi: () => ({ persistence }),
 }));
 
-import { __resetClientSettingsPersistenceForTests, getClientSettings } from "./hooks/useSettings";
-import { blockedNotificationReasons } from "./notificationOverrideActions";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+
+import { buildNotificationOverrideMenuItem } from "./components/notificationOverrideMenu.logic";
+import { toastManager } from "./components/ui/toast";
+import {
+  __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
+  getClientSettings,
+} from "./hooks/useSettings";
+import {
+  applyThreadNotificationChoice,
+  blockedNotificationReasons,
+  projectNotificationMenuState,
+} from "./notificationOverrideActions";
 import { resetNotificationOverrides, setNotificationOverride } from "./notificationOverrides";
 
 beforeEach(() => {
@@ -19,6 +31,26 @@ beforeEach(() => {
   persistence.setClientSettings.mockReset().mockResolvedValue(undefined);
   __resetClientSettingsPersistenceForTests();
 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+// Storage shared by this tab and a simulated other tab that writes without notifying this one.
+function sharedStorage(initial: ClientSettings) {
+  let stored = initial;
+  persistence.getClientSettings.mockImplementation(async () => stored);
+  persistence.setClientSettings.mockImplementation(async (settings) => {
+    stored = settings;
+  });
+  return {
+    read: () => stored,
+    writeFromOtherTab: (update: (settings: ClientSettings) => ClientSettings) => {
+      stored = update(stored);
+    },
+  };
+}
 
 it("keeps every entry across successive edits to different scopes made before hydration", async () => {
   let finishRead!: (settings: ClientSettings) => void;
@@ -123,3 +155,112 @@ it.each([
     ).toEqual(reasons);
   },
 );
+
+it("keeps another tab's saved entries when this tab edits a different one", async () => {
+  const storage = sharedStorage(DEFAULT_CLIENT_SETTINGS);
+  await setNotificationOverride("threads", ["this\u0000thread"], "sound");
+  storage.writeFromOtherTab((settings) => ({
+    ...settings,
+    notificationOverrides: {
+      ...settings.notificationOverrides,
+      threads: { ...settings.notificationOverrides.threads, "other\u0000thread": "mute" },
+    },
+  }));
+  await setNotificationOverride("projects", ["this\u0000project"], "notifications");
+
+  const expected = {
+    projects: { "this\u0000project": "notifications" },
+    threads: { "this\u0000thread": "sound", "other\u0000thread": "mute" },
+  };
+  expect(storage.read().notificationOverrides).toEqual(expected);
+  expect(getClientSettings().notificationOverrides).toEqual(expected);
+
+  // Choosing the level an entry already has writes nothing.
+  const writes = persistence.setClientSettings.mock.calls.length;
+  await setNotificationOverride("threads", ["other\u0000thread"], "mute");
+  expect(persistence.setClientSettings).toHaveBeenCalledTimes(writes);
+});
+
+async function chooseFromMenu(notificationMode: ClientSettings["notificationMode"]) {
+  sharedStorage({ ...DEFAULT_CLIENT_SETTINGS, notificationMode });
+  // The app hydrates at startup; the menu reads the global mode synchronously.
+  await ensureClientSettingsHydrated();
+  const notification = {
+    permission: "default" as NotificationPermission,
+    requestPermission: vi.fn(async () => {
+      notification.permission = "denied";
+      return "denied" as const;
+    }),
+  };
+  vi.stubGlobal("Notification", notification);
+  vi.stubGlobal("window", {
+    isSecureContext: true,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  });
+  const warned = new Promise<unknown>((resolve) => {
+    vi.spyOn(toastManager, "add").mockImplementation((toast) => {
+      resolve(toast);
+      return "toast";
+    });
+  });
+  const thread = {
+    environmentId: EnvironmentId.make("laptop"),
+    threadId: ThreadId.make("login"),
+  };
+  expect(applyThreadNotificationChoice("notifications:notifications", thread)).toBe(true);
+  return { notification, warned };
+}
+
+it("saves the level when the permission prompt is denied, and says notifications are blocked", async () => {
+  const { notification, warned } = await chooseFromMenu("sound");
+  expect(await warned).toMatchObject({
+    type: "warning",
+    description: expect.stringContaining("System notifications are blocked."),
+  });
+  expect(notification.requestPermission).toHaveBeenCalledOnce();
+  expect(getClientSettings().notificationOverrides.threads).toEqual({
+    "laptop\u0000login": "notifications",
+  });
+  expect(persistence.setClientSettings.mock.lastCall?.[0].notificationOverrides.threads).toEqual({
+    "laptop\u0000login": "notifications",
+  });
+});
+
+it("does not ask for permission while the global setting is Off", async () => {
+  const { notification, warned } = await chooseFromMenu("off");
+  expect(await warned).toMatchObject({
+    type: "warning",
+    description: expect.stringContaining("Notifications are Off in Settings"),
+  });
+  expect(notification.requestPermission).not.toHaveBeenCalled();
+  expect(getClientSettings().notificationOverrides.threads).toEqual({
+    "laptop\u0000login": "notifications",
+  });
+});
+
+it("a grouped project with mixed levels shows Off while the global setting is Off", () => {
+  const environmentId = EnvironmentId.make("laptop");
+  const members = [
+    { environmentId, projectId: ProjectId.make("one") },
+    { environmentId, projectId: ProjectId.make("two") },
+  ];
+  const overrides = {
+    projects: { "laptop\u0000one": "mute", "laptop\u0000two": "sound" },
+    threads: {},
+  } as const;
+  const menu = (notificationMode: ClientSettings["notificationMode"]) =>
+    buildNotificationOverrideMenuItem(
+      projectNotificationMenuState(
+        { ...DEFAULT_CLIENT_SETTINGS, notificationMode, notificationOverrides: overrides },
+        members[0]!,
+        members,
+      ),
+    );
+  expect(menu("notifications").detail).toBe("Mixed");
+  expect(menu("off").detail).toBe("Off");
+  expect(menu("off").children?.[0]).toMatchObject({
+    label: "Off",
+    detail: "Global setting is Off",
+  });
+});

@@ -124,10 +124,10 @@ function watchGuideRun(
       environmentId: watch.environmentId,
       projectId: watch.reference.projectId,
     };
-    const hold = alerts.eligibility.hold(() => resolveNotificationMode(getClientSettings(), scope));
-    const channels = hold.current();
     const looking = document.visibilityState === "visible" && document.hasFocus();
     if (looking && isGuideShown(runKey)) return;
+    const hold = alerts.eligibility.hold(() => resolveNotificationMode(getClientSettings(), scope));
+    const channels = hold.current();
 
     const title = failure === null ? m(msg("Review guide ready")) : m(msg("Review guide failed"));
     const body =

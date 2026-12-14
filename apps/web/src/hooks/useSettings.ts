@@ -247,10 +247,15 @@ export function persistClientSettingsPatch(
   });
 }
 
-/** Reapply to newer snapshots after pending writes to avoid losing concurrent changes. */
+/**
+ * Reapply to newer snapshots after pending writes to avoid losing concurrent changes. With
+ * `fromSaved`, the update also applies to what storage holds now, so a per-entry edit keeps
+ * entries another tab saved before this tab heard of them.
+ */
 export async function persistClientSettingsUpdate(
   update: (current: ClientSettings) => ClientSettings,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+  { fromSaved = false }: { readonly fromSaved?: boolean } = {},
 ): Promise<ClientSettings> {
   return enqueueClientSettingsPersistence(async () => {
     if (clientSettingsHydrationStatus !== "ready") {
@@ -258,7 +263,10 @@ export async function persistClientSettingsUpdate(
     }
     for (;;) {
       const current = getClientSettingsSnapshot();
-      const next = update(current);
+      const saved = fromSaved ? await ensureLocalApi().persistence.getClientSettings() : null;
+      const base = saved ? { ...DEFAULT_CLIENT_SETTINGS, ...saved } : current;
+      const next = update(base);
+      if (next === base) return current;
       await persist(next);
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);

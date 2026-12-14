@@ -95,6 +95,14 @@ export function readNotificationPermission(): NotificationPermissionState {
     : Notification.permission;
 }
 
+export function showNotificationSaveFailure(): void {
+  toastManager.add({
+    type: "error",
+    title: m(msg("Could not save the notification setting")),
+    description: m(msg("An error occurred.")),
+  });
+}
+
 /**
  * Saves the choice whatever the permission result, then says which of its channels are blocked.
  * Called from the menu selection, so the permission prompt and audio unlock follow a gesture.
@@ -106,19 +114,17 @@ async function chooseNotificationOverride(
 ): Promise<void> {
   const audio =
     level !== null && levelHasSound(level) ? prepareNotificationAudio() : Promise.resolve(true);
+  // While global Off silences everything, a permission prompt would ask for nothing usable.
   const permission =
     level !== null &&
     levelHasDesktopNotifications(level) &&
+    getClientSettings().notificationMode !== "off" &&
     readNotificationPermission() === "default"
       ? settlePromise(() => Notification.requestPermission())
       : null;
   const saved = await settlePromise(() => setNotificationOverride(kind, keys, level));
   if (saved._tag === "Failure") {
-    toastManager.add({
-      type: "error",
-      title: m(msg("Could not save the notification setting")),
-      description: m(msg("An error occurred.")),
-    });
+    showNotificationSaveFailure();
     return;
   }
   await permission;

@@ -59,10 +59,11 @@ export function buildNotificationOverrideMenuItem(
   state: NotificationOverrideMenuState,
   resolve: MessageResolver = m,
 ): ContextMenuItem<NotificationOverrideMenuId> {
-  const effectiveLabel =
-    state.own === "mixed"
-      ? resolve(msg("Mixed", { $context: "notification levels differ across environments" }))
-      : notificationLevelLabel(state.effective.level, resolve);
+  // Global Off decides every member, so a mixed folder still shows Off.
+  const mixed = state.own === "mixed" && state.effective.level !== "off";
+  const effectiveLabel = mixed
+    ? resolve(msg("Mixed", { $context: "notification levels differ across environments" }))
+    : notificationLevelLabel(state.effective.level, resolve);
   return {
     id: "notifications",
     label: resolve(msg("Notifications", { $context: "submenu of notification levels" })),
@@ -73,7 +74,7 @@ export function buildNotificationOverrideMenuItem(
       {
         id: "notifications:effective",
         label: effectiveLabel,
-        ...(state.own === "mixed" ? {} : { detail: sourceLabel(state, resolve) }),
+        ...(mixed ? {} : { detail: sourceLabel(state, resolve) }),
         disabled: true,
       },
       {

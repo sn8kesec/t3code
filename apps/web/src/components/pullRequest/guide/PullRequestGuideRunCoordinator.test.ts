@@ -23,13 +23,17 @@ const guides = vi.hoisted(() => ({
     notificationOverrides: { projects: Record<string, string>; threads: Record<string, string> };
   },
   settingsListeners: new Set<() => void>(),
+  settingsReads: 0,
   sound: vi.fn(),
   toast: vi.fn(),
   closeToast: vi.fn(),
 }));
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
-  getClientSettings: (() => guides.settings) as never,
+  getClientSettings: (() => {
+    guides.settingsReads += 1;
+    return guides.settings;
+  }) as never,
   subscribeClientSettings: ((listener: () => void) => {
     guides.settingsListeners.add(listener);
     return () => guides.settingsListeners.delete(listener);
@@ -183,6 +187,7 @@ describe("guide alerts follow the project's notification level", () => {
     readonly mode: string;
     readonly project?: string;
     readonly looking?: boolean;
+    readonly shown?: boolean;
   }) {
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
     vi.useFakeTimers();
@@ -205,13 +210,14 @@ describe("guide alerts follow the project's notification level", () => {
     vi.stubGlobal("document", {
       visibilityState: "visible",
       hasFocus: () => input.looking === true,
-      querySelector: () => null,
+      querySelector: () => (input.shown === true ? {} : null),
     });
     using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
     app.registry.set(atom, AsyncResult.success(ready));
     return {
       ...app,
       changeSettings: (change: Partial<typeof guides.settings>) => {
+        guides.settingsReads = 0;
         guides.settings = { ...guides.settings, ...change };
         for (const listener of guides.settingsListeners) listener();
       },
@@ -258,5 +264,15 @@ describe("guide alerts follow the project's notification level", () => {
     banner.changeSettings({ notificationMode: "off" });
     expect(guides.closeToast).toHaveBeenCalledWith("guide-toast");
     banner.stop();
+  });
+
+  it("takes no hold for a guide already on screen, so later settings changes resolve nothing", () => {
+    const app = settleGuide({ mode: "notifications-and-sound", looking: true, shown: true });
+    expect(guides.sound).not.toHaveBeenCalled();
+    expect(guides.toast).not.toHaveBeenCalled();
+    app.changeSettings({ notificationMode: "sound" });
+    // Only the coordinator's own listener reads settings; no leaked hold re-resolves.
+    expect(guides.settingsReads).toBe(1);
+    app.stop();
   });
 });

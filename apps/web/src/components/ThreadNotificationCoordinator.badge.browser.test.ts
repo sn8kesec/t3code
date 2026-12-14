@@ -706,4 +706,86 @@ describe("notification overrides", () => {
     document.dispatchEvent(new Event("pointerdown"));
     expect(state.unlock).toHaveBeenCalledTimes(1);
   });
+
+  const waking = (
+    turnState: string,
+    completedAt: string | null,
+    overrides: Partial<typeof thread> = {},
+  ) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            ...overrides,
+            latestTurn: { turnId: "wake", state: turnState, completedAt },
+          }),
+          latestRunBackgroundWake: true,
+        },
+      ],
+    }),
+  });
+
+  it.each([
+    { name: "turned on during the grace period", before: false, during: [true] },
+    {
+      name: "turned off and on again during the grace period",
+      before: true,
+      during: [false, true],
+    },
+  ])("a held completion keeps the banner opt-in it had when $name", async ({ before, during }) => {
+    await using app = setup();
+    using _timers = fakeTimers();
+    state.mode = "notifications";
+    state.inApp = before;
+    focused = true;
+    app.start();
+    state.shells.set("one", waking("running", null));
+    state.shells.set("one", waking("completed", "2026-09-13T07:00:09.000Z"));
+    for (const inApp of during) {
+      state.inApp = inApp;
+      app.changeSettings();
+    }
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS * 2);
+    expect(state.toast).not.toHaveBeenCalled();
+  });
+
+  it("moving a thread into a muted project closes its alert and drops a held completion, even after it moves back", async () => {
+    await using app = setup();
+    using _timers = fakeTimers();
+    state.mode = "notifications";
+    state.overrides = { projects: { [projectEntry("one", "muted")]: "mute" }, threads: {} };
+    app.start();
+    state.shells.set("one", shell(EVENTS.approval));
+    expect(state.badge).toHaveBeenLastCalledWith(1);
+    state.shells.set("one", shell({ ...EVENTS.approval, projectId: "muted" }));
+    expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+
+    state.shells.set("one", waking("running", null));
+    state.shells.set("one", waking("completed", "2026-09-13T07:00:09.000Z"));
+    state.shells.set(
+      "one",
+      waking("completed", "2026-09-13T07:00:09.000Z", { projectId: "muted" }),
+    );
+    state.shells.set("one", waking("completed", "2026-09-13T07:00:09.000Z"));
+    vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS * 2);
+    expect(sentTitles()).toEqual(["Approval needed"]);
+  });
+
+  it("muting the project of a thread that left the list still closes its alert", async () => {
+    await using app = setup();
+    state.mode = "notifications";
+    app.start();
+    state.shells.set("one", shell({}, { id: "other" }));
+    state.shells.set("one", shell(EVENTS.approval, { id: "other" }));
+    expect(state.badge).toHaveBeenLastCalledWith(1);
+    state.shells.set("one", shell({ id: "other" }));
+
+    state.overrides = { projects: { [projectEntry()]: "mute" }, threads: {} };
+    app.changeSettings();
+    expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+  });
 });
