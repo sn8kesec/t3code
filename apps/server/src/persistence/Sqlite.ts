@@ -7,7 +7,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
@@ -148,26 +147,24 @@ export class DatabaseNotValidatedError extends Schema.TaggedError<DatabaseNotVal
 
 /**
  * For CLI commands. With no server running, the CLI takes ownership, runs the guard and keeps
- * ownership until its open has finished; a second CLI meanwhile fails with
- * `DatabaseNotValidatedError`. A running server's database is opened only once that server has
- * recorded checking this very file, and pending migrations still run only with no server running.
+ * ownership until its connection closes, so a server or a second CLI meanwhile is refused. A
+ * running server's database is opened only once that live server has recorded checking this very
+ * file against this build's schema, and pending migrations still run only with no server running.
  */
 export const layerCliConfig = Layer.effectContext(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const layerScope = yield* Effect.scope;
-    const lockScope = yield* Scope.make();
+    // Acquired in the layer's scope before the connection, so it is released after the close.
     const held = yield* ServerOwnership.holdServerOwnershipLock(config.serverRuntimeStatePath).pipe(
-      Scope.provide(lockScope),
+      Scope.provide(layerScope),
       Effect.asSome,
       Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeedNone }),
     );
     if (Option.isSome(held)) {
-      return yield* Effect.gen(function* () {
-        const guarded = yield* DatabaseGuard.guardDatabase(config.dbPath, held.value);
-        yield* guarded.prepareOpen;
-        return yield* Layer.buildWithScope(layerFromPath(guarded.dbPath), layerScope);
-      }).pipe(Effect.ensuring(Scope.close(lockScope, Exit.void)));
+      const guarded = yield* DatabaseGuard.guardDatabase(config.dbPath, held.value);
+      yield* guarded.prepareOpen;
+      return yield* Layer.buildWithScope(layerFromPath(guarded.dbPath), layerScope);
     }
     const stateDir = (yield* Path.Path).dirname(config.serverRuntimeStatePath);
     const validated = yield* DatabaseGuard.ownerValidatedDatabase(

@@ -26,6 +26,8 @@ export const SchemaPrefixes = Schema.Struct({
 const decodeManifest = Schema.decodeSync(SchemaManifest);
 const candidate = decodeManifest(manifestJson);
 const candidateHead = Math.max(...candidate.ledger.map((entry) => entry.id));
+/** The digest of the schema this build opens; a validated-store record must name the same one. */
+export const PINNED_SCHEMA_DIGEST = candidate.digest;
 /** Every point an upgrade to the candidate can have stopped at. */
 export const prefixIds = candidate.ledger.map(({ id }) => id).filter((id) => id < candidateHead);
 const prefixDigests = new Map(

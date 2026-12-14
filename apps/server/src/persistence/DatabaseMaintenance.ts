@@ -342,9 +342,15 @@ export const compactGuarded = Effect.fn("DatabaseMaintenance.compactGuarded")(fu
   onStep?: (step: DatabaseCompactStep) => Effect.Effect<void>,
 ) {
   const maintenance = yield* DatabaseMaintenance;
-  return yield* DatabaseGuard.withGuardedSnapshot(paths.dbPath, ownership, ({ dbPath, recheck }) =>
-    recheck.pipe(Effect.andThen(maintenance.compact(dbPath, onStep))),
+  // The snapshot goes before VACUUM, which needs that space; the identity re-check stays.
+  const { dbPath, kind, recheck } = yield* DatabaseGuard.withGuardedSnapshot(
+    paths.dbPath,
+    ownership,
+    Effect.succeed,
   );
+  if (kind !== "current") return yield* new DatabaseMissingError({ path: dbPath });
+  yield* recheck;
+  return yield* maintenance.compact(dbPath, onStep);
 });
 
 /** Runs a repair that Settings requested. The server calls this on exit, once its database is closed. */
@@ -363,6 +369,13 @@ export const runRequestedReclaim = Effect.fn("DatabaseMaintenance.runRequestedRe
       Effect.catchTags({
         ServerAlreadyRunningError: (cause) =>
           Effect.fail(new DatabaseInUseError({ path: databasePath, cause })),
+        // A checkpoint just after the server exits changes the files; that is worth a retry.
+        DatabaseGuardRefusedError: (cause) =>
+          Effect.fail(
+            cause.classification === "changed"
+              ? new DatabaseInUseError({ path: databasePath, cause })
+              : cause,
+          ),
       }),
       Effect.scoped,
     );

@@ -32,17 +32,26 @@ const isProcessAlive = (pid: number): boolean => {
   }
 };
 
-// V1 files predate auto_vacuum, and a page backup would keep that. VACUUM INTO compacts the copy and
-// enables incremental mode, so the server can return freed pages; the worker keeps it off the event loop.
+// VACUUM INTO compacts the copy and leaves it in incremental mode, so the server can return freed
+// pages; the worker keeps it off the event loop. On the read-only source, setting the mode writes
+// the header unless it is NONE, where it only applies to VACUUM INTO; the copy switches the rest.
 const snapshotWorkerSource = `
 const { workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
-const database = new DatabaseSync(workerData.sourcePath, { readOnly: true });
+const source = new DatabaseSync(workerData.sourcePath, { readOnly: true });
 try {
-  database.exec("PRAGMA auto_vacuum = INCREMENTAL");
-  database.prepare("VACUUM INTO ?").run(workerData.snapshotPath);
+  if (source.prepare("PRAGMA auto_vacuum").get().auto_vacuum === 0) {
+    source.exec("PRAGMA auto_vacuum = INCREMENTAL");
+  }
+  source.prepare("VACUUM INTO ?").run(workerData.snapshotPath);
 } finally {
-  database.close();
+  source.close();
+}
+const copy = new DatabaseSync(workerData.snapshotPath);
+try {
+  copy.exec("PRAGMA auto_vacuum = INCREMENTAL");
+} finally {
+  copy.close();
 }
 `;
 
@@ -65,30 +74,37 @@ const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (dire
 
 /**
  * Migrates a private copy of the V1 database, has `verify` check it, then links it into place; any
- * failure publishes nothing and V1 is only read. The caller decides, under ownership, that it is
- * due. The copied legacy tables stay the source for lazy transcript import.
+ * failure publishes nothing. V1 itself is never opened: `source.copyInto` copies its main file and
+ * WAL into the private directory first. The caller decides, under ownership, that it is due. The
+ * copied legacy tables stay the source for lazy transcript import.
  */
-export const importLegacyDatabase = Effect.fn("importLegacyDatabase")(function* <E, R>(
+export const importLegacyDatabase = Effect.fn("importLegacyDatabase")(function* <E1, E, R>(
   destinationPath: string,
+  source: {
+    readonly path: string;
+    readonly copyInto: (destination: string) => Effect.Effect<void, E1>;
+  },
   verify: (privatePath: string) => Effect.Effect<void, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = path.dirname(destinationPath);
-  const sourcePath = path.join(directory, "state.sqlite");
+  const sourcePath = source.path;
   yield* removeAbandonedCopies(directory).pipe(Effect.ignore({ log: true }));
   return yield* Effect.gen(function* () {
     const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
       directory,
       prefix: `.v2-import-${process.pid}-`,
     });
+    const privateSource = path.join(temporaryDirectory, "source.sqlite");
+    yield* source.copyInto(privateSource);
     const snapshotPath = path.join(temporaryDirectory, "snapshot.sqlite");
     yield* Effect.callback<void, V2DatabaseImportError>((resume) => {
       const fail = (cause: unknown) =>
         resume(Effect.fail(new V2DatabaseImportError({ sourcePath, destinationPath, cause })));
       const worker = new NodeWorkerThreads.Worker(snapshotWorkerSource, {
         eval: true,
-        workerData: { sourcePath, snapshotPath },
+        workerData: { sourcePath: privateSource, snapshotPath },
       });
       worker.once("error", fail);
       worker.once("exit", (code) =>

@@ -20,7 +20,9 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { BUILD_MIGRATION_HEAD } from "./databaseMigrationHead.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { PINNED_SCHEMA_DIGEST } from "./SchemaManifestPreflight.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
@@ -201,7 +203,13 @@ const ownT3Home = Effect.fn(function* ({ validated }: { readonly validated: bool
     NodePath.basename(config.dbPath),
   );
   const { dev, ino } = NodeFS.statSync(dbPath, { bigint: true });
-  yield* ownership.recordValidatedDatabase({ path: dbPath, dev: String(dev), ino: String(ino) });
+  yield* ownership.recordValidatedDatabase({
+    path: dbPath,
+    dev: String(dev),
+    ino: String(ino),
+    manifestDigest: PINNED_SCHEMA_DIGEST,
+    migrationHead: BUILD_MIGRATION_HEAD,
+  });
 });
 
 const migrateTo = (toMigrationInclusive?: number) =>

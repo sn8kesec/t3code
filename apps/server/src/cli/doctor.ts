@@ -77,14 +77,12 @@ const inspectGuarded = Effect.fn("runDoctor.inspectGuarded")(function* (paths: {
   if (!(yield* fs.exists(paths.dbPath))) {
     return yield* new DatabaseMaintenance.DatabaseMissingError({ path: paths.dbPath });
   }
-  if (yield* DatabaseGuard.ownerValidatedDatabase(paths.dbPath, paths.serverRuntimeStatePath)) {
-    return yield* maintenance.inspect(paths.dbPath);
-  }
-  const ownership = yield* lockServerHome(paths);
-  return yield* DatabaseGuard.withGuardedSnapshot(paths.dbPath, ownership, ({ snapshot }) =>
-    maintenance.inspect(paths.dbPath, snapshot ?? paths.dbPath),
+  return yield* DatabaseGuard.readGuardedStore(paths, lockServerHome(paths), (file) =>
+    file === null
+      ? Effect.fail(new DatabaseMaintenance.DatabaseMissingError({ path: paths.dbPath }))
+      : maintenance.inspect(paths.dbPath, file),
   );
-}, Effect.scoped);
+});
 
 export const runDoctor = Effect.fn("runDoctor")(function* (
   paths: { readonly dbPath: string; readonly serverRuntimeStatePath: string },

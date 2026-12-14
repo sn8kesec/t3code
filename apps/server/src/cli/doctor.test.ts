@@ -19,7 +19,9 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";
+import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import { DatabaseMaintenance } from "../persistence/DatabaseMaintenance.ts";
+import { PINNED_SCHEMA_DIGEST } from "../persistence/SchemaManifestPreflight.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
@@ -172,6 +174,8 @@ it.effect(
                 path: NodePath.join(NodeFS.realpathSync(stateDir), "statev2.sqlite"),
                 dev: String(dev),
                 ino: String(ino),
+                manifestDigest: PINNED_SCHEMA_DIGEST,
+                migrationHead: BUILD_MIGRATION_HEAD,
               });
             }),
             Effect.andThen(doctor(false)),
