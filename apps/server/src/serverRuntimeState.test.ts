@@ -303,6 +303,27 @@ describe("server ownership", () => {
     }).pipe(Effect.provide(layerOwnership)),
   );
 
+  it.effect("refuses beside a live pre-lock server even while this process holds the lock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-held-legacy-" });
+      const statePath = path.join(root, "server-runtime.json");
+      const state = yield* makeState;
+      yield* ServerRuntimeState.persistServerRuntimeState({
+        path: statePath,
+        state: { ...state, startedAt: "2100-01-01T00:00:00.000Z" },
+      });
+      // A CLI's connection holds the lock; a server from before the lock never takes it.
+      const refused = yield* Effect.scoped(
+        ServerOwnership.holdServerOwnershipLock(statePath).pipe(
+          Effect.andThen(ServerOwnership.requireNoPreLockOwner(statePath)),
+        ),
+      ).pipe(Effect.flip);
+      assert.equal(refused._tag, "ServerAlreadyRunningError");
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
   it.effect("never removes a runtime record another server published", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

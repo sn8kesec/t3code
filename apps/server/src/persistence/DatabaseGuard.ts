@@ -4,6 +4,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no bigint lstat, clonefile, statfs or realpath of a missing file's directory.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -18,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -26,7 +28,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { liveOwnerValidated } from "../validatedOwner.ts";
 import { BUILD_MIGRATION_HEAD } from "./databaseMigrationHead.ts";
-import { importLegacyDatabase, type V2DatabaseImportError } from "./initializeV2Database.ts";
+import { importLegacyDatabase, V2DatabaseImportError } from "./initializeV2Database.ts";
 import { migrationManifest } from "./Migrations.ts";
 import { inspectSchema } from "./SchemaManifest.ts";
 import { classifyInspectedSchema, PINNED_SCHEMA_DIGEST } from "./SchemaManifestPreflight.ts";
@@ -37,6 +39,7 @@ type Companion = (typeof COMPANIONS)[number];
 export const SNAPSHOT_PREFIX = ".schema-guard-";
 /** Beside the store: each snapshot directory an owner made, so a later owner removes only those. */
 export const SNAPSHOT_RECORD = "schema-guard-snapshots.json";
+export const SNAPSHOT_MARKER = "schema-guard-marker";
 const SNAPSHOT_NAME = "store.sqlite";
 
 /** The last migration before OrchestrationV2: a V1 database is an exact history through no later. */
@@ -98,10 +101,8 @@ export class DatabaseGuardRefusedError extends Schema.TaggedError<DatabaseGuardR
     const details = describeReasons(this.reasons);
     const into = this.legacyImportInto;
     if (into !== undefined && HISTORY[this.classification] !== undefined) {
-      const advice =
-        this.classification === "known-upgradable"
-          ? `It has the ${this.variant} history of a V2 build. ${offlineUpgrade(db, `"${into}"`)}`
-          : `Move ${db} aside to start fresh, or, if a V2 build wrote it, convert it with \`${CONVERTER}\` into ${into}.`;
+      // The converter takes only a known older history; for any other it would refuse too.
+      const advice = `Keep ${db} as it is: open it with the T3 Code build that wrote it, or restore a verified backup of it.`;
       return `Refused (${this.classification}): the V1 database at ${db} ${HISTORY[this.classification]}, so T3 Code will not import it. This build imports only a V1 database with an exact history through migration ${LEGACY_V1_HEAD}. ${db} and the files beside it were not changed, and no V2 database was created. ${advice} Details: ${details}.`;
     }
     if (into !== undefined && this.classification === "known-upgradable") {
@@ -343,8 +344,26 @@ const copyOriginals = Effect.fn("DatabaseGuard.copyOriginals")(function* (
       ? []
       : [{ source: `${dbPath}-wal`, target: `${destination}-wal`, size: seen["-wal"].size }]),
   ];
+  const needed = files.reduce((sum, file) => sum + file.size, 0n);
+  const directory = (yield* Path.Path).dirname(destination);
+  const requireSpace = Effect.gen(function* () {
+    const free = yield* Effect.tryPromise({
+      try: () => (options.freeBytes ?? readFreeBytes)(directory),
+      catch: (cause) =>
+        refuse(dbPath, "unknown", [
+          `free space beside ${dbPath} could not be read (${errorCode(cause)})`,
+        ]),
+    });
+    if (free < needed) {
+      return yield* refuse(dbPath, "insufficient-space", [
+        `a private copy needs ${needed} bytes and ${free} bytes are free`,
+      ]);
+    }
+  });
   const mode = options.copyMode ?? "clone-or-copy";
   if (mode !== "copy" && options.copyFile === undefined) {
+    // `/bin/cp -c` copies in full where the filesystem cannot clone, so it needs the same room.
+    if (platform === "darwin") yield* requireSpace;
     const cloned = yield* Effect.promise(async () => {
       for (const file of files) {
         if (!(await cloneFile(platform, file.source, file.target, file.size))) return false;
@@ -355,20 +374,7 @@ const copyOriginals = Effect.fn("DatabaseGuard.copyOriginals")(function* (
     if (mode === "clone")
       return yield* refuse(dbPath, "unknown", [`${dbPath} could not be cloned`]);
   }
-  const needed = files.reduce((sum, file) => sum + file.size, 0n);
-  const directory = (yield* Path.Path).dirname(destination);
-  const free = yield* Effect.tryPromise({
-    try: () => (options.freeBytes ?? readFreeBytes)(directory),
-    catch: (cause) =>
-      refuse(dbPath, "unknown", [
-        `free space beside ${dbPath} could not be read (${errorCode(cause)})`,
-      ]),
-  });
-  if (free < needed) {
-    return yield* refuse(dbPath, "insufficient-space", [
-      `a private copy needs ${needed} bytes and ${free} bytes are free`,
-    ]);
-  }
+  yield* requireSpace;
   for (const file of files) {
     yield* Effect.tryPromise({
       try: () => (options.copyFile ?? NodeFSP.copyFile)(file.source, file.target, 0),
@@ -485,6 +491,8 @@ interface RecordedSnapshot {
   readonly name: string;
   readonly dev: string;
   readonly ino: string;
+  /** Random, also written inside the directory: an inode the filesystem reuses does not match. */
+  readonly marker: string;
 }
 
 const readSnapshotRecord = (recordPath: string): ReadonlyArray<RecordedSnapshot> => {
@@ -498,7 +506,9 @@ const readSnapshotRecord = (recordPath: string): ReadonlyArray<RecordedSnapshot>
             NodePath.basename(entry.name) === entry.name &&
             entry.name.startsWith(SNAPSHOT_PREFIX) &&
             typeof entry.dev === "string" &&
-            typeof entry.ino === "string",
+            typeof entry.ino === "string" &&
+            typeof entry.marker === "string" &&
+            entry.marker.length > 0,
         )
       : [];
   } catch {
@@ -512,9 +522,10 @@ const writeSnapshotRecord = (recordPath: string, entries: ReadonlyArray<Recorded
     : NodeFS.writeFileSync(recordPath, JSON.stringify(entries), { mode: 0o600 });
 
 /**
- * A killed run leaves its snapshot. Only directories in the record are removed, and only while
- * still the very directory recorded: 0700, owned by this user and not a link. Runs under ownership,
- * so no other guard is using one.
+ * A killed run leaves its snapshot, or a V1 import's work directory with the published store's
+ * second name. Only directories in the record are removed, and only while still the very directory
+ * recorded: its marker, 0700, owned by this user and not a link. Runs under ownership, so no other
+ * guard is using one, and before the store is observed.
  */
 const removeAbandonedSnapshots = Effect.fn("DatabaseGuard.removeAbandonedSnapshots")(function* (
   directory: string,
@@ -531,7 +542,8 @@ const removeAbandonedSnapshots = Effect.fn("DatabaseGuard.removeAbandonedSnapsho
           String(stats.dev) === entry.dev &&
           String(stats.ino) === entry.ino &&
           (stats.mode & 0o777n) === 0o700n &&
-          (uid === undefined || stats.uid === BigInt(uid))
+          (uid === undefined || stats.uid === BigInt(uid)) &&
+          markerOf(candidate) === entry.marker
         ) {
           NodeFS.rmSync(candidate, { recursive: true, force: true });
         }
@@ -547,6 +559,13 @@ const removeAbandonedSnapshots = Effect.fn("DatabaseGuard.removeAbandonedSnapsho
     }
   });
 });
+
+const markerOf = (snapshotDirectory: string) => {
+  const marker = NodePath.join(snapshotDirectory, SNAPSHOT_MARKER);
+  return NodeFS.lstatSync(marker, { throwIfNoEntry: false })?.isFile()
+    ? NodeFS.readFileSync(marker, "utf8")
+    : undefined;
+};
 
 /** A private 0700 directory beside the store; an owner records it so a later start can remove it. */
 const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(function* <A, E, R>(
@@ -572,11 +591,19 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
   return yield* Effect.acquireUseRelease(
     fs.makeTempDirectory({ directory, prefix: SNAPSHOT_PREFIX }).pipe(
       Effect.tap((snapshotDirectory) => {
+        if (!record) {
+          return Effect.logInfo(`Private database snapshot at ${snapshotDirectory}`);
+        }
+        const marker = NodeCrypto.randomBytes(16).toString("hex");
+        NodeFS.writeFileSync(NodePath.join(snapshotDirectory, SNAPSHOT_MARKER), marker, {
+          flag: "wx",
+          mode: 0o600,
+        });
         const { dev, ino } = NodeFS.lstatSync(snapshotDirectory, { bigint: true });
         const name = NodePath.basename(snapshotDirectory);
         return updateRecord(snapshotDirectory, (entries) => [
           ...entries,
-          { name, dev: String(dev), ino: String(ino) },
+          { name, dev: String(dev), ino: String(ino), marker },
         ]);
       }),
     ),
@@ -716,8 +743,10 @@ const isGuardRefusal = Schema.is(DatabaseGuardRefusedError);
 export const checkStoreWithoutOwnership = (configuredPath: string, options: GuardOptions = {}) =>
   // Unowned, so it records nothing: a snapshot a crash leaves here stays until removed by hand.
   guardStore(configuredPath, ({ kind }) => Effect.succeed(kind), { ...options, owned: false }).pipe(
+    // The owner's writes change the files; spaced retries, under 4 s in all, let a burst pass.
     Effect.retry({
       times: 4,
+      schedule: Schedule.exponential("250 millis"),
       while: (error) => isGuardRefusal(error) && error.classification === "changed",
     }),
     Effect.withSpan("DatabaseGuard.checkStoreWithoutOwnership"),
@@ -740,8 +769,24 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
   const importV1 = Effect.gen(function* () {
     yield* recheck;
     if (legacy === null) return;
-    const published = yield* importLegacyDatabase(dbPath, legacy, (file) =>
-      requireCurrent(legacy.path, file, dbPath),
+    // A recorded directory, so a crash after the publish leaves nothing the next owner keeps.
+    const published = yield* withSnapshotDirectory(
+      NodePath.dirname(dbPath),
+      true,
+      (workDirectory) =>
+        importLegacyDatabase(
+          dbPath,
+          legacy,
+          (file) => requireCurrent(legacy.path, file, dbPath),
+          workDirectory,
+        ),
+    ).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.fail(
+            new V2DatabaseImportError({ sourcePath: legacy.path, destinationPath: dbPath, cause }),
+          ),
+      }),
     );
     // The store is now the published file, with nothing beside it, and only that may be opened.
     const now = yield* observe(dbPath);

@@ -101,14 +101,16 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
   const changeLocally = Effect.fn("RunningServer.changeLocally")(function* <E3>(
     ifServerRuns: (error: ServerOwnership.ServerAlreadyRunningError) => Effect.Effect<never, E3>,
   ) {
-    // This CLI's own database connection may already hold the lock.
+    // This CLI's own database connection may already hold the lock; the checks still apply.
     const alreadyHeld = ServerOwnership.lockHeldByThisProcess(serverRuntimeStatePath);
-    const ownership =
-      alreadyHeld ??
-      (yield* ServerOwnership.acquireServerOwnership(serverRuntimeStatePath).pipe(
-        Effect.provide(ProcessRunner.layer),
-        Effect.catchTags({ ServerAlreadyRunningError: ifServerRuns }),
-      ));
+    const ownership = yield* (
+      alreadyHeld === undefined
+        ? ServerOwnership.acquireServerOwnership(serverRuntimeStatePath)
+        : ServerOwnership.requireNoPreLockOwner(serverRuntimeStatePath).pipe(Effect.as(alreadyHeld))
+    ).pipe(
+      Effect.provide(ProcessRunner.layer),
+      Effect.catchTags({ ServerAlreadyRunningError: ifServerRuns }),
+    );
     const result = yield* locally.pipe(
       Effect.provideService(ServerOwnership.CurrentOwnership, ownership),
     );

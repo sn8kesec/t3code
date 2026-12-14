@@ -268,6 +268,31 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
 export const lockHeldByThisProcess = (statePath: string): HeldOwnership | undefined =>
   locksHeldByThisProcess.get(NodePath.dirname(statePath));
 
+/**
+ * Servers from before the ownership lock never take it, so holding it does not keep them out:
+ * refuses while one may still run, and returns the runtime record it read.
+ */
+export const requireNoPreLockOwner = Effect.fn("requireNoPreLockOwner")(function* (
+  statePath: string,
+) {
+  const stateDir = NodePath.dirname(statePath);
+  const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
+    Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
+  );
+  if (
+    Option.isSome(previous) &&
+    previous.value.ownerId === undefined &&
+    (yield* legacyOwnerIsLive(previous.value))
+  ) {
+    return yield* new ServerAlreadyRunningError({ stateDir });
+  }
+  const olderServiceHome = yield* olderBootServiceHome(stateDir);
+  if (olderServiceHome !== undefined) {
+    return yield* new OlderBootServiceError({ baseDir: olderServiceHome });
+  }
+  return previous;
+});
+
 /** Hold an exclusive lock on the state directory until the scope closes. */
 export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(function* (
   statePath: string,
@@ -290,16 +315,7 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     ),
   );
 
-  const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
-    Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
-  );
-  if (
-    Option.isSome(previous) &&
-    previous.value.ownerId === undefined &&
-    (yield* legacyOwnerIsLive(previous.value))
-  ) {
-    return yield* new ServerAlreadyRunningError({ stateDir });
-  }
+  const previous = yield* requireNoPreLockOwner(statePath);
   // Readers trust a record only while its owner-id lock is held; this one is before any check.
   yield* Effect.acquireRelease(
     openOwnershipLock(stateDir, ownerLockPath(stateDir, ownerId)),
@@ -315,10 +331,6 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
     yield* persistServerRuntimeState({ path: statePath, state: rest }).pipe(
       Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })),
     );
-  }
-  const olderServiceHome = yield* olderBootServiceHome(stateDir);
-  if (olderServiceHome !== undefined) {
-    return yield* new OlderBootServiceError({ baseDir: olderServiceHome });
   }
 
   yield* Effect.gen(function* () {
