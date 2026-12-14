@@ -1,6 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type AgentActivityFilter, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { RELAY_MINT_REQUEST_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -51,8 +51,8 @@ const withService = <A, E>(
     readonly failActivityRead?: boolean;
     readonly failHoldRead?: boolean;
     readonly failFilterWrite?: boolean;
-    /** Lets the first publish-switch write land and fails every later one, as a rollback would. */
-    readonly failActivityRestore?: boolean;
+    /** Fails the nth filter or switch write after the hold write fails, counting from 1. */
+    readonly failRollbackWrite?: number;
     readonly validateActivityFilter?: AgentAwarenessRelay.AgentAwarenessRelay["Service"]["validateActivityFilter"];
     readonly holdFirstRelayCall?: {
       readonly started: () => void;
@@ -65,6 +65,8 @@ const withService = <A, E>(
     readonly link: CloudLink.CloudLink["Service"];
     readonly stored: Map<string, Uint8Array>;
     readonly writes: Array<string>;
+    /** The stored switch and filter after every successful write. */
+    readonly history: Array<{ readonly publish: string | null; readonly filter: string | null }>;
     readonly catchUps: { count: number };
     readonly relayCalls: Array<boolean>;
     readonly connectCredentialRequests: Array<
@@ -83,7 +85,37 @@ const withService = <A, E>(
     ]);
     const relayCalls: Array<boolean> = [];
     const writes: Array<string> = [];
-    let activityWrites = 0;
+    const history: Array<{ readonly publish: string | null; readonly filter: string | null }> = [];
+    let rollbackWrites: number | null = null;
+    const record = (name: string) => {
+      writes.push(name);
+      const read = (key: string) => {
+        const bytes = stored.get(key);
+        return bytes === undefined ? null : decode(bytes);
+      };
+      history.push({
+        publish: read(PUBLISH_AGENT_ACTIVITY_SECRET),
+        filter: read(AGENT_ACTIVITY_FILTER_SECRET),
+      });
+    };
+    const failsDuringRollback = (name: string) => {
+      if (name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET && options.failHoldWrite) rollbackWrites = 0;
+      if (
+        rollbackWrites === null ||
+        (name !== PUBLISH_AGENT_ACTIVITY_SECRET && name !== AGENT_ACTIVITY_FILTER_SECRET)
+      ) {
+        return false;
+      }
+      rollbackWrites += 1;
+      return rollbackWrites === options.failRollbackWrite;
+    };
+    const persistFailure = (name: string) =>
+      Effect.fail(
+        new ServerSecretStore.SecretStorePersistError({
+          resource: name,
+          cause: new Error("read-only"),
+        }),
+      );
     const catchUps = { count: 0 };
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
@@ -119,25 +151,20 @@ const withService = <A, E>(
           (options.failHoldWrite && name === HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET) ||
           (options.failActivityWrite && name === PUBLISH_AGENT_ACTIVITY_SECRET) ||
           (options.failFilterWrite && name === AGENT_ACTIVITY_FILTER_SECRET) ||
-          (options.failActivityRestore &&
-            name === PUBLISH_AGENT_ACTIVITY_SECRET &&
-            ++activityWrites > 1)
-            ? Effect.fail(
-                new ServerSecretStore.SecretStorePersistError({
-                  resource: name,
-                  cause: new Error("read-only"),
-                }),
-              )
+          failsDuringRollback(name)
+            ? persistFailure(name)
             : Effect.sync(() => {
-                writes.push(name);
                 stored.set(name, value);
+                record(name);
               }),
         create: (name, value) => Effect.sync(() => void stored.set(name, value)),
         remove: (name) =>
-          Effect.sync(() => {
-            writes.push(name);
-            stored.delete(name);
-          }),
+          failsDuringRollback(name)
+            ? persistFailure(name)
+            : Effect.sync(() => {
+                stored.delete(name);
+                record(name);
+              }),
       }),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
@@ -181,6 +208,7 @@ const withService = <A, E>(
         link,
         stored,
         writes,
+        history,
         catchUps,
         relayCalls,
         connectCredentialRequests,
@@ -288,52 +316,85 @@ it.effect("keeps a restricted filter through unlink, and reads a corrupt one as 
   ),
 );
 
-it.effect.each([
-  { name: "the switch goes back before the filter", failActivityRestore: false },
-  { name: "the filter only narrows when the switch cannot go back", failActivityRestore: true },
-])("rolls back a failed save so that $name", ({ failActivityRestore }) =>
-  withService(
-    { failHoldWrite: true, failActivityRestore },
-    ({ preferences, link, stored, writes }) =>
-      Effect.gen(function* () {
-        // A Chief-only host asks to publish everything, and the webhook save fails.
-        yield* preferences.update({ agentActivityFilter: chiefOnly });
-        writes.length = 0;
-        yield* preferences
-          .update({
-            publishAgentActivity: true,
-            holdWebhooksWhileOffline: true,
-            agentActivityFilter: { mode: "all" },
-          })
-          .pipe(Effect.flip);
-        assert.deepEqual(writes, [
-          AGENT_ACTIVITY_FILTER_SECRET,
-          PUBLISH_AGENT_ACTIVITY_SECRET,
-          ...(failActivityRestore ? [] : [PUBLISH_AGENT_ACTIVITY_SECRET]),
-          AGENT_ACTIVITY_FILTER_SECRET,
-        ]);
-        assert.deepEqual((yield* link.linkState()).agentActivityFilter, chiefOnly);
-        assert.equal(
-          decode(stored.get(PUBLISH_AGENT_ACTIVITY_SECRET)),
-          failActivityRestore ? "true" : "false",
-        );
-      }),
-  ),
-);
+const threadUniverse = ["chief", "worker"];
+const publishedThreads = (state: {
+  readonly publish: string | null;
+  readonly filter: string | null;
+}): ReadonlyArray<string> => {
+  if (state.publish !== "true") return [];
+  const filter =
+    state.filter === null
+      ? ({ mode: "all" } as const)
+      : (JSON.parse(state.filter) as { filter: AgentActivityFilter }).filter;
+  if (filter.mode === "all") return threadUniverse;
+  if (filter.mode === "none") return [];
+  return filter.threads.map((thread) => thread.threadId);
+};
 
-it.effect("keeps a narrower new filter when the switch cannot go back", () =>
-  withService({ failHoldWrite: true, failActivityRestore: true }, ({ preferences, link }) =>
-    Effect.gen(function* () {
-      yield* preferences
-        .update({
-          publishAgentActivity: true,
-          holdWebhooksWhileOffline: true,
-          agentActivityFilter: chiefOnly,
-        })
-        .pipe(Effect.flip);
-      assert.deepEqual((yield* link.linkState()).agentActivityFilter, chiefOnly);
-    }),
+const rollbackDirections = [
+  {
+    direction: "off to on",
+    previous: { publish: false, filter: { mode: "all" } as AgentActivityFilter },
+    requested: { publish: true, filter: chiefOnly as AgentActivityFilter },
+  },
+  {
+    direction: "on to off",
+    previous: { publish: true, filter: chiefOnly as AgentActivityFilter },
+    requested: { publish: false, filter: { mode: "all" } as AgentActivityFilter },
+  },
+];
+
+it.effect.each(
+  rollbackDirections.flatMap((direction) =>
+    [undefined, 1, 2, 3].map((failRollbackWrite) => ({
+      ...direction,
+      failRollbackWrite,
+      step: failRollbackWrite ?? "none",
+    })),
   ),
+)(
+  "never publishes beyond both settings when a save from $direction fails (failing rollback write: $step)",
+  ({ previous, requested, failRollbackWrite }) =>
+    withService(
+      { failHoldWrite: true, ...(failRollbackWrite === undefined ? {} : { failRollbackWrite }) },
+      ({ preferences, link, history }) =>
+        Effect.gen(function* () {
+          yield* preferences.update({
+            publishAgentActivity: previous.publish,
+            agentActivityFilter: previous.filter,
+          });
+          history.length = 0;
+          const allowedBefore = publishedThreads({
+            publish: String(previous.publish),
+            filter: JSON.stringify({ version: 1, filter: previous.filter }),
+          });
+          const allowedAfter = publishedThreads({
+            publish: String(requested.publish),
+            filter: JSON.stringify({ version: 1, filter: requested.filter }),
+          });
+          yield* preferences
+            .update({
+              publishAgentActivity: requested.publish,
+              holdWebhooksWhileOffline: true,
+              agentActivityFilter: requested.filter,
+            })
+            .pipe(Effect.flip);
+          assert.isNotEmpty(history);
+          for (const state of history) {
+            const published = publishedThreads(state);
+            assert.isTrue(
+              published.every((id) => allowedBefore.includes(id)) ||
+                published.every((id) => allowedAfter.includes(id)),
+              `published ${published.join(",")} from ${JSON.stringify(state)}`,
+            );
+          }
+          if (failRollbackWrite === undefined) {
+            const state = yield* link.linkState();
+            assert.equal(state.publishAgentActivity, previous.publish);
+            assert.deepEqual(state.agentActivityFilter, previous.filter);
+          }
+        }),
+    ),
 );
 
 it.effect("tells the relay before saving the hold setting locally", () =>

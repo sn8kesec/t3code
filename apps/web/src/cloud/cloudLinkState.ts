@@ -67,6 +67,7 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
     data: result._tag === "Failure" ? null : AsyncResult.getOrElse(result, () => null),
     error,
     isPending: result.waiting,
+    updatedAt: result._tag === "Success" ? result.timestamp : 0,
     refresh,
     target,
   };

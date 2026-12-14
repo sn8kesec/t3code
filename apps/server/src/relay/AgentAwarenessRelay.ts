@@ -673,16 +673,17 @@ export const make = Effect.gen(function* () {
         jti: yield* random.uuidV4(),
       }).pipe(Effect.provideService(EnvironmentSigningKey, signingKey));
 
-      // The filter can change while the payload is built or tracked; only removals bypass it.
-      // Tracking comes first so a send that may land is always recorded, and the last check
-      // runs after it, with nothing between it and the send.
+      // The switch and filter can change while the payload is built or tracked; only removals
+      // bypass them. Tracking comes first so a send that may land is always recorded, and the
+      // last check runs after it, with nothing between it and the send.
       if (input.state !== null) {
-        const excluded = Effect.map(
-          readActivityFilter,
-          (filter) => !agentActivityFilterIncludes(filter, environmentId, threadId),
-        );
+        const excluded = Effect.gen(function* () {
+          if (!(yield* readPublishAgentActivityEnabled)) return true;
+          const filter = yield* readActivityFilter;
+          return !agentActivityFilterIncludes(filter, environmentId, threadId);
+        });
         const dropped = Effect.logDebug(
-          "agent activity publish dropped; thread excluded by filter",
+          "agent activity publish dropped; publication disabled or thread excluded by filter",
           { threadId },
         ).pipe(Effect.as(false));
         if (yield* excluded) return yield* dropped;

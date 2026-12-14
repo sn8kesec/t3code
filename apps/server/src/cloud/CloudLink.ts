@@ -1438,36 +1438,48 @@ const make = Effect.gen(function* () {
           Effect.as(true),
           Effect.catch((cause) => rollbackFailed(cause).pipe(Effect.as(false))),
         );
-      // The switch goes back first, so an older, wider filter never applies while publishing is
-      // still on. If the switch cannot go back, the filter only ever narrows.
+      // Publishing may be on at any step, so the filter narrows before the switch moves and only
+      // widens after it, in both directions. Every intermediate state publishes no thread that
+      // neither the previous nor the requested settings would.
+      const narrowest =
+        filter === undefined
+          ? undefined
+          : encodeStoredAgentActivityFilter(
+              narrowestAgentActivityFilter(decodeAgentActivityFilter(previousFilter), filter),
+            );
       const rollBack = Effect.gen(function* () {
+        if (narrowest !== undefined) {
+          const narrowed = yield* secrets.set(AGENT_ACTIVITY_FILTER_SECRET, narrowest).pipe(
+            Effect.as(true),
+            Effect.catch((cause) => rollbackFailed(cause).pipe(Effect.as(false))),
+          );
+          if (!narrowed) return;
+        }
         const switchRestored =
           input.publishAgentActivity === undefined ||
           (yield* restore(PUBLISH_AGENT_ACTIVITY_SECRET, previousActivity));
-        if (filter === undefined) return;
-        if (switchRestored) {
+        if (narrowest !== undefined && switchRestored) {
           yield* restore(AGENT_ACTIVITY_FILTER_SECRET, previousFilter);
-          return;
         }
-        yield* secrets
-          .set(
-            AGENT_ACTIVITY_FILTER_SECRET,
-            encodeStoredAgentActivityFilter(
-              narrowestAgentActivityFilter(decodeAgentActivityFilter(previousFilter), filter),
-            ),
-          )
-          .pipe(Effect.catch(rollbackFailed));
       });
-      // The filter lands first so no later step can publish under the old, wider filter.
-      if (filter !== undefined) {
+      if (narrowest !== undefined) {
         yield* secrets
-          .set(AGENT_ACTIVITY_FILTER_SECRET, encodeStoredAgentActivityFilter(filter))
+          .set(AGENT_ACTIVITY_FILTER_SECRET, narrowest)
           .pipe(Effect.catch(internalError("persist-preferences")));
       }
       if (input.publishAgentActivity !== undefined) {
         yield* savePreference(PUBLISH_AGENT_ACTIVITY_SECRET, input.publishAgentActivity).pipe(
           Effect.tapError(() => rollBack),
         );
+      }
+      if (filter !== undefined && narrowest !== undefined) {
+        const requested = encodeStoredAgentActivityFilter(filter);
+        if (bytesToString(requested) !== bytesToString(narrowest)) {
+          yield* secrets.set(AGENT_ACTIVITY_FILTER_SECRET, requested).pipe(
+            Effect.catch(internalError("persist-preferences")),
+            Effect.tapError(() => rollBack),
+          );
+        }
       }
       if (input.holdWebhooksWhileOffline !== undefined) {
         const next = input.holdWebhooksWhileOffline;

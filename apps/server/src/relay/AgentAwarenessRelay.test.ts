@@ -1642,6 +1642,25 @@ describe("agent activity filter", () => {
     }),
   );
 
+  it.effect("rechecks the publish switch after recording the thread and before sending", () =>
+    Effect.gen(function* () {
+      const recording = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        onSecretWrite: (name) =>
+          name === AGENT_ACTIVITY_PUBLISHED_THREADS_SECRET
+            ? Deferred.succeed(recording, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            : Effect.void,
+      });
+      const publishing = yield* relay.publishThread(THREAD_ID).pipe(Effect.forkChild);
+      yield* Deferred.await(recording);
+      yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, new TextEncoder().encode("false"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(publishing);
+      assert.deepEqual(publications, []);
+    }),
+  );
+
   it.effect("removes selected threads archived or deleted before a restart", () =>
     Effect.gen(function* () {
       const shells = yield* twoRunningThreads();

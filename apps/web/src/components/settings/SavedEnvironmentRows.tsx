@@ -65,6 +65,10 @@ import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 import { AgentActivityFilterControl } from "../cloud/AgentActivityFilterControl";
+import {
+  pendingAgentActivityFilter,
+  type SavedAgentActivityFilter,
+} from "../../cloud/pendingAgentActivityFilter";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { readEnvironmentScope } from "~/state/session";
@@ -678,15 +682,9 @@ function ConfiguredCloudLinkRow({
   const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
-  // Shown until the link state reloads, so a second edit builds on the saved filter.
-  const [savedAgentActivityFilter, setSavedAgentActivityFilter] = useState<{
-    readonly filter: AgentActivityFilter;
-    readonly over: AgentActivityFilter | undefined;
-  } | null>(null);
-  const shownAgentActivityFilter =
-    savedAgentActivityFilter !== null && savedAgentActivityFilter.over === agentActivityFilter
-      ? savedAgentActivityFilter.filter
-      : null;
+  const [savedAgentActivityFilter, setSavedAgentActivityFilter] =
+    useState<SavedAgentActivityFilter | null>(null);
+  const pendingFilter = pendingAgentActivityFilter(savedAgentActivityFilter, cloudLinkState);
 
   const disabledReason = canManageRelay
     ? null
@@ -786,7 +784,7 @@ function ConfiguredCloudLinkRow({
 
   const updateAgentActivityFilter = async (filter: AgentActivityFilter) => {
     setIsUpdatingPreference(true);
-    setSavedAgentActivityFilter({ filter, over: agentActivityFilter });
+    setSavedAgentActivityFilter({ filter, readBefore: cloudLinkState.updatedAt });
     const ok = await saveAgentActivityFilter(filter);
     if (!ok) setSavedAgentActivityFilter(null);
     setIsUpdatingPreference(false);
@@ -903,8 +901,10 @@ function ConfiguredCloudLinkRow({
           {agentActivityFilter === undefined ? null : (
             <AgentActivityFilterControl
               environmentId={environmentId}
-              value={shownAgentActivityFilter ?? agentActivityFilter}
-              disabled={!canManageRelay || cloudLinkState.data === null || isBusy}
+              value={pendingFilter ?? agentActivityFilter}
+              disabled={
+                !canManageRelay || cloudLinkState.data === null || isBusy || pendingFilter !== null
+              }
               onChange={(filter) => void updateAgentActivityFilter(filter)}
             />
           )}
