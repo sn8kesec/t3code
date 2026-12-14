@@ -24,24 +24,6 @@ function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" |
   return valid ? legacy.id : "invalid";
 }
 
-/** The history as startup's preview reconciliation leaves it, or null when startup rejects it. */
-export function reconciledV2PreviewHistory(
-  history: ReadonlyArray<MigrationRow>,
-): ReadonlyArray<MigrationRow> | null {
-  const previewId = v2PreviewId(history);
-  if (previewId === undefined) return history;
-  if (previewId === "invalid") return null;
-  return [
-    ...history.filter((row) => row.id < 53),
-    { id: 53, name: "PullRequestFilesViewed" },
-    { id: 54, name: "ProjectionThreadsAutoSettleDisabledAt" },
-    { id: 55, name: "OrchestrationV2" },
-    ...(history.some((row) => row.id === 55)
-      ? [{ id: 56, name: "RemoveRedundantProjectionIndexes" }]
-      : []),
-  ];
-}
-
 export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigration")(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql.withTransaction(
