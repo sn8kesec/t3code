@@ -3,13 +3,13 @@ import {
   IsoDateTime,
   ModelSelection,
   type OrchestrationProjectShell,
+  OrchestrationProjectShellLead,
   type ProjectAssociationStatus,
   StoredProjectIcon,
   ProjectId,
   ProjectScript,
   ProjectTrackedFolders,
   ThreadEnvMode,
-  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -68,13 +68,9 @@ const ProjectDbRow = Schema.Struct({
 
 const ProjectShellDbRow = Schema.Struct({
   ...ProjectDbRow.fields,
-  leadThreadId: Schema.NullOr(ThreadId),
-  leadRevision: Schema.NullOr(Schema.Number),
+  lead: Schema.NullOr(Schema.fromJsonString(OrchestrationProjectShellLead)),
 });
-type ProjectShellRow = ProjectRow & {
-  readonly leadThreadId: ThreadId | null;
-  readonly leadRevision: number | null;
-};
+type ProjectShellRow = ProjectRow & { readonly lead: OrchestrationProjectShellLead | null };
 
 function toShell(
   row: ProjectShellRow,
@@ -96,10 +92,7 @@ function toShell(
     trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
-    lead:
-      row.leadThreadId === null
-        ? null
-        : { threadId: row.leadThreadId, revision: row.leadRevision ?? 0 },
+    lead: row.lead,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -189,7 +182,9 @@ export const make = Effect.gen(function* () {
     Result: ProjectShellDbRow,
     execute: (request) => sql`
       SELECT ${projectColumns},
-        lead.lead_thread_id AS "leadThreadId", lead.revision AS "leadRevision"
+        CASE WHEN lead.lead_thread_id IS NOT NULL THEN json_object(
+          'threadId', lead.lead_thread_id, 'revision', lead.revision
+        ) END AS "lead"
       FROM projection_projects project
       LEFT JOIN project_leads lead ON lead.project_id = project.project_id
       ${projectFilter(request)}

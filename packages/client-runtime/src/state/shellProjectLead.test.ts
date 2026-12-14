@@ -15,6 +15,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { RpcClientError } from "effect/rpc";
+import * as Socket from "effect/socket/Socket";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -53,6 +55,9 @@ const PREPARED: PreparedConnection = {
   target: TARGET,
 };
 const lead = (id: string, revision = 1) => ({ threadId: ThreadId.make(id), revision });
+const UNKNOWN = { _tag: "Unknown" };
+const NONE = { _tag: "None" };
+const leadOf = (id: string) => ({ _tag: "Lead", threadId: ThreadId.make(id) });
 const withLead = (value: OrchestrationProjectShell["lead"]): OrchestrationProjectShell => ({
   ...v2Project,
   lead: value,
@@ -86,14 +91,17 @@ const makeShell = Effect.fn("test.makeProjectLeadShell")(function* (
   yield* TestClock.setTime(NOW);
   const subscriptions = yield* Queue.unbounded<{
     readonly input: unknown;
-    readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+    readonly events: Queue.Queue<OrchestrationV2ShellStreamItem, RpcClientError.RpcClientError>;
   }>();
   const httpLoads = yield* Ref.make(0);
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+          const events = yield* Queue.unbounded<
+            OrchestrationV2ShellStreamItem,
+            RpcClientError.RpcClientError
+          >();
           yield* Queue.offer(subscriptions, { input, events });
           return Stream.fromQueue(events);
         }),
@@ -177,7 +185,7 @@ describe("project Lead signal", () => {
     Effect.gen(function* () {
       const h = yield* makeShell(lead("cached-lead"), v2ShellSnapshot);
       // A value seen on an earlier connection is not trusted.
-      expect(yield* h.current).toBe("unknown");
+      expect(yield* h.current).toEqual(UNKNOWN);
 
       const resume = yield* Queue.take(h.subscriptions);
       expect(resume.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
@@ -186,9 +194,9 @@ describe("project Lead signal", () => {
         sequence: CACHED_SEQUENCE + 1,
         project: withLead(lead("replayed-lead", 2)),
       });
-      expect(yield* h.leadAt(CACHED_SEQUENCE + 1)).toBe("unknown");
+      expect(yield* h.leadAt(CACHED_SEQUENCE + 1)).toEqual(UNKNOWN);
       yield* Queue.offer(resume.events, { kind: "synchronized" });
-      expect(yield* h.liveLead).toBe("replayed-lead");
+      expect(yield* h.liveLead).toEqual(leadOf("replayed-lead"));
 
       // A -> B while live: the client reports B, never A.
       yield* Queue.offer(resume.events, {
@@ -196,13 +204,13 @@ describe("project Lead signal", () => {
         sequence: CACHED_SEQUENCE + 2,
         project: withLead(lead("live-lead", 3)),
       });
-      expect(yield* h.leadAt(CACHED_SEQUENCE + 2)).toBe("live-lead");
+      expect(yield* h.leadAt(CACHED_SEQUENCE + 2)).toEqual(leadOf("live-lead"));
       yield* Queue.offer(resume.events, {
         kind: "project.updated",
         sequence: CACHED_SEQUENCE + 3,
         project: withLead(null),
       });
-      expect(yield* h.leadAt(CACHED_SEQUENCE + 3)).toBeNull();
+      expect(yield* h.leadAt(CACHED_SEQUENCE + 3)).toEqual(NONE);
       expect(yield* Ref.get(h.httpLoads)).toBe(0);
     }),
   );
@@ -212,7 +220,7 @@ describe("project Lead signal", () => {
       const h = yield* makeShell(lead("lead-a"), v2ShellSnapshot);
       const first = yield* Queue.take(h.subscriptions);
       yield* Queue.offer(first.events, { kind: "synchronized" });
-      expect(yield* h.liveLead).toBe("lead-a");
+      expect(yield* h.liveLead).toEqual(leadOf("lead-a"));
 
       yield* h.reconnect;
       const resume = yield* Queue.take(h.subscriptions);
@@ -220,16 +228,52 @@ describe("project Lead signal", () => {
         afterSequence: CACHED_SEQUENCE,
         httpSnapshotFallback: true,
       });
-      expect(yield* h.current).toBe("unknown");
+      expect(yield* h.current).toEqual(UNKNOWN);
       // The reassignment made while disconnected arrives through replay.
       yield* Queue.offer(resume.events, {
         kind: "project.updated",
         sequence: CACHED_SEQUENCE + 1,
         project: withLead(lead("lead-b", 2)),
       });
-      expect(yield* h.leadAt(CACHED_SEQUENCE + 1)).toBe("unknown");
+      expect(yield* h.leadAt(CACHED_SEQUENCE + 1)).toEqual(UNKNOWN);
       yield* Queue.offer(resume.events, { kind: "synchronized" });
-      expect(yield* h.liveLead).toBe("lead-b");
+      expect(yield* h.liveLead).toEqual(leadOf("lead-b"));
+    }),
+  );
+
+  it.effect("is unknown while a dropped stream waits to resubscribe on the same session", () =>
+    Effect.gen(function* () {
+      const h = yield* makeShell(lead("lead-a"), v2ShellSnapshot);
+      const first = yield* Queue.take(h.subscriptions);
+      yield* Queue.offer(first.events, { kind: "synchronized" });
+      expect(yield* h.liveLead).toEqual(leadOf("lead-a"));
+
+      // The socket stays up, so the same session retries this stream after a backoff.
+      yield* Queue.fail(
+        first.events,
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+      const dropped = yield* SubscriptionRef.changes(h.shellState).pipe(
+        Stream.filter((state) => state.status !== "live"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(projectLeadFromShellState(dropped, v2Project.id)).toEqual(UNKNOWN);
+      expect(yield* Queue.size(h.subscriptions)).toBe(0);
+
+      yield* TestClock.adjust("5 seconds");
+      const retry = yield* Queue.take(h.subscriptions);
+      expect(retry.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+      expect(yield* h.current).toEqual(UNKNOWN);
+      yield* Queue.offer(retry.events, {
+        kind: "project.updated",
+        sequence: CACHED_SEQUENCE + 1,
+        project: withLead(lead("lead-b", 2)),
+      });
+      expect(yield* h.leadAt(CACHED_SEQUENCE + 1)).toEqual(UNKNOWN);
+      yield* Queue.offer(retry.events, { kind: "synchronized" });
+      expect(yield* h.liveLead).toEqual(leadOf("lead-b"));
+      expect(yield* Ref.get(h.httpLoads)).toBe(0);
     }),
   );
 
@@ -245,9 +289,9 @@ describe("project Lead signal", () => {
       const reload = yield* Queue.take(h.subscriptions);
       expect(reload.input).toMatchObject({ afterSequence: httpSequence });
       expect(yield* Ref.get(h.httpLoads)).toBe(1);
-      expect(yield* h.leadAt(httpSequence)).toBe("unknown");
+      expect(yield* h.leadAt(httpSequence)).toEqual(UNKNOWN);
       yield* Queue.offer(reload.events, { kind: "synchronized" });
-      expect(yield* h.liveLead).toBe("http-lead");
+      expect(yield* h.liveLead).toEqual(leadOf("http-lead"));
     }),
   );
 
@@ -263,9 +307,9 @@ describe("project Lead signal", () => {
         kind: "snapshot",
         snapshot: shellWith(30, withLead(lead("socket-lead", 4))),
       });
-      expect(yield* h.leadAt(30)).toBe("unknown");
+      expect(yield* h.leadAt(30)).toEqual(UNKNOWN);
       yield* Queue.offer(reload.events, { kind: "synchronized" });
-      expect(yield* h.liveLead).toBe("socket-lead");
+      expect(yield* h.liveLead).toEqual(leadOf("socket-lead"));
     }),
   );
 
@@ -275,9 +319,13 @@ describe("project Lead signal", () => {
       status: "live",
       snapshot: Option.some(shellWith(1, project)),
     });
-    expect(projectLeadFromShellState(live(withLead(null)), v2Project.id)).toBeNull();
-    expect(projectLeadFromShellState(live(v2Project), v2Project.id)).toBe("unknown");
-    expect(projectLeadFromShellState(EMPTY_SHELL_STATE, v2Project.id)).toBe("unknown");
+    expect(projectLeadFromShellState(live(withLead(null)), v2Project.id)).toEqual(NONE);
+    expect(projectLeadFromShellState(live(v2Project), v2Project.id)).toEqual(UNKNOWN);
+    expect(projectLeadFromShellState(EMPTY_SHELL_STATE, v2Project.id)).toEqual(UNKNOWN);
+    // A thread ID cannot collide with either answer.
+    for (const id of ["unknown", "None", "Unknown"]) {
+      expect(projectLeadFromShellState(live(withLead(lead(id))), v2Project.id)).toEqual(leadOf(id));
+    }
   });
 
   it("keeps the same project ID in two environments apart", () => {
@@ -297,13 +345,21 @@ describe("project Lead signal", () => {
     const registry = AtomRegistry.make();
     const read = (environmentId: EnvironmentId) =>
       registry.get(leadAtom(projectKey({ environmentId, projectId: v2Project.id })));
-    expect(read(home)).toBe("home-lead");
-    expect(read(linked)).toBe("linked-lead");
+    const homeLead = read(home);
+    expect(homeLead).toEqual(leadOf("home-lead"));
+    expect(read(linked)).toEqual(leadOf("linked-lead"));
     registry.set(states.get(linked)!, {
       ...registry.get(states.get(linked)!),
       snapshot: Option.some(shellWith(2, withLead(lead("replacement", 2)))),
     });
-    expect(read(home)).toBe("home-lead");
-    expect(read(linked)).toBe("replacement");
+    expect(read(home)).toBe(homeLead);
+    expect(read(linked)).toEqual(leadOf("replacement"));
+    // A push that leaves the Lead alone keeps the same object for readers.
+    const replaced = read(linked);
+    registry.set(states.get(linked)!, {
+      ...registry.get(states.get(linked)!),
+      snapshot: Option.some(shellWith(3, withLead(lead("replacement", 2)))),
+    });
+    expect(read(linked)).toBe(replaced);
   });
 });

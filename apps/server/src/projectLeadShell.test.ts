@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthOrchestrationReadScope,
   CommandId,
+  EnvironmentId,
   EventId,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2AppThread,
@@ -17,11 +18,13 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import * as ServerConfig from "./config.ts";
@@ -167,6 +170,7 @@ const bindLead = (projectId: ProjectId) =>
     service.ensureLead({ projectId, resolveModel: () => Effect.succeed({ selection }) }),
   );
 
+let commits = 0;
 const commit = (
   commandType: string,
   thread: OrchestrationV2AppThread,
@@ -175,9 +179,7 @@ const commit = (
 ) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
-    const commandId = CommandId.make(
-      `${commandType}:${thread.id}:${events.length}:${Math.random()}`,
-    );
+    const commandId = CommandId.make(`${commandType}:${thread.id}:${events.length}:${++commits}`);
     return yield* sink.commitCommand({
       commandId,
       commandType,
@@ -344,7 +346,8 @@ it.layer(layer)("project Lead on the shell stream", (it) => {
       const method = ORCHESTRATION_V2_WS_METHODS.subscribeShell;
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
-          (tag): tag is Exclude<typeof tag, typeof method> => tag !== method,
+          (tag): tag is Exclude<keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES, typeof method> =>
+            tag !== method,
         ),
       );
       const firstItem = (scopes: ReadonlyArray<typeof AuthOrchestrationReadScope>) =>
@@ -369,6 +372,62 @@ it.layer(layer)("project Lead on the shell stream", (it) => {
         _tag: "EnvironmentAuthorizationError",
         requiredPermission: AuthOrchestrationReadScope,
       });
+    }),
+  );
+
+  it.effect("rolls a Lead change back when its project event cannot be written", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ProjectService.ProjectService;
+      const projectId = yield* createProject("lead-rollback");
+      const refuseLeadEvents = sql`
+        CREATE TRIGGER refuse_lead_events BEFORE INSERT ON orchestration_events
+        WHEN NEW.event_id LIKE 'project-lead:%'
+        BEGIN SELECT RAISE(ABORT, 'lead event refused'); END
+      `;
+      const allowLeadEvents = sql`DROP TRIGGER IF EXISTS refuse_lead_events`.pipe(Effect.orDie);
+      const refused = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        refuseLeadEvents.pipe(
+          Effect.andThen(effect),
+          Effect.exit,
+          Effect.ensuring(allowLeadEvents),
+        );
+
+      const unbound = yield* service.getLead(projectId);
+      assert.isTrue(Exit.isFailure(yield* refused(bindLead(projectId))));
+      assert.deepEqual(yield* service.getLead(projectId), unbound);
+      assert.deepEqual(
+        yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads WHERE project_id = ${projectId}`,
+        [],
+      );
+
+      const bound = yield* bindLead(projectId);
+      const suppress = service.decideLead({
+        projectId,
+        revision: bound.revision,
+        decision: { type: "suppress" },
+      });
+      assert.isTrue(Exit.isFailure(yield* refused(suppress)));
+      assert.deepEqual(yield* service.getLead(projectId), bound);
+    }),
+  );
+
+  it.effect("clears a member's Lead on the shell through its association event", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const projectId = yield* createProject("lead-member");
+      const lead = yield* bindLead(projectId);
+      const before = yield* cursor;
+      const member = { environmentId: EnvironmentId.make("member-host"), projectId };
+      yield* service.changeAssociation(member.environmentId, {
+        requestId: CommandId.make("lead-member:attach"),
+        home: { environmentId: EnvironmentId.make("home-host"), projectId: ProjectId.make("home") },
+        member,
+        action: "attach",
+        leadRevision: lead.revision,
+      });
+      assert.deepEqual(leadUpdates(yield* synchronize(before), projectId), [null]);
+      assert.isNull(snapshotLead(yield* synchronize(), projectId));
     }),
   );
 
@@ -397,19 +456,24 @@ it.live("delivers a Lead change to a live subscriber", () =>
       afterSequence: yield* cursor,
       requestCompletionMarker: true,
     }).pipe(withThreadShells);
-    const received = yield* stream.pipe(
-      Stream.filter((item) => item.kind === "project.updated" && item.project.id === projectId),
-      Stream.take(1),
-      Stream.runCollect,
+    const items = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+    yield* stream.pipe(
+      Stream.runForEach((item) => Queue.offer(items, item)),
       Effect.forkScoped,
     );
+    const next = (accept: (item: OrchestrationV2ShellStreamItem) => boolean) =>
+      Queue.take(items).pipe(Effect.repeat({ until: accept }), Effect.timeout("10 seconds"));
+    // Changed only after the subscriber has caught up, so it arrives on the live tail.
+    yield* next((item) => item.kind === "synchronized");
     const service = yield* ProjectService.ProjectService;
     yield* service.decideLead({
       projectId,
       revision: lead.revision,
       decision: { type: "suppress" },
     });
-    const items = Array.from(yield* Fiber.join(received).pipe(Effect.timeout("10 seconds")));
-    assert.deepEqual(leadUpdates(items, projectId), [null]);
+    const update = yield* next(
+      (item) => item.kind === "project.updated" && item.project.id === projectId,
+    );
+    assert.deepEqual(leadUpdates([update], projectId), [null]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

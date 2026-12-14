@@ -48,7 +48,7 @@ export const OrchestrationProjectShell = Schema.Struct({
   pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   // Null means no Lead. Absent means the server does not publish Leads, so clients must not
-  // read it as "no Lead".
+  // read it as "no Lead". A new Lead's thread.created can arrive one batch before this names it.
   lead: Schema.optional(Schema.NullOr(OrchestrationProjectShellLead)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
