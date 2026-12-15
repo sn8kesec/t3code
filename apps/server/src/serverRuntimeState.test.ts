@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Injects a real file replacement during the native SQLite transaction.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 
@@ -6,7 +7,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -194,6 +197,122 @@ describe("server ownership", () => {
       assert.isFalse(yield* fs.exists(statePath));
       yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
     }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  it.effect("publishes and records a database only once the start has claimed ownership", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-claim-" });
+      const statePath = path.join(root, "server-runtime.json");
+      const state = yield* makeState;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const owner = yield* ServerOwnership.lockServerOwnership(statePath);
+          const record = {
+            path: path.join(root, "statev2.sqlite"),
+            dev: "1",
+            ino: "1",
+            manifestDigest: "digest",
+            migrationHead: 1,
+          };
+          for (const early of [owner.publish(state), owner.recordValidatedDatabase(record)]) {
+            const exit = yield* Effect.exit(early);
+            assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause));
+          }
+          assert.isFalse(yield* fs.exists(statePath));
+          yield* owner.claim;
+          yield* owner.publish(state);
+          yield* owner.recordValidatedDatabase(record);
+          const written: unknown = JSON.parse(yield* fs.readFileString(statePath));
+          assert.deepInclude(written, { validatedDatabase: record });
+        }),
+      );
+    }).pipe(Effect.provide(layerOwnership)),
+  );
+
+  describe.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "beside a build that keeps its lock journal on disk",
+    () => {
+      // What builds before the in-memory journal ran: an exclusive transaction in rollback mode.
+      const LEGACY_LOCK = `const db = new (require("node:sqlite").DatabaseSync)(process.argv[1], { timeout: 0 });
+        try { db.exec("PRAGMA busy_timeout = 250; BEGIN EXCLUSIVE;"); console.log("held"); }
+        catch (error) { console.log(error.errcode === 5 ? "busy" : String(error)); process.exit(); }
+        process.stdin.resume();`;
+
+      it.effect("is refused while that build holds the lock, then starts once it is gone", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-legacy-" });
+          const statePath = path.join(root, "server-runtime.json");
+          const lockPath = path.join(root, "server-owner.sqlite");
+          const legacy = NodeChildProcess.spawn(
+            process.execPath,
+            ["--no-warnings", "-e", LEGACY_LOCK, lockPath],
+            { stdio: ["pipe", "pipe", "inherit"] },
+          );
+          const exited = new Promise<void>((resolve) => legacy.once("exit", () => resolve()));
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() => {
+              legacy.kill("SIGKILL");
+              return exited;
+            }),
+          );
+          const first = yield* Effect.promise(
+            () =>
+              new Promise<string>((resolve) => {
+                let output = "";
+                legacy.stdout.on("data", (chunk) => {
+                  output += chunk;
+                  if (output.includes("\n")) resolve(output.trim());
+                });
+              }),
+          );
+          assert.equal(first, "held");
+
+          const refused = yield* Effect.flip(
+            Effect.scoped(ServerOwnership.acquireServerOwnership(statePath)),
+          );
+          assert.equal(refused._tag, "ServerAlreadyRunningError");
+          assert.isFalse(yield* fs.exists(statePath));
+
+          legacy.kill("SIGKILL");
+          yield* Effect.promise(() => exited);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* ServerOwnership.acquireServerOwnership(statePath);
+              assert.deepEqual(
+                NodeFS.readdirSync(root).filter((entry) => entry.startsWith("server-owner.sqlite")),
+                ["server-owner.sqlite"],
+              );
+            }),
+          );
+        }).pipe(Effect.provide(layerOwnership)),
+      );
+
+      it.effect("keeps that build out while this one holds the lock", () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-legacy-" });
+          const statePath = path.join(root, "server-runtime.json");
+          const lockPath = path.join(root, "server-owner.sqlite");
+          const legacyAttempt = () =>
+            NodeChildProcess.execFileSync(
+              process.execPath,
+              ["--no-warnings", "-e", LEGACY_LOCK.replace("process.stdin.resume();", ""), lockPath],
+              { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+            ).trim();
+          yield* Effect.scoped(
+            ServerOwnership.acquireServerOwnership(statePath).pipe(
+              Effect.andThen(Effect.sync(() => assert.equal(legacyAttempt(), "busy"))),
+            ),
+          );
+          assert.equal(legacyAttempt(), "held");
+        }).pipe(Effect.provide(layerOwnership)),
+      );
+    },
   );
 
   describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("lock file checks", () => {

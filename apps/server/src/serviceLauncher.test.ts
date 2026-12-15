@@ -1328,6 +1328,51 @@ setInterval(() => {}, 1_000);
     }),
   );
 
+  it.effect("probes the T3 home's lock and its own without a journal beside either", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-journal-" });
+      const stateDir = path.join(root, "userdata");
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      const launcherLock = serviceLauncherLockPath(root);
+      yield* fs.makeDirectory(path.dirname(launcherLock), { recursive: true });
+      yield* fs.writeFileString(launcherLock, "");
+      const locks = [path.join(stateDir, "server-owner.sqlite"), launcherLock];
+      // What sits beside each lock while its exclusive transaction holds it.
+      const held: Array<ReadonlyArray<string>> = [];
+      const exec = NodeSqlite.DatabaseSync.prototype.exec;
+      const spy = vi.spyOn(NodeSqlite.DatabaseSync.prototype, "exec").mockImplementation(function (
+        this: NodeSqlite.DatabaseSync,
+        sql: string,
+      ) {
+        exec.call(this, sql);
+        if (sql.includes("BEGIN EXCLUSIVE")) {
+          held.push(
+            locks.flatMap((lock) =>
+              NodeFS.readdirSync(path.dirname(lock)).filter((entry) =>
+                entry.startsWith(`${path.basename(lock)}-`),
+              ),
+            ),
+          );
+        }
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
+      assert.isFalse(yield* Effect.promise(() => stateDirOwned(root)));
+      assert.isFalse(yield* Effect.promise(() => serviceLauncherIsRunning(launcherLock)));
+      assert.deepEqual(held, [[], []]);
+      for (const lock of locks) {
+        assert.deepEqual(
+          NodeFS.readdirSync(path.dirname(lock)).filter((entry) =>
+            entry.startsWith(path.basename(lock)),
+          ),
+          [path.basename(lock)],
+        );
+      }
+    }).pipe(Effect.scoped),
+  );
+
   const commitUpdate = (
     render = renderBootServiceUnit,
     missingUnit = false,

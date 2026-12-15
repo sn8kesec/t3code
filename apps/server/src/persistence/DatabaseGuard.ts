@@ -29,7 +29,11 @@ import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { liveOwnerValidated } from "../validatedOwner.ts";
 import { BUILD_MIGRATION_HEAD } from "./databaseMigrationHead.ts";
-import { importLegacyDatabase, V2DatabaseImportError } from "./initializeV2Database.ts";
+import {
+  importLegacyDatabase,
+  leaveWalMode,
+  V2DatabaseImportError,
+} from "./initializeV2Database.ts";
 import { migrationManifest } from "./Migrations.ts";
 import { inspectSchema } from "./SchemaManifest.ts";
 import { classifyInspectedSchema, PINNED_SCHEMA_DIGEST } from "./SchemaManifestPreflight.ts";
@@ -291,6 +295,12 @@ const requireCopyable = (dbPath: string, seen: Observation) => {
 
 export type GuardedKind = "fresh" | "import-v1" | "current";
 
+/** The store a V1 import linked into place. */
+interface Published {
+  readonly dev: bigint;
+  readonly ino: bigint | undefined;
+}
+
 export class GuardedDatabase extends Context.Service<
   GuardedDatabase,
   {
@@ -318,6 +328,10 @@ export interface GuardOptions {
   readonly freeBytes?: (directory: string) => Promise<bigint>;
   /** For tests: runs once the snapshot exists, before it is read. */
   readonly afterSnapshot?: (snapshotDirectory: string) => Effect.Effect<void>;
+  /** For tests: runs once the snapshot was read, pass or refusal, before it is removed. */
+  readonly afterRead?: (snapshotDirectory: string) => Effect.Effect<void>;
+  /** For tests: runs at a server start once the check passed, before `prepareOpen`. */
+  readonly afterCheck?: Effect.Effect<void>;
   /** For tests: runs after a V1 import links the store, before the guard checks it. */
   readonly afterPublish?: Effect.Effect<void, DatabaseGuardRefusedError>;
 }
@@ -416,7 +430,11 @@ export const isDamagedDatabase = (error: SqlError.SqlError): boolean => {
   return false;
 };
 
-/** Reads a file this process alone knows, never an original: even a read-only open writes `-shm`. */
+/**
+ * Reads a file this process alone knows, never an original: even a read-only open writes `-shm`.
+ * Exclusive locking keeps a WAL's index in this connection's memory, so the read makes no `-shm`
+ * and no `-journal` beside the copy; that needs a writable open, and nothing is written.
+ */
 const classifyPrivateFile = Effect.fn("DatabaseGuard.classifyPrivateFile")(function* (
   dbPath: string,
   file: string,
@@ -424,9 +442,10 @@ const classifyPrivateFile = Effect.fn("DatabaseGuard.classifyPrivateFile")(funct
 ) {
   const observed = yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* sql`PRAGMA locking_mode = EXCLUSIVE`;
     return yield* sql.withTransaction(inspectSchema());
   }).pipe(
-    Effect.provide(NodeSqliteClient.layer({ filename: file, readonly: true })),
+    Effect.provide(NodeSqliteClient.layer({ filename: file })),
     Effect.catchIf(SqlError.isSqlError, (error) =>
       Effect.fail(
         isDamagedDatabase(error)
@@ -594,12 +613,21 @@ interface SnapshotDirectory {
   readonly marker: string;
 }
 
-// The files a snapshot or a V1 import puts in its directory, besides the marker.
-const SNAPSHOT_FILE = /^(store|source|snapshot)\.sqlite(-wal|-shm|-journal)?$/;
+// The files a snapshot or a V1 import puts in its directory, besides the marker. A V1 import's
+// VACUUM child spills to etilqs_<hex>; one a crash orphaned finishes its VACUUM and exits, and on
+// Windows its open files cannot be removed until then, so that removal fails and is retried.
+const SNAPSHOT_FILE = /^((store|source|snapshot)\.sqlite(-wal|-shm|-journal)?|etilqs_[0-9a-f]+)$/;
+
+/** Removes one file of a snapshot directory; a seam, so tests can make a file busy. */
+export const SnapshotFileRemoval = Context.Reference<(path: string) => void>(
+  "t3/persistence/DatabaseGuard/SnapshotFileRemoval",
+  { defaultValue: () => (path) => NodeFS.rmSync(path, { force: true }) },
+);
 
 interface Host {
   readonly uid: number | undefined;
   readonly platform: string;
+  readonly remove: (path: string) => void;
 }
 
 /**
@@ -634,9 +662,7 @@ const removeSnapshotDirectory = (
     return "unexpected-entries";
   }
   // The marker goes last, so a failure partway leaves a directory a later owner can still prove.
-  for (const entry of [...entries, SNAPSHOT_MARKER]) {
-    NodeFS.rmSync(NodePath.join(made.path, entry), { force: true });
-  }
+  for (const entry of [...entries, SNAPSHOT_MARKER]) host.remove(NodePath.join(made.path, entry));
   NodeFS.rmdirSync(made.path);
   return "removed";
 };
@@ -687,7 +713,11 @@ const removeAbandonedSnapshots = Effect.fn("DatabaseGuard.removeAbandonedSnapsho
   directory: string,
   dbPath: string,
 ) {
-  const host = { uid: yield* HostProcess.UserId, platform: yield* HostProcess.Platform };
+  const host = {
+    uid: yield* HostProcess.UserId,
+    platform: yield* HostProcess.Platform,
+    remove: yield* SnapshotFileRemoval,
+  };
   const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
   const record = readSnapshotRecord(recordPath, host.uid);
   if ("unrecognized" in record) {
@@ -704,7 +734,11 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
   use: (snapshotDirectory: string) => Effect.Effect<A, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const host = { uid: yield* HostProcess.UserId, platform: yield* HostProcess.Platform };
+  const host = {
+    uid: yield* HostProcess.UserId,
+    platform: yield* HostProcess.Platform,
+    remove: yield* SnapshotFileRemoval,
+  };
   const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
   const updateRecord = (
     change: (entries: ReadonlyArray<RecordedSnapshot>) => ReadonlyArray<RecordedSnapshot>,
@@ -787,10 +821,31 @@ const withPrivateCopy = <A, E, R>(
     Effect.gen(function* () {
       const snapshot = (yield* Path.Path).join(snapshotDirectory, SNAPSHOT_NAME);
       yield* copyOriginals(dbPath, seen, snapshot, options);
+      // A copy keeps a read-only original's mode, and the read needs a writable open.
+      yield* Effect.try({
+        try: () => {
+          for (const file of [snapshot, `${snapshot}-wal`]) {
+            if (NodeFS.existsSync(file)) NodeFS.chmodSync(file, 0o600);
+          }
+        },
+        catch: (cause) =>
+          refuse(dbPath, "unknown", [
+            `the private copy of ${dbPath} could not be made writable (${errorCode(cause)})`,
+          ]),
+      });
       yield* options.afterSnapshot?.(snapshotDirectory) ?? Effect.void;
       // What was copied must be what the originals still are.
       yield* recheckOf(dbPath, seen);
-      return yield* use(snapshot);
+      yield* Effect.try({
+        try: () => leaveWalMode(snapshot),
+        catch: (cause) =>
+          refuse(dbPath, "unknown", [
+            `the private copy of ${dbPath} could not be read (${errorCode(cause)})`,
+          ]),
+      });
+      return yield* use(snapshot).pipe(
+        Effect.ensuring(options.afterRead?.(snapshotDirectory) ?? Effect.void),
+      );
     }),
   );
 
@@ -920,7 +975,10 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
     options,
   );
 
+  // The import runs once; a later prepareOpen checks only that the published store is unchanged.
+  let imported: Published | undefined;
   const importV1 = Effect.gen(function* () {
+    if (imported !== undefined) return yield* confirmPublished(imported);
     yield* recheck;
     if (legacy === null) return;
     // A recorded directory, so a crash after the publish leaves nothing the next owner keeps.
@@ -943,8 +1001,16 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
           ),
       }),
     );
-    // Withdraws the import only while the store's name is still the inode the guard linked.
-    const withdraw = Effect.sync(() => {
+    yield* (options.afterPublish ?? Effect.void).pipe(
+      Effect.andThen(confirmPublished(published)),
+      Effect.tapError(() => withdraw(published)),
+    );
+    imported = published;
+  });
+
+  // Withdraws the import only while the store's name is still the inode the guard linked.
+  const withdraw = (published: Published) =>
+    Effect.sync(() => {
       try {
         const at = NodeFS.lstatSync(dbPath, { bigint: true, throwIfNoEntry: false });
         if (at?.isFile() && at.dev === published.dev && at.ino === published.ino) {
@@ -954,11 +1020,11 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
         // The store stays, and the refusal still stands.
       }
     });
-    // The store is now the published file, with nothing beside it, and only that may be opened.
-    const now = yield* (options.afterPublish ?? Effect.void).pipe(
-      Effect.andThen(observe(dbPath)),
-      Effect.tapError(() => withdraw),
-    );
+  // The store is the published file, with nothing beside it, and only that may be opened.
+  const confirmPublished = Effect.fn("DatabaseGuard.confirmPublished")(function* (
+    published: Published,
+  ) {
+    const now = yield* observe(dbPath);
     const main = now[""];
     const changes = [
       ...(main !== null && main.dev === published.dev && main.ino === published.ino
@@ -969,7 +1035,7 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
       ),
     ];
     if (changes.length > 0) {
-      yield* withdraw;
+      yield* withdraw(published);
       return yield* refuse(dbPath, "changed", changes);
     }
   });
@@ -998,20 +1064,48 @@ export const guardDatabase = Effect.fn("DatabaseGuard.guardDatabase")(function* 
   return GuardedDatabase.of({ dbPath, kind, prepareOpen, recordOpened });
 });
 
+/** For tests: the guard options of a server start that runs through the CLI. */
+export const StartGuardOptions = Context.Reference<GuardOptions>(
+  "t3/persistence/DatabaseGuard/StartGuardOptions",
+  { defaultValue: () => ({}) },
+);
+
+/** Runs once a server start has passed ownership and every step of the guard, and claimed both. */
+export const OnStartPassed = Context.Reference<Effect.Effect<void>>(
+  "t3/persistence/DatabaseGuard/OnStartPassed",
+  { defaultValue: () => Effect.void },
+);
+
 /**
- * The server's start: ownership first, then the guard under it, before the V1 import and any open.
- * Ownership stays with the caller's scope.
+ * The server's start: ownership first, then the guard under it, the V1 import and the last check,
+ * then `open`, before the claim. Ownership, and what `open` acquires, stay with the caller's scope.
  */
-export const acquireOwnershipAndGuard = Effect.fn("DatabaseGuard.acquireOwnershipAndGuard")(
-  function* (
+export const acquireOwnershipGuardAndOpen = Effect.fn("DatabaseGuard.acquireOwnershipGuardAndOpen")(
+  function* <A, E, R>(
     config: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
-    options: GuardOptions = {},
+    options: GuardOptions | undefined,
+    // The last check must sit before any write, so `open` runs `prepareOpen` right before it opens.
+    open: (guarded: GuardedDatabase["Service"]) => Effect.Effect<A, E, R>,
   ) {
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
-    const guarded = yield* guardDatabase(config.dbPath, ownership, options);
-    return { ownership, guarded };
+    const guardOptions = options ?? (yield* StartGuardOptions);
+    // Claimed once nothing can refuse: a refused start leaves no owner-id lock and no runtime change.
+    const { claim, ...ownership } = yield* ServerOwnership.lockServerOwnership(
+      config.serverRuntimeStatePath,
+    );
+    const guarded = yield* guardDatabase(config.dbPath, ownership, guardOptions);
+    yield* guardOptions.afterCheck ?? Effect.void;
+    const opened = yield* open(guarded);
+    yield* claim;
+    yield* yield* OnStartPassed;
+    return { ownership, guarded, opened };
   },
 );
+
+/** The start without the open, for callers that open the store later. */
+export const acquireOwnershipAndGuard = (
+  config: { readonly dbPath: string; readonly serverRuntimeStatePath: string },
+  options?: GuardOptions,
+) => acquireOwnershipGuardAndOpen(config, options, (guarded) => guarded.prepareOpen);
 
 /** For a CLI command that changes state locally, under the ownership it already holds. */
 export const layerCurrentOwnership = Layer.effect(

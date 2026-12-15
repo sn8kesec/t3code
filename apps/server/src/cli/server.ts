@@ -9,6 +9,7 @@ import * as CliError from "effect/cli/CliError";
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
+import * as DatabaseGuard from "../persistence/DatabaseGuard.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
@@ -30,19 +31,38 @@ const runServerCommand = Effect.fnUntraced(function* (
     readonly rejectRunningServer?: boolean;
   },
 ) {
-  // Before config resolution, which claims a port and creates directories.
+  // Before config resolution, which claims a port.
   const { runServer } = yield* Effect.promise(() => import("../server.ts"));
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  // The server makes its directories once its guard passes.
+  const config = yield* resolveServerConfig(flags, logLevel, {
+    ...options,
+    selectAutomaticPort,
+    prepareDirectories: false,
+  });
+  let started = false;
   const run = Effect.raceFirst(
-    runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+    runServer.pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(
+        DatabaseGuard.OnStartPassed,
+        Effect.sync(() => {
+          started = true;
+        }),
+      ),
+    ),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   ).pipe(
     // Settings' Reclaim stops the server; repair once the database is closed, before the restart.
+    // Only a server that started may: a refused start leaves the request, and everything, as it was.
     Effect.ensuring(
-      DatabaseMaintenance.runRequestedReclaim(config).pipe(
-        Effect.provide(DatabaseMaintenance.layer),
+      Effect.suspend(() =>
+        started
+          ? DatabaseMaintenance.runRequestedReclaim(config).pipe(
+              Effect.provide(DatabaseMaintenance.layer),
+            )
+          : Effect.void,
       ),
     ),
   );

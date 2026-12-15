@@ -1015,9 +1015,17 @@ const layerMakeServer = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home, then only a store this build
-    // may open. The guard runs under that ownership, before the V1 import and the persistence layer.
-    const { ownership, guarded: guardedDatabase } =
-      yield* DatabaseGuard.acquireOwnershipAndGuard(config);
+    // may open. The guard, the V1 import and the open run under that ownership, before any write.
+    const {
+      ownership,
+      guarded: guardedDatabase,
+      opened,
+    } = yield* DatabaseGuard.acquireOwnershipGuardAndOpen(
+      config,
+      undefined,
+      SqlitePersistence.openGuardedStore,
+    );
+    yield* ServerConfig.prepareServerDirectories(config);
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
     const layerActivation = Layer.succeed(ServerActivation.ServerActivation, awaitActivation);
@@ -1481,6 +1489,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
       Layer.provide(Layer.succeed(DatabaseGuard.GuardedDatabase, guardedDatabase)),
+      Layer.provide(Layer.succeed(SqlitePersistence.OpenedStore, opened)),
     );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));

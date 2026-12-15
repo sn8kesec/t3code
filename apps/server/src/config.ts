@@ -223,6 +223,17 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
   }
 });
 
+/** What a server writes into. A server makes it only once its guard passes, so a refused start makes none. */
+export const prepareServerDirectories = Effect.fn(function* (
+  config: ServerDerivedPaths & { readonly cwd: string },
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(config.cwd, { recursive: true });
+  yield* ensureServerDirectories(config);
+  yield* fs.makeDirectory(path.dirname(config.serverTracePath), { recursive: true });
+});
+
 const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
   cwd: string,
   baseDirOrPrefix: string | { readonly prefix: string },
