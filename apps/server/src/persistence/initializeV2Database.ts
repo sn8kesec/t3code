@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the VACUUM child needs its raw process handle, and the WAL header is patched in place.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 

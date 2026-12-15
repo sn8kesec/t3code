@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- builds paths under the OS temp directory for plain async probes.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
