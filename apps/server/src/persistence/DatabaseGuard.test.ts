@@ -274,6 +274,26 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
     }),
   );
 
+  it.effect.each([
+    ["old-.22", "known-upgradable"],
+    ["unknown", "unknown"],
+    ["future", "future"],
+  ] as const)(
+    "refuses %s closed cleanly in WAL mode as %s, as in rollback mode",
+    ([kind, classification]) =>
+      Effect.gen(function* () {
+        const directory = yield* makeCase();
+        yield* generated(kind)(directory);
+        // Closed cleanly, a WAL-mode store keeps a WAL header and no -wal beside it.
+        const db = new NodeSqlite.DatabaseSync(storeIn(directory));
+        db.exec("PRAGMA journal_mode = WAL");
+        db.close();
+        assert.match(fileState(directory)[STORE] ?? "", /^2,2:/);
+        assert.isFalse(NodeFS.existsSync(`${storeIn(directory)}-wal`));
+        yield* expectRefused(directory, classification);
+      }),
+  );
+
   it.effect.each([124, 125, 126, 127, 128])("refuses a store stopped at %i as partial", (id) =>
     Effect.gen(function* () {
       const directory = yield* makeCase();

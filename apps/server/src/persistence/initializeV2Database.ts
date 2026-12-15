@@ -1,5 +1,8 @@
-import * as NodeWorkerThreads from "node:worker_threads";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -22,20 +25,43 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
 
 const isV2DatabaseImportError = Schema.is(V2DatabaseImportError);
 
-// VACUUM compacts the private copy in place and leaves it in incremental mode, so the server can
-// return freed pages; the worker keeps it off the event loop. Exclusive locking, an in-memory
-// journal and in-memory temp storage keep every other file off the disk: VACUUM INTO journals its
-// target, and VACUUM's working copy of V1 would go to the OS temp directory.
-const snapshotWorkerSource = `
-const { workerData } = require("node:worker_threads");
+/**
+ * A WAL-mode file with no WAL beside it keeps every commit in its main file. Marking a private copy
+ * of one rollback-mode lets SQLite read it without making an empty -wal beside it.
+ */
+export const leaveWalMode = (file: string): void => {
+  if (NodeFS.existsSync(`${file}-wal`)) return;
+  const descriptor = NodeFS.openSync(file, "r+");
+  try {
+    const versions = new Uint8Array(2);
+    const read = NodeFS.readSync(descriptor, versions, 0, 2, 18);
+    if (read === 2 && versions[0] === 2 && versions[1] === 2) {
+      NodeFS.writeSync(descriptor, new Uint8Array([1, 1]), 0, 2, 18);
+    }
+  } finally {
+    NodeFS.closeSync(descriptor);
+  }
+};
+
+// VACUUM compacts the private copy in place, in incremental mode so the server can return freed
+// pages. A child process runs it so SQLite's temp directory, read once per process, is the private
+// work directory, where VACUUM's working copy spills. No journal is written (Node 26's defensive
+// default would ignore journal_mode = OFF); a failure leaves only a copy nobody publishes.
+export const snapshotProcessSource = `
 const { DatabaseSync } = require("node:sqlite");
-const source = new DatabaseSync(workerData.sourcePath);
+const source = new DatabaseSync(process.argv[1], { defensive: false });
 try {
-  source.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA auto_vacuum = INCREMENTAL; VACUUM");
+  source.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = OFF; PRAGMA auto_vacuum = INCREMENTAL; VACUUM");
 } finally {
   source.close();
 }
 `;
+
+/** Called with the snapshot process's PID once it starts; tests use it to stop one mid-VACUUM. */
+export const SnapshotProcessStarted = Context.Reference<(pid: number) => void>(
+  "t3/persistence/initializeV2Database/SnapshotProcessStarted",
+  { defaultValue: () => () => {} },
+);
 
 /**
  * Migrates a private copy of V1 in `workDirectory`, has `verify` check it, then links it into place;
@@ -57,38 +83,73 @@ export const importLegacyDatabase = Effect.fn("importLegacyDatabase")(function* 
   return yield* Effect.gen(function* () {
     const privateSource = path.join(workDirectory, "source.sqlite");
     yield* source.copyInto(privateSource);
-    // A copy keeps a read-only V1's mode, and the worker writes the copy's header.
+    // A copy keeps a read-only V1's mode, and the snapshot process writes the copy's header.
     for (const file of [privateSource, `${privateSource}-wal`]) {
       if (yield* fs.exists(file)) yield* fs.chmod(file, 0o600);
     }
+    yield* Effect.try({
+      try: () => leaveWalMode(privateSource),
+      catch: (cause) => new V2DatabaseImportError({ sourcePath, destinationPath, cause }),
+    });
     const snapshotPath = path.join(workDirectory, "snapshot.sqlite");
+    const environment = yield* HostProcess.Environment;
+    const started = yield* SnapshotProcessStarted;
     yield* Effect.callback<void, V2DatabaseImportError>((resume) => {
+      let settled = false;
+      const settle = (effect: Effect.Effect<void, V2DatabaseImportError>) => {
+        if (!settled) resume(effect);
+        settled = true;
+      };
       const fail = (cause: unknown) =>
-        resume(Effect.fail(new V2DatabaseImportError({ sourcePath, destinationPath, cause })));
-      const worker = new NodeWorkerThreads.Worker(snapshotWorkerSource, {
-        eval: true,
-        workerData: { sourcePath: privateSource },
-      });
-      worker.once("error", fail);
-      worker.once("exit", (code) =>
-        code === 0 ? resume(Effect.void) : fail(new Error(`Snapshot worker exited with ${code}`)),
+        settle(Effect.fail(new V2DatabaseImportError({ sourcePath, destinationPath, cause })));
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        ["-e", snapshotProcessSource, privateSource],
+        {
+          env: {
+            ...environment,
+            ELECTRON_RUN_AS_NODE: "1",
+            SQLITE_TMPDIR: workDirectory,
+            TMPDIR: workDirectory,
+            TMP: workDirectory,
+            TEMP: workDirectory,
+          },
+          stdio: ["ignore", "ignore", "pipe"],
+        },
       );
-      // Interruption waits for the worker to exit before the caller removes its directory.
-      return Effect.promise(() => worker.terminate());
+      let stderr = "";
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-4096);
+      });
+      const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      child.once("error", fail);
+      child.once("close", (code, signal) =>
+        code === 0
+          ? settle(Effect.void)
+          : fail(new Error(`Snapshot process exited with ${code ?? signal}: ${stderr.trim()}`)),
+      );
+      if (child.pid !== undefined) started(child.pid);
+      // Interruption stops only this child, by its PID, and waits for it before the caller removes
+      // the work directory.
+      return Effect.promise(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        return exited;
+      });
     });
     yield* fs.rename(privateSource, snapshotPath);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      // A private file until it is published, so its journal and temp files stay in memory.
+      // A private file until it is published: a failed migration leaves only a copy nobody
+      // publishes, so it needs no journal, and none is written beside it.
       yield* sql`PRAGMA locking_mode = EXCLUSIVE;`;
-      yield* sql`PRAGMA journal_mode = MEMORY;`;
+      yield* sql`PRAGMA journal_mode = OFF;`;
       yield* sql`PRAGMA temp_store = MEMORY;`;
       yield* sql`PRAGMA foreign_keys = ON;`;
       yield* runMigrations();
       // Only the main file is published, so nothing may stay behind in a log beside it.
       yield* sql`PRAGMA journal_mode = DELETE;`;
     }).pipe(
-      Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
+      Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath, defensive: false })),
       Effect.mapError((cause) => new V2DatabaseImportError({ sourcePath, destinationPath, cause })),
     );
     yield* verify(snapshotPath);

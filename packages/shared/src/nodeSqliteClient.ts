@@ -37,6 +37,8 @@ export interface SqliteClientConfig {
   readonly readerWorker?: boolean | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
+  /** Node 26 opens in SQLite's defensive mode, which ignores `journal_mode = OFF`. Not passed to workers. */
+  readonly defensive?: boolean | undefined;
 }
 
 // SqlClient masks transaction acquisition, so readOnly carries the caller's interruption policy.
@@ -796,6 +798,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         new NodeSqlite.DatabaseSync(options.filename, {
           readOnly: options.readonly ?? false,
           allowExtension: false,
+          defensive: options.defensive,
         }),
       catch: (cause) =>
         new SqlError({

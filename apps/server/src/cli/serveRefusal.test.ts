@@ -41,11 +41,17 @@ const ALLOWED_DURING_REFUSAL = [
 /** Copies of a WAL, allowed only when the guarded file had one when the start began. */
 const WAL_COPIES = [/^userdata\/\.schema-guard-[^/]+\/(store|source)\.sqlite-wal$/];
 /**
+ * The temp file VACUUM spills the import's working copy to, in the import's own work directory.
+ * SQLite unlinks it as soon as it opens it, so it has no name at exit or after a crash.
+ */
+const ALLOWED_IMPORT_VACUUM_SPILL = [/^userdata\/\.schema-guard-[^/]+\/etilqs_[0-9a-f]+$/];
+/**
  * A V1 import refused after it ran also has, while it runs, its private copy of V1, the store it
  * migrates, and the store it published and then withdrew. None has a journal beside it.
  */
 const ALLOWED_DURING_IMPORT = [
   ...ALLOWED_DURING_REFUSAL,
+  ...ALLOWED_IMPORT_VACUUM_SPILL,
   /^userdata\/\.schema-guard-[^/]+\/(source|snapshot)\.sqlite$/,
   /^userdata\/statev2\.sqlite$/,
 ];
@@ -226,6 +232,16 @@ const migrated = (file: string, through?: number) =>
     Effect.orDie,
   );
 
+/** Closed cleanly, a WAL-mode file keeps a WAL header and no -wal beside it. */
+const inWalMode =
+  (name: string): Setup =>
+  ({ userdata }) =>
+    Effect.sync(() => {
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(userdata, name));
+      db.exec("PRAGMA journal_mode = WAL");
+      db.close();
+    });
+
 const reclaimRequested: Setup = ({ userdata }) =>
   Effect.sync(() => NodeFS.writeFileSync(NodePath.join(userdata, "reclaim-requested"), "Reclaim"));
 
@@ -303,6 +319,12 @@ const CASES: ReadonlyArray<Case> = [
       Effect.sync(() => NodeFS.writeFileSync(`${store}-journal`, "journal")),
     ),
     snapshot: [],
+  },
+  {
+    name: "unknown, closed cleanly in WAL mode",
+    refusal: "Refused (unknown)",
+    setup: both(fixture("unknown"), inWalMode("statev2.sqlite")),
+    snapshot: READ_ONLY_STORE,
   },
   {
     name: "a WAL with no store",
@@ -385,6 +407,21 @@ const CASES: ReadonlyArray<Case> = [
     snapshot: [],
     writes: { "userdata/statev2.sqlite": "" },
     guard: ({ store }) => ({ afterCheck: Effect.sync(() => NodeFS.writeFileSync(store, "")) }),
+  },
+  {
+    name: "a WAL-mode V1 import whose published store gains a companion",
+    refusal: "Refused (changed)",
+    source: "state.sqlite",
+    setup: both(
+      ({ userdata }) => migrated(NodePath.join(userdata, "state.sqlite"), 54),
+      inWalMode("state.sqlite"),
+    ),
+    snapshot: READ_ONLY_STORE,
+    allowed: ALLOWED_DURING_IMPORT,
+    writes: { "userdata/statev2.sqlite-wal": "theirs" },
+    guard: ({ store }) => ({
+      afterPublish: Effect.sync(() => NodeFS.writeFileSync(`${store}-wal`, "theirs")),
+    }),
   },
   {
     name: "a V1 import whose published store gains a companion",

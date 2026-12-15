@@ -14,12 +14,15 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
+import type { NoCopyOnWriteFlag } from "../noCopyOnWrite.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -376,6 +379,158 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           );
           assert.isTrue(next);
         }).pipe(Effect.scoped),
+    );
+
+    /** How the No_COW flag behaves, and whether a store appears once the start reads or marks. */
+    interface FlagCase {
+      readonly initial: NoCopyOnWriteFlag;
+      /** "unseen": chattr succeeds, yet the flag reads back unchanged. */
+      readonly marks?: boolean | "unseen";
+      readonly unmarks?: boolean;
+      readonly storeAppears?: "on first read" | "on mark";
+      readonly events: ReadonlyArray<string>;
+      readonly flagAfter: NoCopyOnWriteFlag;
+      readonly warned?: boolean;
+    }
+    const FLAG_CASES: ReadonlyArray<readonly [string, FlagCase]> = [
+      [
+        "marks the directory, checks again, then opens",
+        {
+          initial: "unset",
+          marks: true,
+          events: ["check", "read:unset", "mark", "read:set", "check"],
+          flagAfter: "set",
+        },
+      ],
+      [
+        "neither marks nor undoes when it cannot read the flag",
+        {
+          initial: "unknown",
+          storeAppears: "on first read",
+          events: ["check", "read:unknown", "check"],
+          flagAfter: "unknown",
+        },
+      ],
+      [
+        "neither marks nor undoes a flag already set",
+        {
+          initial: "set",
+          storeAppears: "on first read",
+          events: ["check", "read:set", "check"],
+          flagAfter: "set",
+        },
+      ],
+      [
+        "never undoes a mark that failed",
+        {
+          initial: "unset",
+          marks: false,
+          storeAppears: "on mark",
+          events: ["check", "read:unset", "mark", "check"],
+          flagAfter: "unset",
+        },
+      ],
+      [
+        "never undoes a mark it could not read back",
+        {
+          initial: "unset",
+          marks: "unseen",
+          storeAppears: "on mark",
+          events: ["check", "read:unset", "mark", "read:unset", "check"],
+          flagAfter: "unset",
+        },
+      ],
+      [
+        "undoes its own mark when the check after it refuses, and sees the flag off",
+        {
+          initial: "unset",
+          marks: true,
+          unmarks: true,
+          storeAppears: "on mark",
+          events: ["check", "read:unset", "mark", "read:set", "check", "unmark", "read:unset"],
+          flagAfter: "unset",
+        },
+      ],
+      [
+        "reports an undo that failed",
+        {
+          initial: "unset",
+          marks: true,
+          unmarks: false,
+          storeAppears: "on mark",
+          events: ["check", "read:unset", "mark", "read:set", "check", "unmark"],
+          flagAfter: "set",
+          warned: true,
+        },
+      ],
+    ];
+
+    it.effect.each(FLAG_CASES)("on a fresh store's directory, %s", ([, spec]) =>
+      Effect.gen(function* () {
+        const config = yield* fixture;
+        const events: Array<string> = [];
+        const warnings: Array<unknown> = [];
+        let flag = spec.initial;
+        const appear = (when: FlagCase["storeAppears"]) => {
+          if (spec.storeAppears === when && !NodeFS.existsSync(config.dbPath)) {
+            NodeFS.writeFileSync(config.dbPath, "");
+          }
+        };
+        const flags = {
+          read: (directory: string) =>
+            Effect.sync(() => {
+              assert.equal(directory, config.directory);
+              events.push(`read:${flag}`);
+              appear("on first read");
+              return flag;
+            }),
+          change: (directory: string, on: boolean) =>
+            Effect.sync(() => {
+              assert.equal(directory, config.directory);
+              events.push(on ? "mark" : "unmark");
+              const outcome = (on ? spec.marks : spec.unmarks) ?? false;
+              if (outcome === true) flag = on ? "set" : "unset";
+              if (on) appear("on mark");
+              return outcome !== false;
+            }),
+        };
+        const started = yield* DatabaseGuard.acquireOwnershipGuardAndOpen(config, {}, (guarded) =>
+          SqlitePersistence.openGuardedStore({
+            ...guarded,
+            prepareOpen: Effect.sync(() => events.push("check")).pipe(
+              Effect.andThen(guarded.prepareOpen),
+            ),
+          }),
+        ).pipe(
+          Effect.provide(ProcessRunner.layer),
+          Effect.provideService(HostProcess.HomeDirectory, config.directory),
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provideService(SqlitePersistence.NoCopyOnWriteFlags, flags),
+          Effect.provide(
+            Logger.layer(
+              [
+                Logger.make(({ message, logLevel }) => {
+                  if (logLevel === "Warn") warnings.push(message);
+                }),
+              ],
+              { mergeWithExisting: false },
+            ),
+          ),
+          Effect.exit,
+        );
+
+        assert.deepEqual(events, spec.events);
+        assert.equal(flag, spec.flagAfter);
+        assert.equal(warnings.length > 0, spec.warned ?? false);
+        if (spec.storeAppears === undefined) {
+          assert.isTrue(Exit.isSuccess(started));
+        } else {
+          // Refused, never opened: the store that appeared is still the empty file.
+          assert.isTrue(Exit.isFailure(started));
+          assert.include(String(Exit.isFailure(started) ? started.cause : ""), "Refused (changed)");
+          assert.equal(NodeFS.statSync(config.dbPath).size, 0);
+        }
+      }).pipe(Effect.scoped),
     );
   },
 );

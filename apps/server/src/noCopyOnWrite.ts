@@ -28,6 +28,22 @@ export async function markNoCopyOnWrite(directory: string): Promise<void> {
   if (await onBtrfs(directory)) await run("chattr", ["+C", directory]);
 }
 
+export type NoCopyOnWriteFlag = "set" | "unset" | "unknown";
+
+/** A directory's No_COW flag; "unset" off Btrfs, "unknown" when lsattr fails or prints another form. */
+export async function readNoCopyOnWrite(directory: string): Promise<NoCopyOnWriteFlag> {
+  if (!(await onBtrfs(directory))) return "unset";
+  const flags = (await run("lsattr", ["-d", directory]))?.trimStart().split(/\s/, 1)[0];
+  if (flags === undefined || !/^[-A-Za-z]+$/.test(flags)) return "unknown";
+  return flags.includes("C") ? "set" : "unset";
+}
+
+/** Sets or clears the flag, returning whether chattr succeeded. Runs nothing off Btrfs. */
+export async function changeNoCopyOnWrite(directory: string, on: boolean): Promise<boolean> {
+  if (!(await onBtrfs(directory))) return false;
+  return (await run("chattr", [on ? "+C" : "-C", directory])) !== undefined;
+}
+
 export async function isNoCopyOnWrite(file: string): Promise<boolean> {
   if (!(await onBtrfs(file))) return false;
   // lsattr skips symlinks; its first field is the flag string, e.g. "---------------C------".

@@ -15,7 +15,11 @@ import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 import * as DatabaseGuard from "./DatabaseGuard.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import { markNoCopyOnWrite } from "../noCopyOnWrite.ts";
+import {
+  changeNoCopyOnWrite,
+  type NoCopyOnWriteFlag,
+  readNoCopyOnWrite,
+} from "../noCopyOnWrite.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
@@ -136,24 +140,61 @@ export class OpenedStore extends Context.Service<
   Context.Context<SqlClient.SqlClient>
 >()("t3/persistence/Sqlite/OpenedStore") {}
 
+/** Reads and changes a directory's No_COW flag; a seam, so tests can drive each outcome. */
+export const NoCopyOnWriteFlags = Context.Reference<{
+  readonly read: (directory: string) => Effect.Effect<NoCopyOnWriteFlag>;
+  readonly change: (directory: string, on: boolean) => Effect.Effect<boolean>;
+}>("t3/persistence/Sqlite/NoCopyOnWriteFlags", {
+  defaultValue: () => ({
+    read: (directory) => Effect.promise(() => readNoCopyOnWrite(directory)),
+    change: (directory, on) => Effect.promise(() => changeNoCopyOnWrite(directory, on)),
+  }),
+});
+
 /**
- * Runs the guard's last check and opens the store in the caller's scope, before any other write:
- * the last check must sit before any write, and nothing may come between it and the open.
+ * Marks a fresh store's directory No_COW, so the store inherits it (see ensureServerDirectories),
+ * and returns how to take back that mark, or nothing when this start did not provably make it.
+ */
+const markStoreDirectory = Effect.fn("SqlitePersistence.markStoreDirectory")(function* (
+  directory: string,
+) {
+  const flags = yield* NoCopyOnWriteFlags;
+  const fs = yield* FileSystem.FileSystem;
+  const identity = fs.stat(directory).pipe(
+    Effect.map(({ dev, ino }) => `${dev}:${Option.getOrUndefined(ino)}`),
+    Effect.orElseSucceed(() => undefined),
+  );
+  if ((yield* flags.read(directory)) !== "unset") return undefined;
+  const marked = yield* identity;
+  if (marked === undefined || !(yield* flags.change(directory, true))) return undefined;
+  if ((yield* flags.read(directory)) !== "set" || (yield* identity) !== marked) return undefined;
+  return Effect.gen(function* () {
+    const cleared =
+      (yield* identity) === marked &&
+      (yield* flags.change(directory, false)) &&
+      (yield* flags.read(directory)) === "unset";
+    if (!cleared) {
+      yield* Effect.logWarning(
+        `The start was refused, but the No_COW flag it set on ${directory} could not be cleared. Run chattr -C on it.`,
+      );
+    }
+  });
+});
+
+/**
+ * Runs the guard's last check and opens the store in the caller's scope. The check sits before any
+ * write; a fresh store's No_COW mark comes after it and is checked again, right before the open.
  */
 export const openGuardedStore = Effect.fn("SqlitePersistence.openGuardedStore")(function* (
   guarded: typeof DatabaseGuard.GuardedDatabase.Service,
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // Only for a fresh store, before it exists; see ensureServerDirectories. A no-op off Btrfs.
-  if (
-    guarded.kind === "fresh" &&
-    !(yield* fs.exists(guarded.dbPath).pipe(Effect.orElseSucceed(() => true)))
-  ) {
-    yield* Effect.promise(() => markNoCopyOnWrite(path.dirname(guarded.dbPath)));
-  }
-  // Last, so a store that appeared since the check is refused, never opened.
   yield* guarded.prepareOpen;
+  if (guarded.kind === "fresh") {
+    const undoMark = yield* markStoreDirectory(path.dirname(guarded.dbPath));
+    yield* guarded.prepareOpen.pipe(Effect.tapError(() => undoMark ?? Effect.void));
+  }
+  // Nothing comes between the last check and the open.
   return yield* Layer.build(
     layerClient(guarded.dbPath, path.basename(guarded.dbPath)).pipe(
       Layer.catchTag("SqlError", failDamaged(guarded.dbPath)),

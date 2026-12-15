@@ -29,7 +29,11 @@ import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { liveOwnerValidated } from "../validatedOwner.ts";
 import { BUILD_MIGRATION_HEAD } from "./databaseMigrationHead.ts";
-import { importLegacyDatabase, V2DatabaseImportError } from "./initializeV2Database.ts";
+import {
+  importLegacyDatabase,
+  leaveWalMode,
+  V2DatabaseImportError,
+} from "./initializeV2Database.ts";
 import { migrationManifest } from "./Migrations.ts";
 import { inspectSchema } from "./SchemaManifest.ts";
 import { classifyInspectedSchema, PINNED_SCHEMA_DIGEST } from "./SchemaManifestPreflight.ts";
@@ -817,6 +821,13 @@ const withPrivateCopy = <A, E, R>(
       yield* options.afterSnapshot?.(snapshotDirectory) ?? Effect.void;
       // What was copied must be what the originals still are.
       yield* recheckOf(dbPath, seen);
+      yield* Effect.try({
+        try: () => leaveWalMode(snapshot),
+        catch: (cause) =>
+          refuse(dbPath, "unknown", [
+            `the private copy of ${dbPath} could not be read (${errorCode(cause)})`,
+          ]),
+      });
       return yield* use(snapshot).pipe(
         Effect.ensuring(options.afterRead?.(snapshotDirectory) ?? Effect.void),
       );
