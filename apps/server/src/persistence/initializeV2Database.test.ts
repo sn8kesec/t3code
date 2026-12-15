@@ -1,9 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -183,6 +185,87 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
       source.close();
     }
   }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
+  );
+});
+
+const resolved = (specifier: string) =>
+  JSON.stringify(
+    NodeURL.pathToFileURL(NodeModule.createRequire(import.meta.url).resolve(specifier)).href,
+  );
+
+/** Imports `argv[2]` into `argv[3]` through the work directory `argv[4]`. */
+const importInChild = `
+import * as NodeFS from "node:fs";
+const NodeServices = await import(${resolved("@effect/platform-node/NodeServices")});
+const Effect = await import(${resolved("effect/Effect")});
+const { importLegacyDatabase } = await import(${JSON.stringify(new URL("./initializeV2Database.ts", import.meta.url).href)});
+const [sourcePath, destinationPath, workDirectory] = process.argv.slice(2);
+const copyInto = (destination) => Effect.sync(() => NodeFS.copyFileSync(sourcePath, destination));
+await Effect.runPromise(
+  importLegacyDatabase(destinationPath, { path: sourcePath, copyInto }, () => Effect.void, workDirectory).pipe(
+    Effect.provide(NodeServices.layer),
+  ),
+);
+`;
+
+it.effect("keeps every temporary file of an import out of the OS temp directory", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-temp-"));
+  const sourcePath = NodePath.join(directory, "state.sqlite");
+  const destinationPath = NodePath.join(directory, "statev2.sqlite");
+  // SQLite reads its temp directory once per process, so the import runs in a child whose temp
+  // directory is this test's own: other tests' temp files cannot appear in it.
+  const temp = NodePath.join(directory, "os-temp");
+  NodeFS.mkdirSync(temp);
+  return Effect.gen(function* () {
+    yield* runMigrations({ toMigrationInclusive: 52 }).pipe(
+      Effect.provide(NodeSqliteClient.layer({ filename: sourcePath })),
+    );
+    // 8 MiB, past SQLite's page cache, so VACUUM's working copy spills to a file unless kept in memory.
+    const source = new NodeSqlite.DatabaseSync(sourcePath);
+    source.exec(
+      "CREATE TABLE bulk (payload BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4096) INSERT INTO bulk SELECT randomblob(2048) FROM n;",
+    );
+    source.close();
+    const seen = new Set<string>();
+    const waiters = new Set<() => void>();
+    const watcher = NodeFS.watch(temp, (_event, name) => {
+      if (name !== null) seen.add(name);
+      for (const waiter of waiters) waiter();
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => watcher.close()));
+
+    // A file, as `-e` with `--input-type=module` would make the snapshot worker an ES module too.
+    const script = NodePath.join(directory, "import.mjs");
+    NodeFS.writeFileSync(script, importInChild);
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      ["--no-warnings", script, sourcePath, destinationPath, workDirectory(directory)],
+      {
+        cwd: import.meta.dirname,
+        env: { ...process.env, TMPDIR: temp, SQLITE_TMPDIR: temp, TEMP: temp, TMP: temp },
+        stdio: "pipe",
+      },
+    );
+    // Events arrive in order: once the watcher reports this file, it has reported the import's.
+    yield* Effect.callback<void>((resume) => {
+      const reported = () => {
+        if (seen.has("control")) resume(Effect.void);
+      };
+      waiters.add(reported);
+      NodeFS.writeFileSync(NodePath.join(temp, "control"), "");
+      reported();
+      return Effect.sync(() => waiters.delete(reported));
+    });
+
+    assert.isTrue(NodeFS.existsSync(destinationPath));
+    assert.deepEqual(
+      [...seen].filter((name) => name !== "control"),
+      [],
+    );
+  }).pipe(
+    Effect.scoped,
     Effect.provide(NodeServices.layer),
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
