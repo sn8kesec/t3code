@@ -16,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -26,10 +27,12 @@ import * as SqlitePersistence from "./Sqlite.ts";
 import { runMigrations } from "./Migrations.ts";
 import {
   importLegacyDatabase,
+  leaveWalMode,
   SnapshotProcessStarted,
-  snapshotProcessSource,
+  snapshotProcessEnvironment,
   V2DatabaseImportError,
 } from "./initializeV2Database.ts";
+import { snapshotVacuumSource } from "./snapshotVacuum.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -293,30 +296,53 @@ const largeV1 = (sourcePath: string, mebibytes: number) =>
     source.close();
   });
 
-/** Every name the OS reports in `directory`, and a fence that waits until it has reported all. */
+/**
+ * Every name the OS reports in `directory`, once the watcher is reporting, and a fence that waits
+ * until it has reported all. Probe and fence names are left out of `seen`.
+ */
 const watchNames = (directory: string) =>
   Effect.gen(function* () {
     const seen = new Set<string>();
+    const reported = new Set<string>();
     const listeners = new Set<(name: string) => void>();
+    const isOwn = (name: string) =>
+      name === "fence" || name.startsWith("ready-") || name === NodePath.basename(directory);
     const watcher = NodeFS.watch(directory, (_event, name) => {
       if (name === null) return;
-      seen.add(name);
+      reported.add(name);
+      if (!isOwn(name)) seen.add(name);
       for (const listener of listeners) listener(name);
     });
     yield* Effect.addFinalizer(() => Effect.sync(() => watcher.close()));
-    const fence = Effect.callback<void>((resume) => {
-      const reported = () => {
-        if (seen.has("fence")) resume(Effect.void);
-      };
-      listeners.add(reported);
+    const reportedName = (name: string) =>
+      Effect.callback<void>((resume) => {
+        const check = () => {
+          if (reported.has(name)) resume(Effect.void);
+        };
+        listeners.add(check);
+        check();
+        return Effect.sync(() => listeners.delete(check));
+      });
+    // FSEvents starts its stream after fs.watch returns and announces nothing, so probe until the
+    // watcher reports one, as serveRefusal's observer does.
+    let ready = false;
+    for (let attempt = 0; attempt < 250 && !ready; attempt++) {
+      const probe = NodePath.join(directory, `ready-${attempt}`);
+      NodeFS.writeFileSync(probe, "");
+      NodeFS.rmSync(probe);
+      ready = Option.isSome(
+        yield* reportedName(`ready-${attempt}`).pipe(Effect.timeoutOption("40 millis")),
+      );
+    }
+    if (!ready) return yield* Effect.die(new Error("The watcher never started"));
+    const fence = Effect.suspend(() => {
       NodeFS.writeFileSync(NodePath.join(directory, "fence"), "");
-      reported();
-      return Effect.sync(() => listeners.delete(reported));
+      return reportedName("fence");
     });
     return { seen, listeners, fence };
   });
 
-it.effect("spills VACUUM's working copy only into the import's work directory", () => {
+it.live("spills VACUUM's working copy only into the import's work directory", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-spill-"));
   const sourcePath = NodePath.join(directory, "state.sqlite");
   const destinationPath = NodePath.join(directory, "statev2.sqlite");
@@ -326,8 +352,7 @@ it.effect("spills VACUUM's working copy only into the import's work directory", 
     const { seen, fence } = yield* watchNames(work);
     yield* importLegacyDatabase(destinationPath, copyOf(sourcePath), verified, work);
     yield* fence;
-    // macOS also reports the watched directory under its own name.
-    const names = [...seen].filter((name) => name !== "fence" && name !== NodePath.basename(work));
+    const names = [...seen];
     assert.isTrue(names.some((name) => /^etilqs_[0-9a-f]+$/.test(name)));
     assert.deepEqual(
       names.filter(
@@ -346,8 +371,8 @@ it.effect("spills VACUUM's working copy only into the import's work directory", 
   );
 });
 
-it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "stops the snapshot process by its PID when interrupted mid-VACUUM",
+it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "stops the snapshot process when interrupted mid-VACUUM",
   () => {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-killed-"));
     const sourcePath = NodePath.join(directory, "state.sqlite");
@@ -356,21 +381,20 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       yield* largeV1(sourcePath, 64);
       const work = workDirectory(directory);
       const { listeners } = yield* watchNames(work);
-      let pid: number | undefined;
-      let gone = false;
-      // Only a child this test saw start and has not seen gone; never a PID that may be reused.
+      let child: NodeChildProcess.ChildProcess | undefined;
+      const exited = yield* Deferred.make<string>();
+      const spilling = yield* Deferred.make<void>();
+      // Signals go only through the live handle, which Node stops using once the child is reaped.
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          if (pid !== undefined && !gone) process.kill(pid, "SIGKILL");
+          if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
         }),
       );
-      const spilling = yield* Deferred.make<void>();
       // Frozen the moment VACUUM spills, so the interruption lands while it runs.
       listeners.add((name) => {
-        if (/^etilqs_/.test(name) && pid !== undefined) {
-          process.kill(pid, "SIGSTOP");
-          Deferred.doneUnsafe(spilling, Exit.void);
-        }
+        if (!/^etilqs_/.test(name) || child === undefined) return;
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGSTOP");
+        Deferred.doneUnsafe(spilling, Exit.void);
       });
       const running = yield* importLegacyDatabase(
         destinationPath,
@@ -379,16 +403,26 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         work,
       ).pipe(
         Effect.provideService(SnapshotProcessStarted, (started) => {
-          pid = started;
+          child = started;
+          started.once("exit", (code, signal) =>
+            Deferred.doneUnsafe(exited, Exit.succeed(String(signal ?? code))),
+          );
         }),
         Effect.forkChild,
       );
-      yield* Deferred.await(spilling);
+      // A child that ends before it spills fails the test instead of leaving it waiting.
+      yield* Effect.raceFirst(
+        Deferred.await(spilling),
+        Deferred.await(exited).pipe(
+          Effect.flatMap((how) =>
+            Effect.die(new Error(`The child exited (${how}) before it spilled`)),
+          ),
+        ),
+      );
       yield* Fiber.interrupt(running);
 
-      assert.isDefined(pid);
-      assert.throws(() => process.kill(pid ?? 0, 0), /ESRCH/);
-      gone = true;
+      // The import waits for the child to close, so a child it did not kill is still running here.
+      assert.equal(child?.signalCode, "SIGKILL");
       assert.isFalse(NodeFS.existsSync(NodePath.join(work, "snapshot.sqlite")));
       assert.isFalse(NodeFS.existsSync(destinationPath));
       assert.deepEqual(
@@ -424,7 +458,7 @@ it.effect("keeps the snapshot process's memory well under the size of the store"
         ).trim(),
       );
     const baseline = peakKiB(`require("node:sqlite");`);
-    const vacuum = peakKiB(snapshotProcessSource);
+    const vacuum = peakKiB(snapshotVacuumSource);
     const source = new NodeSqlite.DatabaseSync(sourcePath, { readOnly: true });
     assert.deepEqual(source.prepare("PRAGMA auto_vacuum").get(), { auto_vacuum: 2 });
     source.close();
@@ -434,6 +468,137 @@ it.effect("keeps the snapshot process's memory well under the size of the store"
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
   );
 });
+
+it.effect("gives the snapshot process its temp directory under every case of each name", () =>
+  Effect.sync(() => {
+    const environment = snapshotProcessEnvironment(
+      {
+        PATH: "/bin",
+        tmpdir: "/tmp/a",
+        Temp: "/tmp/b",
+        tmp: "/tmp/c",
+        sqlite_tmpdir: "/tmp/d",
+        NODE_OPTIONS: "--input-type=module",
+        node_options: "--inspect",
+        WATCH_REPORT_DEPENDENCIES: "1",
+      },
+      "/work",
+    );
+    assert.deepEqual(environment, {
+      PATH: "/bin",
+      ELECTRON_RUN_AS_NODE: "1",
+      SQLITE_TMPDIR: "/work",
+      TMPDIR: "/work",
+      TMP: "/work",
+      TEMP: "/work",
+    });
+  }),
+);
+
+it.effect("imports V1 when the server's NODE_OPTIONS would make `-e` an ES module", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-node-options-"));
+  const sourcePath = NodePath.join(directory, "state.sqlite");
+  const destinationPath = NodePath.join(directory, "statev2.sqlite");
+  return Effect.gen(function* () {
+    yield* largeV1(sourcePath, 1);
+    yield* importLegacyDatabase(
+      destinationPath,
+      copyOf(sourcePath),
+      verified,
+      workDirectory(directory),
+    ).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        ...process.env,
+        NODE_OPTIONS: "--input-type=module",
+      }),
+    );
+    assert.isTrue(NodeFS.existsSync(destinationPath));
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
+  );
+});
+
+it.effect.each([
+  ["a path with a NUL byte, which spawn rejects at once", "bad\0path"],
+  ["a missing executable, as spawn reports later", "/nonexistent/t3-snapshot-process"],
+])("fails the import, publishing nothing, for %s", ([, executable]) => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-spawn-"));
+  const sourcePath = NodePath.join(directory, "state.sqlite");
+  const destinationPath = NodePath.join(directory, "statev2.sqlite");
+  return Effect.gen(function* () {
+    yield* largeV1(sourcePath, 1);
+    const error = yield* importLegacyDatabase(
+      destinationPath,
+      copyOf(sourcePath),
+      verified,
+      workDirectory(directory),
+    ).pipe(Effect.provideService(HostProcess.ExecutablePath, executable), Effect.flip);
+    assert.instanceOf(error, V2DatabaseImportError);
+    assert.isFalse(NodeFS.existsSync(destinationPath));
+  }).pipe(
+    Effect.provide(NodeServices.layer),
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
+  );
+});
+
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "runs VACUUM through bin.ts's hidden subcommand in a single executable",
+  () => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-sea-"));
+    const sourcePath = NodePath.join(directory, "state.sqlite");
+    const destinationPath = NodePath.join(directory, "statev2.sqlite");
+    // Stands in for the t3 executable, which runs bin.ts for any arguments and ignores `-e`.
+    const executable = NodePath.join(directory, "t3");
+    NodeFS.writeFileSync(
+      executable,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(NodePath.resolve(import.meta.dirname, "../bin.ts"))} "$@"\n`,
+      { mode: 0o700 },
+    );
+    return Effect.gen(function* () {
+      yield* largeV1(sourcePath, 1);
+      yield* importLegacyDatabase(
+        destinationPath,
+        copyOf(sourcePath),
+        verified,
+        workDirectory(directory),
+      ).pipe(
+        Effect.provideService(HostProcess.IsExecutable, true),
+        Effect.provideService(HostProcess.ExecutablePath, executable),
+      );
+      const published = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
+      assert.deepEqual(published.prepare("PRAGMA auto_vacuum").get(), { auto_vacuum: 2 });
+      published.close();
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.ensuring(
+        Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
+      ),
+    );
+  },
+);
+
+it.effect("marks only a SQLite file rollback-mode", () =>
+  Effect.sync(() => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-header-"));
+    try {
+      const other = NodePath.join(directory, "other.sqlite");
+      const bytes = new Uint8Array(100).fill(2);
+      NodeFS.writeFileSync(other, bytes);
+      leaveWalMode(other);
+      assert.deepEqual(new Uint8Array(NodeFS.readFileSync(other)), bytes);
+
+      const store = NodePath.join(directory, "store.sqlite");
+      const database = new NodeSqlite.DatabaseSync(store);
+      database.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x)");
+      database.close();
+      leaveWalMode(store);
+      assert.deepEqual([...NodeFS.readFileSync(store).subarray(18, 20)], [1, 1]);
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true, force: true });
+    }
+  }),
+);
 
 it.effect("starts fresh without V1 and never imports over existing V2 state", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-fresh-"));

@@ -15,6 +15,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -388,6 +389,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       readonly marks?: boolean | "unseen";
       readonly unmarks?: boolean;
       readonly storeAppears?: "on first read" | "on mark";
+      /** Something else that happens to the start; each leaves the store unopened. */
+      readonly afterwards?:
+        | "interrupted on mark"
+        | "open fails"
+        | "directory swapped on first read";
       readonly events: ReadonlyArray<string>;
       readonly flagAfter: NoCopyOnWriteFlag;
       readonly warned?: boolean;
@@ -452,6 +458,38 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         },
       ],
       [
+        "undoes its mark when interrupted right after it",
+        {
+          initial: "unset",
+          marks: true,
+          unmarks: true,
+          afterwards: "interrupted on mark",
+          events: ["check", "read:unset", "mark", "read:set", "unmark", "read:unset"],
+          flagAfter: "unset",
+        },
+      ],
+      [
+        "undoes its mark when the open after it fails",
+        {
+          initial: "unset",
+          marks: true,
+          unmarks: true,
+          afterwards: "open fails",
+          events: ["check", "read:unset", "mark", "read:set", "check", "unmark", "read:unset"],
+          flagAfter: "unset",
+        },
+      ],
+      [
+        "never marks a directory swapped after its identity was taken",
+        {
+          initial: "unset",
+          marks: true,
+          afterwards: "directory swapped on first read",
+          events: ["check", "read:unset", "check"],
+          flagAfter: "unset",
+        },
+      ],
+      [
         "reports an undo that failed",
         {
           initial: "unset",
@@ -468,6 +506,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     it.effect.each(FLAG_CASES)("on a fresh store's directory, %s", ([, spec]) =>
       Effect.gen(function* () {
         const config = yield* fixture;
+        const swappedAway = `${config.directory}-swapped`;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(swappedAway, { recursive: true, force: true })),
+        );
         const events: Array<string> = [];
         const warnings: Array<unknown> = [];
         let flag = spec.initial;
@@ -482,21 +524,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               assert.equal(directory, config.directory);
               events.push(`read:${flag}`);
               appear("on first read");
+              if (spec.afterwards === "directory swapped on first read" && events.length === 2) {
+                NodeFS.renameSync(config.directory, swappedAway);
+                NodeFS.mkdirSync(config.directory, { mode: 0o700 });
+              }
               return flag;
             }),
           change: (directory: string, on: boolean) =>
-            Effect.sync(() => {
+            Effect.withFiber((fiber) => {
               assert.equal(directory, config.directory);
               events.push(on ? "mark" : "unmark");
               const outcome = (on ? spec.marks : spec.unmarks) ?? false;
               if (outcome === true) flag = on ? "set" : "unset";
               if (on) appear("on mark");
-              return outcome !== false;
+              if (on && spec.afterwards === "interrupted on mark") fiber.interruptUnsafe();
+              return Effect.succeed(outcome !== false);
             }),
         };
+        // A directory where the store should be: the check passes, and SQLite cannot open it.
+        const unopenable = NodePath.join(config.directory, "unopenable");
+        if (spec.afterwards === "open fails") NodeFS.mkdirSync(unopenable);
         const started = yield* DatabaseGuard.acquireOwnershipGuardAndOpen(config, {}, (guarded) =>
           SqlitePersistence.openGuardedStore({
             ...guarded,
+            ...(spec.afterwards === "open fails" ? { dbPath: unopenable } : {}),
             prepareOpen: Effect.sync(() => events.push("check")).pipe(
               Effect.andThen(guarded.prepareOpen),
             ),
@@ -516,13 +567,24 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               { mergeWithExisting: false },
             ),
           ),
-          Effect.exit,
+          // Its own fiber, so an interruption the fake requests ends the start, not the test.
+          Effect.forkChild,
+          Effect.flatMap(Fiber.await),
         );
 
         assert.deepEqual(events, spec.events);
         assert.equal(flag, spec.flagAfter);
         assert.equal(warnings.length > 0, spec.warned ?? false);
-        if (spec.storeAppears === undefined) {
+        if (spec.afterwards === "interrupted on mark") {
+          assert.isTrue(Exit.hasInterrupts(started));
+          assert.isFalse(NodeFS.existsSync(config.dbPath));
+        } else if (spec.afterwards === "open fails") {
+          assert.isTrue(Exit.isFailure(started));
+          assert.isFalse(NodeFS.existsSync(config.dbPath));
+        } else if (spec.afterwards === "directory swapped on first read") {
+          // Whether the start then opens in the new directory is the guard's call, not the mark's.
+          assert.isFalse(NodeFS.existsSync(NodePath.join(swappedAway, "statev2.sqlite")));
+        } else if (spec.storeAppears === undefined) {
           assert.isTrue(Exit.isSuccess(started));
         } else {
           // Refused, never opened: the store that appeared is still the empty file.

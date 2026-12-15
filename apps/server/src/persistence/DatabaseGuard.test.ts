@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcessSpawner } from "effect/process";
@@ -1486,6 +1487,87 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
         [],
       );
     }),
+  );
+
+  /** A V1 import's work directory a crash left recorded, holding its copy and a VACUUM spill. */
+  const leftImportDirectory = (userdata: string) => {
+    const path = NodeFS.mkdtempSync(NodePath.join(userdata, DatabaseGuard.SNAPSHOT_PREFIX));
+    const marker = NodeCrypto.randomBytes(16).toString("hex");
+    NodeFS.writeFileSync(NodePath.join(path, DatabaseGuard.SNAPSHOT_MARKER), marker, {
+      mode: 0o600,
+    });
+    NodeFS.writeFileSync(NodePath.join(path, "source.sqlite"), "copy");
+    NodeFS.writeFileSync(NodePath.join(path, "etilqs_5f0c1e2d3a4b"), "spill");
+    const { dev, ino } = NodeFS.lstatSync(path, { bigint: true });
+    NodeFS.writeFileSync(
+      NodePath.join(userdata, DatabaseGuard.SNAPSHOT_RECORD),
+      JSON.stringify([
+        { name: NodePath.basename(path), dev: String(dev), ino: String(ino), marker },
+      ]),
+      { mode: 0o600 },
+    );
+    return path;
+  };
+
+  it.effect("removes a recorded import directory a crash left with a VACUUM spill in it", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(layerHome(directory)));
+      yield* migratedStore(config.dbPath);
+      const userdata = NodePath.dirname(config.dbPath);
+      const left = leftImportDirectory(userdata);
+
+      const { guarded } = yield* asServer(DatabaseGuard.acquireOwnershipAndGuard(config)).pipe(
+        Effect.scoped,
+      );
+      assert.equal(guarded.kind, "current");
+      assert.isFalse(NodeFS.existsSync(left));
+      assert.isFalse(NodeFS.existsSync(NodePath.join(userdata, DatabaseGuard.SNAPSHOT_RECORD)));
+    }),
+  );
+
+  it.effect(
+    "keeps a recorded directory whose file is busy, without a warning, and retries it",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* makeCase();
+        const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(layerHome(directory)));
+        yield* migratedStore(config.dbPath);
+        const userdata = NodePath.dirname(config.dbPath);
+        const left = leftImportDirectory(userdata);
+        const record = NodeFS.readFileSync(NodePath.join(userdata, DatabaseGuard.SNAPSHOT_RECORD));
+        const warnings: Array<unknown> = [];
+        // As Windows refuses to remove a file an orphaned VACUUM child still has open.
+        const busy = (path: string) => {
+          if (/etilqs_/.test(path)) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+          NodeFS.rmSync(path, { force: true });
+        };
+
+        yield* asServer(DatabaseGuard.acquireOwnershipAndGuard(config)).pipe(
+          Effect.scoped,
+          Effect.provideService(DatabaseGuard.SnapshotFileRemoval, busy),
+          Effect.provide(
+            Logger.layer(
+              [
+                Logger.make(({ message, logLevel }) => {
+                  if (logLevel === "Warn") warnings.push(message);
+                }),
+              ],
+              { mergeWithExisting: false },
+            ),
+          ),
+        );
+        assert.isTrue(NodeFS.existsSync(NodePath.join(left, DatabaseGuard.SNAPSHOT_MARKER)));
+        assert.deepEqual(
+          NodeFS.readFileSync(NodePath.join(userdata, DatabaseGuard.SNAPSHOT_RECORD)),
+          record,
+        );
+        assert.deepEqual(warnings, []);
+
+        yield* asServer(DatabaseGuard.acquireOwnershipAndGuard(config)).pipe(Effect.scoped);
+        assert.isFalse(NodeFS.existsSync(left));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(userdata, DatabaseGuard.SNAPSHOT_RECORD)));
+      }),
   );
 
   it.effect("fails a second CLI while the first holds ownership for its open", () =>

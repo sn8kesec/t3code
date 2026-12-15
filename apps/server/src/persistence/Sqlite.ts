@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -151,31 +152,39 @@ export const NoCopyOnWriteFlags = Context.Reference<{
   }),
 });
 
+type Restore = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
 /**
  * Marks a fresh store's directory No_COW, so the store inherits it (see ensureServerDirectories),
  * and returns how to take back that mark, or nothing when this start did not provably make it.
+ * Runs uninterruptibly from the mark on; `restore` covers the reads before it.
  */
 const markStoreDirectory = Effect.fn("SqlitePersistence.markStoreDirectory")(function* (
   directory: string,
+  restore: Restore,
 ) {
   const flags = yield* NoCopyOnWriteFlags;
   const fs = yield* FileSystem.FileSystem;
+  // A failed stat or a missing inode leaves the directory unidentified, so it is never marked.
   const identity = fs.stat(directory).pipe(
-    Effect.map(({ dev, ino }) => `${dev}:${Option.getOrUndefined(ino)}`),
+    Effect.map(({ dev, ino }) =>
+      Option.match(ino, { onNone: () => undefined, onSome: (ino) => `${dev}:${ino}` }),
+    ),
     Effect.orElseSucceed(() => undefined),
   );
-  if ((yield* flags.read(directory)) !== "unset") return undefined;
-  const marked = yield* identity;
-  if (marked === undefined || !(yield* flags.change(directory, true))) return undefined;
-  if ((yield* flags.read(directory)) !== "set" || (yield* identity) !== marked) return undefined;
+  const seen = yield* restore(identity);
+  if (seen === undefined || (yield* restore(flags.read(directory))) !== "unset") return undefined;
+  if ((yield* restore(identity)) !== seen) return undefined;
+  if (!(yield* flags.change(directory, true))) return undefined;
+  if ((yield* flags.read(directory)) !== "set" || (yield* identity) !== seen) return undefined;
   return Effect.gen(function* () {
     const cleared =
-      (yield* identity) === marked &&
+      (yield* identity) === seen &&
       (yield* flags.change(directory, false)) &&
       (yield* flags.read(directory)) === "unset";
     if (!cleared) {
       yield* Effect.logWarning(
-        `The start was refused, but the No_COW flag it set on ${directory} could not be cleared. Run chattr -C on it.`,
+        `The start did not open its store, and the No_COW flag it set on ${directory} could not be cleared. Run chattr -C on it.`,
       );
     }
   });
@@ -183,22 +192,30 @@ const markStoreDirectory = Effect.fn("SqlitePersistence.markStoreDirectory")(fun
 
 /**
  * Runs the guard's last check and opens the store in the caller's scope. The check sits before any
- * write; a fresh store's No_COW mark comes after it and is checked again, right before the open.
+ * write; a fresh store's No_COW mark comes after it, and the check runs again right before the open.
+ * A mark this start made is taken back on any exit short of an open store, interruption included.
  */
 export const openGuardedStore = Effect.fn("SqlitePersistence.openGuardedStore")(function* (
   guarded: typeof DatabaseGuard.GuardedDatabase.Service,
 ) {
   const path = yield* Path.Path;
   yield* guarded.prepareOpen;
-  if (guarded.kind === "fresh") {
-    const undoMark = yield* markStoreDirectory(path.dirname(guarded.dbPath));
-    yield* guarded.prepareOpen.pipe(Effect.tapError(() => undoMark ?? Effect.void));
-  }
-  // Nothing comes between the last check and the open.
-  return yield* Layer.build(
+  const open = Layer.build(
     layerClient(guarded.dbPath, path.basename(guarded.dbPath)).pipe(
       Layer.catchTag("SqlError", failDamaged(guarded.dbPath)),
     ),
+  );
+  if (guarded.kind !== "fresh") return yield* open;
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const undoMark = yield* markStoreDirectory(path.dirname(guarded.dbPath), restore);
+      // Nothing comes between the last check and the open.
+      return yield* restore(Effect.andThen(guarded.prepareOpen, open)).pipe(
+        Effect.onExit((exit) =>
+          Exit.isSuccess(exit) || undoMark === undefined ? Effect.void : undoMark,
+        ),
+      );
+    }),
   );
 });
 

@@ -613,12 +613,21 @@ interface SnapshotDirectory {
   readonly marker: string;
 }
 
-// The files a snapshot or a V1 import puts in its directory, besides the marker.
-const SNAPSHOT_FILE = /^(store|source|snapshot)\.sqlite(-wal|-shm|-journal)?$/;
+// The files a snapshot or a V1 import puts in its directory, besides the marker. A V1 import's
+// VACUUM child spills to etilqs_<hex>; one a crash orphaned finishes its VACUUM and exits, and on
+// Windows its open files cannot be removed until then, so that removal fails and is retried.
+const SNAPSHOT_FILE = /^((store|source|snapshot)\.sqlite(-wal|-shm|-journal)?|etilqs_[0-9a-f]+)$/;
+
+/** Removes one file of a snapshot directory; a seam, so tests can make a file busy. */
+export const SnapshotFileRemoval = Context.Reference<(path: string) => void>(
+  "t3/persistence/DatabaseGuard/SnapshotFileRemoval",
+  { defaultValue: () => (path) => NodeFS.rmSync(path, { force: true }) },
+);
 
 interface Host {
   readonly uid: number | undefined;
   readonly platform: string;
+  readonly remove: (path: string) => void;
 }
 
 /**
@@ -653,9 +662,7 @@ const removeSnapshotDirectory = (
     return "unexpected-entries";
   }
   // The marker goes last, so a failure partway leaves a directory a later owner can still prove.
-  for (const entry of [...entries, SNAPSHOT_MARKER]) {
-    NodeFS.rmSync(NodePath.join(made.path, entry), { force: true });
-  }
+  for (const entry of [...entries, SNAPSHOT_MARKER]) host.remove(NodePath.join(made.path, entry));
   NodeFS.rmdirSync(made.path);
   return "removed";
 };
@@ -706,7 +713,11 @@ const removeAbandonedSnapshots = Effect.fn("DatabaseGuard.removeAbandonedSnapsho
   directory: string,
   dbPath: string,
 ) {
-  const host = { uid: yield* HostProcess.UserId, platform: yield* HostProcess.Platform };
+  const host = {
+    uid: yield* HostProcess.UserId,
+    platform: yield* HostProcess.Platform,
+    remove: yield* SnapshotFileRemoval,
+  };
   const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
   const record = readSnapshotRecord(recordPath, host.uid);
   if ("unrecognized" in record) {
@@ -723,7 +734,11 @@ const withSnapshotDirectory = Effect.fn("DatabaseGuard.withSnapshotDirectory")(f
   use: (snapshotDirectory: string) => Effect.Effect<A, E, R>,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const host = { uid: yield* HostProcess.UserId, platform: yield* HostProcess.Platform };
+  const host = {
+    uid: yield* HostProcess.UserId,
+    platform: yield* HostProcess.Platform,
+    remove: yield* SnapshotFileRemoval,
+  };
   const recordPath = NodePath.join(directory, SNAPSHOT_RECORD);
   const updateRecord = (
     change: (entries: ReadonlyArray<RecordedSnapshot>) => ReadonlyArray<RecordedSnapshot>,
