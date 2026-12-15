@@ -884,6 +884,7 @@ export const serviceLauncherLockPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_LAUNCHER_LOCK_FILE);
 
 // An exclusive SQLite transaction, like the server's owner lock: the OS drops it when the holder dies.
+// The lock never holds data, so it keeps its journal in memory: no -journal file beside it.
 async function tryAcquireSqliteLock(
   lockPath: string,
   busyTimeoutMs = 0,
@@ -891,7 +892,9 @@ async function tryAcquireSqliteLock(
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(lockPath);
   try {
-    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}; BEGIN EXCLUSIVE;`);
+    db.exec(
+      `PRAGMA busy_timeout = ${busyTimeoutMs}; PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE;`,
+    );
     return db;
   } catch (cause) {
     db.close();

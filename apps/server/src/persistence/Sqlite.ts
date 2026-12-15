@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
@@ -14,6 +15,7 @@ import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 import * as DatabaseGuard from "./DatabaseGuard.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import { markNoCopyOnWrite } from "../noCopyOnWrite.ts";
 
 const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
@@ -86,35 +88,38 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
 
 const layerSetup = makeLayerSetup(runMigrations());
 
+const layerClient = (dbPath: string, name: string) =>
+  NodeSqliteClient.layer({
+    filename: dbPath,
+    readerWorker: true,
+    // A slow disk then delays writes instead of freezing every client.
+    writerWorker: true,
+    spanAttributes: {
+      "db.name": name,
+      "service.name": "t3code-server",
+    },
+  });
+
+const failDamaged =
+  (dbPath: string) =>
+  <E>(error: E) =>
+    Layer.effect(
+      SqlClient.SqlClient,
+      Effect.fail(
+        SqlError.isSqlError(error) && DatabaseGuard.isDamagedDatabase(error)
+          ? damagedDatabaseError(dbPath, error)
+          : error,
+      ),
+    );
+
 const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<never, E, R>) =>
   Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
-    return Layer.provideMerge(
-      makeSetup(dbPath),
-      NodeSqliteClient.layer({
-        filename: dbPath,
-        readerWorker: true,
-        // A slow disk then delays writes instead of freezing every client.
-        writerWorker: true,
-        spanAttributes: {
-          "db.name": path.basename(dbPath),
-          "service.name": "t3code-server",
-        },
-      }),
-    ).pipe(
-      Layer.catchTag("SqlError", (error) =>
-        Layer.effect(
-          SqlClient.SqlClient,
-          Effect.fail(
-            SqlError.isSqlError(error) && DatabaseGuard.isDamagedDatabase(error)
-              ? damagedDatabaseError(dbPath, error)
-              : error,
-          ),
-        ),
-      ),
+    return Layer.provideMerge(makeSetup(dbPath), layerClient(dbPath, path.basename(dbPath))).pipe(
+      Layer.catchTag("SqlError", failDamaged(dbPath)),
     );
   }, Layer.unwrap);
 
@@ -125,10 +130,54 @@ export const layerMemory = Layer.provideMerge(
   NodeSqliteClient.layer({ filename: ":memory:" }),
 );
 
-/** For the process that holds ownership and has run the guard: opens only what the guard passed. */
+/** The connection a server start opened right after the guard's last check. */
+export class OpenedStore extends Context.Service<
+  OpenedStore,
+  Context.Context<SqlClient.SqlClient>
+>()("t3/persistence/Sqlite/OpenedStore") {}
+
+/**
+ * Runs the guard's last check and opens the store in the caller's scope, before any other write:
+ * the last check must sit before any write, and nothing may come between it and the open.
+ */
+export const openGuardedStore = Effect.fn("SqlitePersistence.openGuardedStore")(function* (
+  guarded: typeof DatabaseGuard.GuardedDatabase.Service,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Only for a fresh store, before it exists; see ensureServerDirectories. A no-op off Btrfs.
+  if (
+    guarded.kind === "fresh" &&
+    !(yield* fs.exists(guarded.dbPath).pipe(Effect.orElseSucceed(() => true)))
+  ) {
+    yield* Effect.promise(() => markNoCopyOnWrite(path.dirname(guarded.dbPath)));
+  }
+  // Last, so a store that appeared since the check is refused, never opened.
+  yield* guarded.prepareOpen;
+  return yield* Layer.build(
+    layerClient(guarded.dbPath, path.basename(guarded.dbPath)).pipe(
+      Layer.catchTag("SqlError", failDamaged(guarded.dbPath)),
+    ),
+  );
+});
+
+/**
+ * For the process that holds ownership and has run the guard: opens only what the guard passed. A
+ * server start brings the connection it opened; anything else checks and opens it here.
+ */
 export const layerConfig = Layer.unwrap(
   Effect.gen(function* () {
     const guarded = yield* DatabaseGuard.GuardedDatabase;
+    const opened = yield* Effect.serviceOption(OpenedStore);
+    if (Option.isSome(opened)) {
+      return Layer.effectDiscard(guarded.recordOpened).pipe(
+        Layer.provideMerge(
+          Layer.provideMerge(layerSetup, Layer.succeedContext(opened.value)).pipe(
+            Layer.catchTag("SqlError", failDamaged(guarded.dbPath)),
+          ),
+        ),
+      );
+    }
     yield* guarded.prepareOpen;
     return Layer.effectDiscard(guarded.recordOpened).pipe(
       Layer.provideMerge(layerFromPath(guarded.dbPath)),

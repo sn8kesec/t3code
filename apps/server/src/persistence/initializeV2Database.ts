@@ -22,16 +22,15 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
 
 const isV2DatabaseImportError = Schema.is(V2DatabaseImportError);
 
-// VACUUM INTO compacts the copy and leaves it in incremental mode, so the server can return freed
-// pages; the worker keeps it off the event loop. The source is the private copy, so it opens
-// writable: setting the mode may write its header.
+// VACUUM compacts the private copy in place and leaves it in incremental mode, so the server can
+// return freed pages; the worker keeps it off the event loop. Exclusive locking and an in-memory
+// journal keep a WAL's index and any journal off the disk: VACUUM INTO journals its target.
 const snapshotWorkerSource = `
 const { workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 const source = new DatabaseSync(workerData.sourcePath);
 try {
-  source.exec("PRAGMA auto_vacuum = INCREMENTAL");
-  source.prepare("VACUUM INTO ?").run(workerData.snapshotPath);
+  source.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = MEMORY; PRAGMA auto_vacuum = INCREMENTAL; VACUUM");
 } finally {
   source.close();
 }
@@ -67,7 +66,7 @@ export const importLegacyDatabase = Effect.fn("importLegacyDatabase")(function* 
         resume(Effect.fail(new V2DatabaseImportError({ sourcePath, destinationPath, cause })));
       const worker = new NodeWorkerThreads.Worker(snapshotWorkerSource, {
         eval: true,
-        workerData: { sourcePath: privateSource, snapshotPath },
+        workerData: { sourcePath: privateSource },
       });
       worker.once("error", fail);
       worker.once("exit", (code) =>
@@ -76,8 +75,12 @@ export const importLegacyDatabase = Effect.fn("importLegacyDatabase")(function* 
       // Interruption waits for the worker to exit before the caller removes its directory.
       return Effect.promise(() => worker.terminate());
     });
+    yield* fs.rename(privateSource, snapshotPath);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      // A private file until it is published, so its journal stays in memory: no -journal beside it.
+      yield* sql`PRAGMA locking_mode = EXCLUSIVE;`;
+      yield* sql`PRAGMA journal_mode = MEMORY;`;
       yield* sql`PRAGMA foreign_keys = ON;`;
       yield* runMigrations();
       // Only the main file is published, so nothing may stay behind in a log beside it.

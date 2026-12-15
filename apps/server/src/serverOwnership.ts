@@ -319,6 +319,7 @@ export const lockServerOwnership = Effect.fn("lockServerOwnership")(function* (s
   );
 
   const previous = yield* requireNoPreLockOwner(statePath);
+  let claimed = false;
   const claim = Effect.gen(function* () {
     // Readers trust a record only while its owner-id lock is held; this one is before any record.
     yield* Effect.acquireRelease(
@@ -336,6 +337,7 @@ export const lockServerOwnership = Effect.fn("lockServerOwnership")(function* (s
         Effect.mapError((cause) => new ServerOwnershipError({ stateDir, cause })),
       );
     }
+    claimed = true;
   });
 
   yield* Effect.gen(function* () {
@@ -374,7 +376,13 @@ export const lockServerOwnership = Effect.fn("lockServerOwnership")(function* (s
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   let validatedDatabase: ValidatedDatabaseRecord | undefined;
   let published: PersistedServerRuntimeState | undefined;
-  const publish = (state: PersistedServerRuntimeState) => {
+  // A record names this owner only once its owner-id lock is held, or no reader can trust it.
+  const requireClaimed = Effect.suspend(() =>
+    claimed
+      ? Effect.void
+      : Effect.die(new Error(`Server ownership of ${stateDir} was used before it was claimed`)),
+  );
+  const write = (state: PersistedServerRuntimeState) => {
     published = state;
     return persistServerRuntimeState({
       path: statePath,
@@ -385,18 +393,24 @@ export const lockServerOwnership = Effect.fn("lockServerOwnership")(function* (s
       },
     });
   };
+  const publish = (state: PersistedServerRuntimeState) =>
+    requireClaimed.pipe(Effect.andThen(Effect.suspend(() => write(state))));
   return {
     stateDir,
     claim,
     publish,
     recordValidatedDatabase: (record: ValidatedDatabaseRecord) =>
-      Effect.suspend(() => {
-        validatedDatabase = record;
-        return published === undefined ? Effect.void : publish(published);
-      }).pipe(
-        Effect.provide(services),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to record the validated database", { cause }),
+      requireClaimed.pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            validatedDatabase = record;
+            return published === undefined ? Effect.void : write(published);
+          }).pipe(
+            Effect.provide(services),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to record the validated database", { cause }),
+            ),
+          ),
         ),
       ),
   } satisfies HeldOwnership & { readonly claim: unknown; readonly publish: unknown };

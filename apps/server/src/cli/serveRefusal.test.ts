@@ -9,15 +9,19 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import { Command } from "effect/cli";
 import { describe } from "vite-plus/test";
 
 import { makeCli } from "../binCli.ts";
+import * as DatabaseGuard from "../persistence/DatabaseGuard.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import {
   generateMigrationHistoryFixture,
   type MigrationHistoryFixtureKind,
@@ -34,9 +38,21 @@ const ALLOWED_DURING_REFUSAL = [
   /^userdata\/\.schema-guard-[^/]+\/(schema-guard-marker|store\.sqlite)$/,
   /^userdata\/schema-guard-snapshots\.json(\.[0-9a-f]+\.tmp)?$/,
 ];
+/** Copies of a WAL, allowed only when the guarded file had one when the start began. */
+const WAL_COPIES = [/^userdata\/\.schema-guard-[^/]+\/(store|source)\.sqlite-wal$/];
+/**
+ * A V1 import refused after it ran also has, while it runs, its private copy of V1, the store it
+ * migrates, and the store it published and then withdrew. None has a journal beside it.
+ */
+const ALLOWED_DURING_IMPORT = [
+  ...ALLOWED_DURING_REFUSAL,
+  /^userdata\/\.schema-guard-[^/]+\/(source|snapshot)\.sqlite$/,
+  /^userdata\/statev2\.sqlite$/,
+];
 const SNAPSHOT_DIRECTORY = /^userdata\/\.schema-guard-[^/]+$/;
 const LOCK = "userdata/server-owner.sqlite";
 const CONTROL = ".watch-control-";
+const MARKER = DatabaseGuard.SNAPSHOT_MARKER;
 
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(makeCli(), { version: "0.0.0" })(args).pipe(
@@ -127,16 +143,18 @@ const observeTree = (root: string, platform: string) => {
   ];
   const watchers =
     platform === "linux" ? directories.map((dir) => watch(dir, false)) : [watch(root, true)];
+  // Interrupted, as by a timeout, it removes its waiter.
   const reported = (names: ReadonlyArray<string>) =>
-    new Promise<void>((resolve) => {
+    Effect.callback<void>((resume) => {
       const check = () => {
         if (names.every((name) => seen.has(name))) {
           waiters.delete(check);
-          resolve();
+          resume(Effect.void);
         }
       };
       waiters.add(check);
       check();
+      return Effect.sync(() => waiters.delete(check));
     });
   /**
    * FSEvents starts its stream after fs.watch returns and announces nothing, so probe until the
@@ -147,7 +165,7 @@ const observeTree = (root: string, platform: string) => {
       const probe = NodePath.join(root, `${CONTROL}ready-${attempt}`);
       NodeFS.writeFileSync(probe, "");
       NodeFS.rmSync(probe);
-      const reportedProbe = yield* Effect.promise(() => reported([relativeTo(root, probe)])).pipe(
+      const reportedProbe = yield* reported([relativeTo(root, probe)]).pipe(
         Effect.timeoutOption("40 millis"),
       );
       if (Option.isSome(reportedProbe)) return;
@@ -168,7 +186,7 @@ const observeTree = (root: string, platform: string) => {
     const expected = [relativeTo(root, directory)];
     if (platform !== "linux") expected.push(relativeTo(root, journal));
     // A watchdog that must never fire: an unreported control fails the test, never passes it.
-    yield* Effect.promise(() => reported(expected)).pipe(
+    yield* reported(expected).pipe(
       Effect.timeoutOrElse({
         duration: "10 seconds",
         orElse: () =>
@@ -182,66 +200,274 @@ const observeTree = (root: string, platform: string) => {
     closing = true;
     for (const watcher of watchers) watcher.close();
   });
-  return { seen, errors, ready, control, close };
+  return { seen, errors, waiters, ready, control, close };
 };
 
-type Setup = (store: string) => Effect.Effect<void>;
+interface Home {
+  readonly root: string;
+  readonly userdata: string;
+  readonly store: string;
+}
+
+type Setup = (home: Home) => Effect.Effect<void, never, Scope.Scope>;
 
 const fixture =
-  (kind: MigrationHistoryFixtureKind): Setup =>
-  (store) =>
-    generateMigrationHistoryFixture(kind, store).pipe(
+  (kind: MigrationHistoryFixtureKind, name = "statev2.sqlite"): Setup =>
+  ({ userdata }) =>
+    generateMigrationHistoryFixture(kind, NodePath.join(userdata, name)).pipe(
       Effect.asVoid,
       Effect.provide(NodeServices.layer),
       Effect.orDie,
     );
 
-const REFUSALS: ReadonlyArray<readonly [string, string, Setup]> = [
-  ["old-.22", "known-upgradable", fixture("old-.22")],
-  ["old-.23", "known-upgradable", fixture("old-.23")],
-  ["unknown", "unknown", fixture("unknown")],
-  ["partial", "partial", fixture("partial")],
-  ["future", "future", fixture("future")],
-  [
-    "a store with no schema",
-    "empty-schema",
-    (store) =>
+const migrated = (file: string, through?: number) =>
+  runMigrations({ toMigrationInclusive: through }).pipe(
+    Effect.provide(Layer.mergeAll(NodeSqliteClient.layer({ filename: file }), NodeServices.layer)),
+    Effect.orDie,
+  );
+
+const reclaimRequested: Setup = ({ userdata }) =>
+  Effect.sync(() => NodeFS.writeFileSync(NodePath.join(userdata, "reclaim-requested"), "Reclaim"));
+
+const both =
+  (...setups: ReadonlyArray<Setup>): Setup =>
+  (home) =>
+    Effect.forEach(setups, (setup) => setup(home), { discard: true });
+
+/** The snapshot's entries, as the guard's seams see them once it is made and once it was read. */
+const SNAPSHOT = [MARKER, "store.sqlite"];
+const READ_ONLY_STORE = [SNAPSHOT, SNAPSHOT];
+
+interface Case {
+  readonly name: string;
+  /** Text the refusal must include. */
+  readonly refusal: string;
+  readonly setup: Setup;
+  /** The seams' listings of the snapshot directory; none when the refusal comes before a copy. */
+  readonly snapshot: ReadonlyArray<ReadonlyArray<string>>;
+  readonly command?: "serve" | "start";
+  /** The file the guard copies first; the store unless the start imports V1. */
+  readonly source?: string;
+  readonly allowed?: ReadonlyArray<RegExp>;
+  /** Files the test itself writes during the start, with their bytes, which the start leaves. */
+  readonly writes?: Readonly<Record<string, string>>;
+  readonly guard?: (home: Home) => DatabaseGuard.GuardOptions;
+}
+
+const CASES: ReadonlyArray<Case> = [
+  {
+    name: "old-.22",
+    refusal: "Refused (known-upgradable)",
+    setup: fixture("old-.22"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "old-.23",
+    refusal: "Refused (known-upgradable)",
+    setup: fixture("old-.23"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "unknown",
+    refusal: "Refused (unknown)",
+    setup: fixture("unknown"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "partial",
+    refusal: "Refused (partial)",
+    setup: fixture("partial"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "future",
+    refusal: "Refused (future)",
+    setup: fixture("future"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "a store with no schema",
+    refusal: "Refused (empty-schema)",
+    setup: ({ store }) =>
       Effect.sync(() => {
         const db = new NodeSqlite.DatabaseSync(store);
         db.exec("PRAGMA user_version = 7");
         db.close();
       }),
-  ],
-  [
-    "a rollback journal beside a current store",
-    "rollback-journal",
-    (store) =>
-      fixture("candidate-129")(store).pipe(
-        Effect.andThen(Effect.sync(() => NodeFS.writeFileSync(`${store}-journal`, "journal"))),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "a rollback journal beside a current store",
+    refusal: "Refused (rollback-journal)",
+    setup: both(fixture("candidate-129"), ({ store }) =>
+      Effect.sync(() => NodeFS.writeFileSync(`${store}-journal`, "journal")),
+    ),
+    snapshot: [],
+  },
+  {
+    name: "a WAL with no store",
+    refusal: "Refused (orphan-companion)",
+    setup: ({ store }) =>
+      Effect.sync(() => NodeFS.writeFileSync(`${store}-wal`, "companion bytes")),
+    snapshot: [],
+  },
+  {
+    name: "a drift committed only in the WAL",
+    refusal: "Refused (drift)",
+    // The main file and WAL copied while the writer still holds them: the WAL is not checkpointed.
+    setup: ({ root, store }) =>
+      Effect.gen(function* () {
+        const live = NodePath.join(root, "live.sqlite");
+        yield* migrated(live);
+        const db = new NodeSqlite.DatabaseSync(live);
+        try {
+          db.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+          db.exec("ALTER TABLE chief_coordination_supervisors ADD COLUMN drift_note TEXT;");
+          NodeFS.copyFileSync(live, store);
+          NodeFS.copyFileSync(`${live}-wal`, `${store}-wal`);
+        } finally {
+          db.close();
+        }
+      }),
+    snapshot: [[...SNAPSHOT, "store.sqlite-wal"], SNAPSHOT],
+  },
+  {
+    name: "a V1 state.sqlite this build cannot import",
+    refusal: "Refused (future)",
+    source: "state.sqlite",
+    setup: fixture("future", "state.sqlite"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "unknown, started with t3 start",
+    refusal: "Refused (unknown)",
+    command: "start",
+    setup: fixture("unknown"),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "unknown, with a Reclaim requested",
+    refusal: "Refused (unknown)",
+    setup: both(fixture("unknown"), reclaimRequested),
+    snapshot: READ_ONLY_STORE,
+  },
+  {
+    name: "a T3 home another process owns, with a Reclaim requested",
+    refusal: "while a server is running",
+    setup: both(fixture("candidate-129"), reclaimRequested, ({ userdata }) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const owner = new NodeSqlite.DatabaseSync(NodePath.join(userdata, "server-owner.sqlite"));
+          owner.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE;");
+          return owner;
+        }),
+        (owner) => Effect.sync(() => owner.close()),
       ),
-  ],
-  [
-    "a WAL with no store",
-    "orphan-companion",
-    (store) => Effect.sync(() => NodeFS.writeFileSync(`${store}-wal`, "companion bytes")),
-  ],
+    ),
+    snapshot: [],
+  },
+  {
+    name: "a current store that changes once the check passed",
+    refusal: "Refused (changed)",
+    setup: fixture("candidate-129"),
+    snapshot: READ_ONLY_STORE,
+    guard: ({ store }) => ({
+      afterCheck: Effect.sync(() => {
+        const later = NodeFS.statSync(store).mtimeMs / 1000 + 60;
+        NodeFS.utimesSync(store, later, later);
+      }),
+    }),
+  },
+  {
+    name: "a fresh T3 home whose store appears once the check passed",
+    refusal: "Refused (changed)",
+    setup: () => Effect.void,
+    snapshot: [],
+    writes: { "userdata/statev2.sqlite": "" },
+    guard: ({ store }) => ({ afterCheck: Effect.sync(() => NodeFS.writeFileSync(store, "")) }),
+  },
+  {
+    name: "a V1 import whose published store gains a companion",
+    refusal: "Refused (changed)",
+    source: "state.sqlite",
+    setup: ({ userdata }) => migrated(NodePath.join(userdata, "state.sqlite"), 54),
+    snapshot: READ_ONLY_STORE,
+    allowed: ALLOWED_DURING_IMPORT,
+    writes: { "userdata/statev2.sqlite-wal": "theirs" },
+    guard: ({ store }) => ({
+      afterPublish: Effect.sync(() => NodeFS.writeFileSync(`${store}-wal`, "theirs")),
+    }),
+  },
 ];
 
-describe("t3 serve refused by the database guard", () => {
-  it.live.each(REFUSALS)(
-    "leaves the T3 home as it found it for %s, but for an empty lock",
-    ([, classification, setup]) =>
+/** What the guard's seams record while its snapshot exists. */
+interface SeamRecord {
+  readonly listing: ReadonlyArray<string>;
+  readonly mode: number;
+  readonly lockSize: number;
+  /** Each copied file's mode (none on Windows) and SHA-256, as `mode:hash`. */
+  readonly copies: Readonly<Record<string, string>>;
+  /** New entries under the T3 home outside the allowed set. */
+  readonly outside: ReadonlyArray<string>;
+}
+
+/**
+ * The guard's seams list the snapshot exactly, once made and once read. Between them, FSEvents
+ * and ReadDirectoryChangesW also see inside the snapshot; Linux's inotify sees only entries in
+ * directories that existed before the start, so there a file made and removed inside it is unseen.
+ */
+describe("a refused server start", () => {
+  it.live.each(CASES.map((spec) => [spec.name, spec] as const))(
+    "leaves the T3 home as it found it, but for an empty lock: %s",
+    ([, spec]) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const platform = yield* HostProcess.Platform;
         const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-serve-" }));
         const baseDir = NodePath.join(root, "home");
         const project = NodePath.join(root, "project");
-        NodeFS.mkdirSync(NodePath.join(baseDir, "userdata"), { recursive: true });
+        const userdata = NodePath.join(baseDir, "userdata");
+        const home = { root, userdata, store: NodePath.join(userdata, "statev2.sqlite") };
+        const writes = new Set(Object.keys(spec.writes ?? {}));
+        NodeFS.mkdirSync(userdata, { recursive: true });
         // Not the 0700 a server sets, so a change of mode shows.
-        NodeFS.chmodSync(NodePath.join(baseDir, "userdata"), 0o755);
-        yield* setup(NodePath.join(baseDir, "userdata", "statev2.sqlite"));
+        NodeFS.chmodSync(userdata, 0o755);
+        yield* spec.setup(home);
         const before = treeState(baseDir);
+        const source = `userdata/${spec.source ?? "statev2.sqlite"}`;
+        const allowed = [
+          ...(spec.allowed ?? ALLOWED_DURING_REFUSAL),
+          ...(before[`${source}-wal`] === undefined ? [] : WAL_COPIES),
+        ];
+        const hashOf = (state: string | undefined) => state?.split(":")[3];
+
+        const seams: Array<SeamRecord> = [];
+        const record = (snapshotDirectory: string) =>
+          Effect.sync(() => {
+            const now = treeState(baseDir);
+            seams.push({
+              listing: NodeFS.readdirSync(snapshotDirectory).toSorted(),
+              mode: NodeFS.statSync(snapshotDirectory).mode & 0o777,
+              lockSize: NodeFS.lstatSync(NodePath.join(baseDir, LOCK)).size,
+              copies: Object.fromEntries(
+                ["store.sqlite", "store.sqlite-wal"].flatMap((name) => {
+                  const state = now[relativeTo(baseDir, NodePath.join(snapshotDirectory, name))];
+                  return state === undefined
+                    ? []
+                    : [
+                        [
+                          name,
+                          `${platform === "win32" ? "" : state.split(":")[1]}:${hashOf(state)}`,
+                        ],
+                      ];
+                }),
+              ),
+              outside: Object.keys(now).filter(
+                (name) => before[name] === undefined && !allowed.some((entry) => entry.test(name)),
+              ),
+            });
+          });
+        const guard = { afterSnapshot: record, afterRead: record, ...spec.guard?.(home) };
 
         const observer = observeTree(baseDir, platform);
         yield* Effect.addFinalizer(() => observer.close);
@@ -250,30 +476,74 @@ describe("t3 serve refused by the database guard", () => {
         // Events arrive in order: what came before the control was the setup's own writes.
         observer.seen.clear();
         const failure = yield* runCli([
-          "serve",
+          spec.command ?? "serve",
           "--base-dir",
           baseDir,
           "--host",
           "127.0.0.1",
-          "--port",
-          "47391",
           project,
-        ]).pipe(Effect.provideService(HostProcess.HomeDirectory, root), Effect.flip);
+        ]).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, root),
+          Effect.provideService(DatabaseGuard.StartGuardOptions, guard),
+          Effect.flip,
+        );
         yield* observer.control();
         yield* observer.close;
 
-        assert.include(String(failure), `Refused (${classification})`);
+        assert.include(String(failure), spec.refusal);
+        // The seams first: they are exact on every platform.
+        assert.deepEqual(
+          seams.map(({ listing }) => listing),
+          spec.snapshot,
+        );
+        if (spec.snapshot.length > 0) {
+          if (platform !== "win32")
+            assert.deepEqual(
+              seams.map(({ mode }) => mode),
+              spec.snapshot.map(() => 0o700),
+            );
+          assert.deepEqual(
+            seams.map(({ lockSize }) => lockSize),
+            spec.snapshot.map(() => 0),
+          );
+          assert.deepEqual(
+            seams.flatMap(({ outside }) => outside),
+            [],
+          );
+          // Once made, the snapshot holds the guarded file's bytes, and its WAL's only if it had one.
+          assert.deepEqual(
+            seams[0]?.copies,
+            Object.fromEntries(
+              [
+                ["store.sqlite", source],
+                ["store.sqlite-wal", `${source}-wal`],
+              ].flatMap(([name, original]) =>
+                before[original ?? ""] === undefined
+                  ? []
+                  : [
+                      [
+                        name,
+                        `${platform === "win32" ? "" : "600"}:${hashOf(before[original ?? ""])}`,
+                      ],
+                    ],
+              ),
+            ),
+          );
+        }
+
         assert.deepEqual(observer.errors, []);
+        assert.equal(observer.waiters.size, 0);
         const appeared = [...observer.seen.keys()].filter(
-          (name) => before[name] === undefined && !name.startsWith(CONTROL),
+          (name) => before[name] === undefined && !name.startsWith(CONTROL) && !writes.has(name),
         );
         assert.deepEqual(
-          appeared.filter((name) => !ALLOWED_DURING_REFUSAL.some((allowed) => allowed.test(name))),
+          appeared.filter((name) => !allowed.some((entry) => entry.test(name))),
           [],
         );
-        for (const name of appeared.filter((name) => SNAPSHOT_DIRECTORY.test(name))) {
+        // Supplementary: a mode the watcher caught must be 0700; it may find the directory gone.
+        for (const name of appeared) {
           const modes = [...(observer.seen.get(name)?.modes ?? [])];
-          if (platform !== "win32")
+          if (platform !== "win32" && SNAPSHOT_DIRECTORY.test(name))
             assert.deepEqual(
               modes.filter((mode) => mode !== 0o700),
               [],
@@ -283,10 +553,18 @@ describe("t3 serve refused by the database guard", () => {
           [...(observer.seen.get(LOCK)?.sizes ?? [])].filter((size) => size > 0),
           [],
         );
+
         const after = treeState(baseDir);
         const { [LOCK]: lock, ...rest } = after;
+        const { [LOCK]: _lockBefore, ...restBefore } = before;
         assert.match(lock ?? "", /^file:[0-7]+:0:/);
-        assert.deepEqual(rest, before);
+        assert.deepEqual(
+          Object.fromEntries(Object.entries(rest).filter(([name]) => !writes.has(name))),
+          restBefore,
+        );
+        for (const [name, bytes] of Object.entries(spec.writes ?? {})) {
+          assert.equal(NodeFS.readFileSync(NodePath.join(baseDir, name), "utf8"), bytes);
+        }
         assert.isFalse(NodeFS.existsSync(project));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

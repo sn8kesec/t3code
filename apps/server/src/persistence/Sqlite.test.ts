@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -9,6 +11,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,6 +23,8 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { isLockHeld } from "../validatedOwner.ts";
+import * as DatabaseGuard from "./DatabaseGuard.ts";
 import { BUILD_MIGRATION_HEAD } from "./databaseMigrationHead.ts";
 import { migrationManifest, runMigrations } from "./Migrations.ts";
 import { PINNED_SCHEMA_DIGEST } from "./SchemaManifestPreflight.ts";
@@ -232,6 +237,148 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 });
 
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
+
+/** This process's descriptors open on `file`, deleted or not; worker threads share them. */
+const openDescriptors = (file: string) =>
+  HostProcess.Platform.defaultValue() === "linux"
+    ? NodeFS.readdirSync("/proc/self/fd").filter((fd) => {
+        try {
+          const target = NodeFS.readlinkSync(`/proc/self/fd/${fd}`);
+          return target === file || target === `${file} (deleted)`;
+        } catch {
+          return false;
+        }
+      })
+    : NodeChildProcess.execFileSync(
+        "/usr/sbin/lsof",
+        ["-n", "-P", "-Fn", "-p", String(process.pid)],
+        {
+          encoding: "utf8",
+        },
+      )
+        .split("\n")
+        .filter((line) => line === `n${file}`);
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "a server start's early open",
+  (it) => {
+    const fixture = Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-open-" }),
+      );
+      return {
+        directory,
+        dbPath: NodePath.join(directory, "statev2.sqlite"),
+        serverRuntimeStatePath: NodePath.join(directory, "server-runtime.json"),
+        lockPath: NodePath.join(directory, "server-owner.sqlite"),
+      };
+    });
+    const start = (config: Effect.Success<typeof fixture>) =>
+      DatabaseGuard.acquireOwnershipGuardAndOpen(
+        config,
+        {},
+        SqlitePersistence.openGuardedStore,
+      ).pipe(
+        Effect.provide(ProcessRunner.layer),
+        Effect.provideService(HostProcess.HomeDirectory, config.directory),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+
+    it.effect("initializes persistence once, on the connection the start opened", () =>
+      Effect.gen(function* () {
+        const config = yield* fixture;
+        const startedBefore = workerData.length;
+        const { guarded, opened } = yield* start(config);
+        const layer = SqlitePersistence.layerConfig.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              // Checking or opening the store by its path again would run this.
+              Layer.succeed(DatabaseGuard.GuardedDatabase, {
+                ...guarded,
+                prepareOpen: Effect.die(new Error("the store was checked and opened again")),
+              }),
+              Layer.succeed(SqlitePersistence.OpenedStore, opened),
+            ),
+          ),
+        );
+        const migrated = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          assert.strictEqual(sql, Context.get(opened, SqlClient.SqlClient));
+          const rows = yield* sql<{ readonly n: number }>`
+          SELECT count(*) AS n FROM effect_sql_migrations
+        `;
+          return rows[0]?.n;
+        }).pipe(Effect.provide(layer));
+        assert.equal(migrated, migrationManifest.length);
+        // A writer worker is what each persistence initialization starts.
+        const writers = workerData
+          .slice(startedBefore)
+          .filter(
+            (data) =>
+              typeof data === "object" &&
+              data !== null &&
+              "filename" in data &&
+              data.filename === config.dbPath &&
+              "requireWal" in data &&
+              data.requireWal === false,
+          );
+        assert.lengthOf(writers, 1);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "closes the early connection, then releases ownership, when a later step fails",
+      () =>
+        Effect.gen(function* () {
+          const config = yield* fixture;
+          // At each close in this process while the failed start unwinds: is ownership still held,
+          // and how many descriptors does the store still have? The store closes on its worker.
+          const closes: Array<{ readonly held: boolean; readonly storeOpen: number }> = [];
+          let watching = false;
+          const close = NodeSqlite.DatabaseSync.prototype.close;
+          const spy = vi
+            .spyOn(NodeSqlite.DatabaseSync.prototype, "close")
+            .mockImplementation(function (this: NodeSqlite.DatabaseSync) {
+              close.call(this);
+              if (!watching) return;
+              watching = false;
+              closes.push({
+                held: isLockHeld(config.lockPath),
+                storeOpen: openDescriptors(config.dbPath).length,
+              });
+              watching = true;
+            });
+          yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
+          const failed = yield* Effect.gen(function* () {
+            yield* start(config);
+            assert.isAbove(openDescriptors(config.dbPath).length, 0);
+            assert.isTrue(isLockHeld(config.lockPath));
+            watching = true;
+            return yield* Effect.fail("a later step failed");
+          }).pipe(Effect.scoped, Effect.flip);
+          watching = false;
+
+          assert.equal(failed, "a later step failed");
+          const released = closes.findIndex(({ held }) => !held);
+          assert.isAtLeast(released, 0);
+          assert.equal(closes[released]?.storeOpen, 0);
+          assert.deepEqual(openDescriptors(config.dbPath), []);
+          assert.isTrue(NodeFS.existsSync(config.lockPath));
+          assert.isFalse(isLockHeld(config.lockPath));
+          const next = yield* ServerOwnership.lockServerOwnership(
+            config.serverRuntimeStatePath,
+          ).pipe(
+            Effect.andThen(Effect.sync(() => isLockHeld(config.lockPath))),
+            Effect.scoped,
+            Effect.provide(ProcessRunner.layer),
+          );
+          assert.isTrue(next);
+        }).pipe(Effect.scoped),
+    );
+  },
+);
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
   it.effect("does not migrate a T3 home a running server owns", () =>

@@ -312,7 +312,18 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
         const mainOnly = yield* makeCase();
         NodeFS.copyFileSync(storeIn(directory), storeIn(mainOnly));
         yield* guardAndPrepare(mainOnly);
-        yield* expectRefused(directory, name === "migration 130" ? "future" : "drift");
+        // The snapshot holds the store and its WAL, and reading them makes no -shm or -journal.
+        const listings: Array<ReadonlyArray<string>> = [];
+        const list = (snapshotDirectory: string) =>
+          Effect.sync(() => listings.push(NodeFS.readdirSync(snapshotDirectory).toSorted()));
+        yield* expectRefused(directory, name === "migration 130" ? "future" : "drift", {
+          afterSnapshot: list,
+          afterRead: list,
+        });
+        assert.deepEqual(listings, [
+          [DatabaseGuard.SNAPSHOT_MARKER, "store.sqlite", "store.sqlite-wal"],
+          [DatabaseGuard.SNAPSHOT_MARKER, "store.sqlite"],
+        ]);
       }),
   );
 
@@ -327,6 +338,20 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
         Effect.provide(Sqlite.layerFromPath(guarded.dbPath)),
       );
       assert.deepEqual(rows, [{ key: "wal-only" }]);
+    }),
+  );
+
+  it.effect("checks a read-only store and WAL, whose copies it opens writable", () =>
+    Effect.gen(function* () {
+      const directory = yield* makeCase();
+      yield* frozenPair(directory, WAL_ROWS);
+      for (const file of [storeIn(directory), `${storeIn(directory)}-wal`]) {
+        NodeFS.chmodSync(file, 0o444);
+      }
+      const before = fileState(directory);
+      const guarded = yield* guardAndPrepare(directory);
+      assert.equal(guarded.kind, "current");
+      assert.deepEqual(fileState(directory), before);
     }),
   );
 
@@ -1617,6 +1642,11 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
 
         NodeFS.rmSync(config.dbPath);
         yield* migratedStore(config.dbPath);
+        // The record now names this very store, so only the crashed owner's unheld lock rejects it.
+        NodeFS.writeFileSync(
+          config.serverRuntimeStatePath,
+          JSON.stringify(validatedRecord(config.dbPath, { ownerId: crashed.ownerId })),
+        );
         const services = yield* Effect.context<
           | FileSystem.FileSystem
           | Path.Path
@@ -1625,7 +1655,7 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
           | ChildProcessSpawner.ChildProcessSpawner
         >();
         const during: Array<unknown> = [];
-        yield* asServer(
+        const started = yield* asServer(
           DatabaseGuard.acquireOwnershipAndGuard(config, {
             afterSnapshot: () =>
               Effect.gen(function* () {
@@ -1635,15 +1665,22 @@ it.layer(testLayer)("DatabaseGuard", (it) => {
                 during.push(
                   typeof record === "object" && record !== null && "validatedDatabase" in record,
                 );
-                const cli = yield* Effect.flip(
+                const cli = yield* Effect.exit(
                   Effect.void.pipe(Effect.provide(layerCli(directory))),
                 );
-                during.push(cli._tag);
+                during.push(
+                  Exit.isSuccess(cli)
+                    ? "opened"
+                    : Cause.prettyErrors(cli.cause)
+                        .map((error) => error.name)
+                        .join(),
+                );
               }).pipe(Effect.orDie, Effect.provide(services)),
           }),
-        ).pipe(Effect.scoped);
+        ).pipe(Effect.scoped, Effect.exit);
         // The record stays until the guard passes, but names no live owner, so no CLI trusts it.
         assert.deepEqual(during, [true, "DatabaseNotValidatedError"]);
+        assert.isTrue(Exit.isSuccess(started));
         const record: unknown = JSON.parse(
           NodeFS.readFileSync(config.serverRuntimeStatePath, "utf8"),
         );
