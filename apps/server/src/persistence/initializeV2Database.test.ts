@@ -12,6 +12,7 @@ import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -410,15 +411,25 @@ it.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         }),
         Effect.forkChild,
       );
-      // A child that ends before it spills fails the test instead of leaving it waiting.
-      yield* Effect.raceFirst(
+      // An import or a child that ends before the spill fails the test with its cause, instead of
+      // leaving it waiting; an import that fails before its spawn never starts a child.
+      yield* Effect.raceAllFirst([
         Deferred.await(spilling),
         Deferred.await(exited).pipe(
           Effect.flatMap((how) =>
             Effect.die(new Error(`The child exited (${how}) before it spilled`)),
           ),
         ),
-      );
+        Fiber.await(running).pipe(
+          Effect.flatMap((exit) =>
+            Effect.die(
+              new Error(
+                `The import ended before the child spilled: ${Exit.isSuccess(exit) ? "it succeeded" : Cause.pretty(exit.cause)}`,
+              ),
+            ),
+          ),
+        ),
+      ]);
       yield* Fiber.interrupt(running);
 
       // The import waits for the child to close, so a child it did not kill is still running here.
